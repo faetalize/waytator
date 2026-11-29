@@ -91,7 +91,7 @@ tests/e2e/run -k pinch -v      # pytest's own arguments work
 **With Nix,** `tests/e2e/run` builds everything from `tests/e2e/default.nix`: waytator from your checkout, and
 sway and python from the nixpkgs revision `flake.lock` pins, so CI and every machine run the same compositor.
 
-**Without Nix** (or with `WAYTATOR_E2E_NIX=0`) it uses your `sway`, `swaymsg`, `dbus-daemon`, `python3` 3.11 or
+**Without Nix** (or with `WAYTATOR_E2E_NIX=0`) it uses your `sway` and `swaymsg` (not with `--visible`), `dbus-daemon`, `python3` 3.11 or
 newer, `curl` and waytator's build dependencies. It installs the pinned simtouch, along with `evdev` and
 `pytest` if your python lacks them, into a venv, and builds the seat shim and waytator, all under `build-e2e/`.
 It warns when your sway differs from the version in `tests/e2e/pins.json`, which is the one CI runs.
