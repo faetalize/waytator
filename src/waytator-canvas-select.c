@@ -174,6 +174,7 @@ waytator_window_delete_selection(WaytatorWindow *self)
   waytator_window_clear_selection(self);
   waytator_window_reset_save_button(self);
   gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
+  waytator_window_report_delete(self);
   waytator_window_maybe_auto_copy_latest_change(self);
   return TRUE;
 }
@@ -785,11 +786,11 @@ waytator_window_setup_selection(WaytatorWindow *self)
                                                                      "Edit text",
                                                                      G_CALLBACK(waytator_window_selection_edit_clicked));
   gtk_box_append(GTK_BOX(self->selection_actions), self->selection_edit_button);
-  gtk_box_append(GTK_BOX(self->selection_actions),
-                 waytator_window_new_selection_button(self,
-                                                      "user-trash-symbolic",
-                                                      "Delete",
-                                                      G_CALLBACK(waytator_window_selection_delete_clicked)));
+  self->selection_delete_button = waytator_window_new_selection_button(self,
+                                                                       "user-trash-symbolic",
+                                                                       "Delete",
+                                                                       G_CALLBACK(waytator_window_selection_delete_clicked));
+  gtk_box_append(GTK_BOX(self->selection_actions), self->selection_delete_button);
   gtk_widget_set_parent(self->selection_actions, GTK_WIDGET(self->canvas_view));
   waytator_canvas_view_set_place_func(self->canvas_view, waytator_window_place_selection, self);
 

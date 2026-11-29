@@ -60,6 +60,7 @@ struct _WaytatorWindow {
   GtkWidget *selection_area;
   GtkWidget *selection_actions;
   GtkWidget *selection_edit_button;
+  GtkWidget *selection_delete_button;
   GtkGesture *zoom_gesture;
   GtkEventController *touch_legacy_controller;
   GtkFixed *ocr_overlay;

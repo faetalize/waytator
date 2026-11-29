@@ -19,6 +19,8 @@ void waytator_window_report_move(WaytatorWindow *self,
                                  WaytatorStroke *stroke);
 void waytator_window_report_erase(WaytatorWindow *self,
                                   guint           removed);
+//the selected stroke deleted with its button or a key
+void waytator_window_report_delete(WaytatorWindow *self);
 void waytator_window_report_crop(WaytatorWindow *self,
                                  int             left,
                                  int             top,
@@ -75,6 +77,12 @@ waytator_window_report_erase(WaytatorWindow *self,
 {
   (void) self;
   (void) removed;
+}
+
+static inline void
+waytator_window_report_delete(WaytatorWindow *self)
+{
+  (void) self;
 }
 
 static inline void

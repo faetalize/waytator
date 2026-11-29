@@ -9,6 +9,7 @@ import time
 import pytest
 from simtouch import Timeline
 
+from harness.geometry import middle
 from harness.hands import PAUSE
 
 NEAR = 4
@@ -246,6 +247,23 @@ def test_the_toolbar_still_takes_taps(waytator):
     hover(session, 1100, 650)
     session.tap_button("highlighter")
     session.tap_button("brush")
+
+
+def test_the_selection_buttons_still_take_taps(waytator):
+    session = waytator("brush")
+    finger_line(session, (500, 450), (900, 450))
+    session.tap_button("select")
+    # the line picked with a finger before the pen comes, which puts its buttons beside it
+    mark = session.report.mark()
+    session.hands.tap(session.at(700, 450))
+    view = session.report.wait("view", mark, lambda event: "delete" in event.get("selection", {}))
+    hover(session, 1100, 650)
+
+    mark = session.report.mark()
+    session.hands.tap(middle(view["selection"]["delete"]))
+    deleted = session.report.wait("delete", mark)
+    assert deleted["strokes"] == 0
+    assert not any(event.get("rejected") for event in session.report.since(mark, "touch"))
 
 
 def test_switched_off_touches_work_with_the_pen_near(waytator):
