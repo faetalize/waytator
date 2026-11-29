@@ -221,6 +221,16 @@ test_pen_eraser = executable(
 )
 test('pen-eraser', test_pen_eraser)
 
+#touches held back while a pen is near, and the two settings for it
+test_palm_rejection = executable(
+  'test-palm-rejection',
+  'test-palm-rejection.c',
+  files('../src/waytator-palm-rejection.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep],
+)
+test('palm-rejection', test_palm_rejection)
+
 test_tablet_button = executable(
   'test-tablet-button',
   'test-tablet-button.c',

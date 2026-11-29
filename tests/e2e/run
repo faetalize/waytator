@@ -4,7 +4,8 @@
 #   tests/e2e/run [--visible] [pytest arguments]
 #
 # with nix-build around, everything comes from tests/e2e/default.nix. without it, or with WAYTATOR_E2E_NIX=0,
-# the system's sway, dbus-daemon, python and compiler are used, and everything built goes under build-e2e/
+# the system's sway, dbus-daemon, python and compiler are used, and everything built goes under build-e2e/.
+# --visible plays on the running desktop, so it needs no sway and no seat shim
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,6 +24,11 @@ need() {
   }
 }
 
+visible=false
+for arg in "$@"; do
+  [ "$arg" = --visible ] && visible=true
+done
+
 mkdir -p "$build"
 
 if [ "${WAYTATOR_E2E_NIX:-1}" != 0 ] && command -v nix-build > /dev/null; then
@@ -35,15 +41,19 @@ if [ "${WAYTATOR_E2E_NIX:-1}" != 0 ] && command -v nix-build > /dev/null; then
   export E2E_DBUS_DAEMON=$env/bin/dbus-daemon
   export E2E_SEATSHIM=$env/lib/simtouch-seatshim.so
 else
-  for tool in python3 sway swaymsg dbus-daemon cc meson curl tar; do
+  for tool in python3 dbus-daemon cc meson curl tar; do
     need "$tool"
   done
 
-  found=$(sway --version | sed -n 's/^sway version \([0-9.]*\).*/\1/p')
-  case $found in
-    "$(pin sway)" | "$(pin sway)".*) ;;
-    *) echo "tests/e2e: warning: CI runs sway $(pin sway), this is sway ${found:-of an unknown version}" >&2 ;;
-  esac
+  if ! $visible; then
+    need sway
+    need swaymsg
+    found=$(sway --version | sed -n 's/^sway version \([0-9.]*\).*/\1/p')
+    case $found in
+      "$(pin sway)" | "$(pin sway)".*) ;;
+      *) echo "tests/e2e: warning: CI runs sway $(pin sway), this is sway ${found:-of an unknown version}" >&2 ;;
+    esac
+  fi
 
   rev=$(pin simtouch rev)
   source=$build/simtouch-$rev
@@ -62,18 +72,21 @@ else
     echo "$rev" > "$build/venv/simtouch-rev"
   fi
 
-  cc -Wall -shared -fPIC -o "$build/simtouch-seatshim.so" "$source/isolation/seatshim.c" -ldl
+  $visible || cc -Wall -shared -fPIC -o "$build/simtouch-seatshim.so" "$source/isolation/seatshim.c" -ldl
 
   [ -e "$build/waytator/build.ninja" ] || meson setup "$build/waytator" "$root" -Dtest_report=true
   meson configure "$build/waytator" -Dtest_report=true
   meson compile -C "$build/waytator"
 
   export E2E_WAYTATOR=$build/waytator/src/waytator
-  E2E_SWAY=$(command -v sway)
-  E2E_SWAYMSG=$(command -v swaymsg)
   E2E_DBUS_DAEMON=$(command -v dbus-daemon)
-  export E2E_SWAY E2E_SWAYMSG E2E_DBUS_DAEMON
-  export E2E_SEATSHIM=$build/simtouch-seatshim.so
+  export E2E_DBUS_DAEMON
+  if ! $visible; then
+    E2E_SWAY=$(command -v sway)
+    E2E_SWAYMSG=$(command -v swaymsg)
+    export E2E_SWAY E2E_SWAYMSG
+    export E2E_SEATSHIM=$build/simtouch-seatshim.so
+  fi
 fi
 
 # nothing is to be written into the checkout

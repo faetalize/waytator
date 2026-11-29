@@ -91,7 +91,7 @@ tests/e2e/run -k pinch -v      # pytest's own arguments work
 **With Nix,** `tests/e2e/run` builds everything from `tests/e2e/default.nix`: waytator from your checkout, and
 sway and python from the nixpkgs revision `flake.lock` pins, so CI and every machine run the same compositor.
 
-**Without Nix** (or with `WAYTATOR_E2E_NIX=0`) it uses your `sway`, `swaymsg`, `dbus-daemon`, `python3` 3.11 or
+**Without Nix** (or with `WAYTATOR_E2E_NIX=0`) it uses your `sway` and `swaymsg` (not with `--visible`), `dbus-daemon`, `python3` 3.11 or
 newer, `curl` and waytator's build dependencies. It installs the pinned simtouch, along with `evdev` and
 `pytest` if your python lacks them, into a venv, and builds the seat shim and waytator, all under `build-e2e/`.
 It warns when your sway differs from the version in `tests/e2e/pins.json`, which is the one CI runs.
@@ -123,6 +123,10 @@ host's kernel and udev, so a container job can't.
 - **Move a tap that has to get through.** A touch libinput rejects takes its coordinates with it, and the
   kernel only sends the ones that changed. A tap in the same spot again lands wherever libinput last saw a
   finger.
+- **Pen and touch at once only goes so far on sway.** sway 1.12 passes on the pen coming near only while no
+  touch or pen tip is down, and never tells the app a touch lifted when it came down while the pen was down. A
+  test that needs either is marked `pen_and_touch_at_once`, and runs only with `--visible`, on a desktop whose
+  compositor does pass them on. A sway 1.12 desktop doesn't either.
 - **Aim in image pixels.** `session.at(x, y)` gives the window pixel an image pixel is shown at. The image's
   zoom and position depend on the size the window had when it opened.
 - **Show that it fails,** for instance by asserting a wrong value first.

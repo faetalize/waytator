@@ -719,6 +719,8 @@ waytator_window_load_preferences(WaytatorWindow *self)
                                                              "allow_highlighter_overlap",
                                                              NULL);
 
+  waytator_palm_rejection_read(&self->palm_rejection, key_file);
+
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
     g_autofree char *accelerator = NULL;
     g_autofree char *normalized = NULL;
@@ -861,6 +863,7 @@ waytator_window_save_preferences(WaytatorWindow *self)
                          WAYTATOR_SETTINGS_GROUP,
                          "allow_highlighter_overlap",
                          self->allow_highlighter_overlap);
+  waytator_palm_rejection_write(&self->palm_rejection, key_file);
   g_key_file_set_boolean(key_file,
                          WAYTATOR_SETTINGS_GROUP,
                          "remember_last_tool",
@@ -2224,6 +2227,57 @@ waytator_window_new_screenshots_page(WaytatorWindow *self)
 }
 
 static void
+waytator_window_palm_rejection_changed(AdwSwitchRow   *row,
+                                       GParamSpec     *pspec,
+                                       WaytatorWindow *self)
+{
+  GtkWidget *delay_row = g_object_get_data(G_OBJECT(row), "delay-row");
+
+  (void) pspec;
+
+  self->palm_rejection.enabled = adw_switch_row_get_active(row);
+  gtk_widget_set_sensitive(delay_row, self->palm_rejection.enabled);
+  waytator_window_save_preferences(self);
+}
+
+static void
+waytator_window_palm_rejection_delay_changed(AdwSpinRow     *row,
+                                             GParamSpec     *pspec,
+                                             WaytatorWindow *self)
+{
+  (void) pspec;
+
+  self->palm_rejection.delay_ms = (int) adw_spin_row_get_value(row);
+  waytator_window_save_preferences(self);
+}
+
+static void
+waytator_window_add_pen_preferences(WaytatorWindow     *self,
+                                    AdwPreferencesPage *page)
+{
+  AdwPreferencesGroup *group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
+  AdwSwitchRow *switch_row = ADW_SWITCH_ROW(adw_switch_row_new());
+  AdwSpinRow *delay_row = ADW_SPIN_ROW(adw_spin_row_new_with_range(0, WAYTATOR_PALM_REJECTION_DELAY_MAX_MS, 50));
+
+  adw_preferences_group_set_title(group, "Pen and touch");
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(switch_row), "Palm rejection");
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(switch_row), "Ignore touches on the image while a pen is near");
+  adw_switch_row_set_active(switch_row, self->palm_rejection.enabled);
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(delay_row), "Delay after the pen leaves");
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(delay_row), "Milliseconds before touch works again");
+  adw_spin_row_set_value(delay_row, self->palm_rejection.delay_ms);
+  gtk_widget_set_sensitive(GTK_WIDGET(delay_row), self->palm_rejection.enabled);
+
+  adw_preferences_group_add(group, GTK_WIDGET(switch_row));
+  adw_preferences_group_add(group, GTK_WIDGET(delay_row));
+  adw_preferences_page_add(page, group);
+
+  g_object_set_data(G_OBJECT(switch_row), "delay-row", delay_row);
+  g_signal_connect(switch_row, "notify::active", G_CALLBACK(waytator_window_palm_rejection_changed), self);
+  g_signal_connect(delay_row, "notify::value", G_CALLBACK(waytator_window_palm_rejection_delay_changed), self);
+}
+
+static void
 waytator_window_show_preferences(WaytatorWindow *self)
 {
   AdwPreferencesDialog *dialog;
@@ -2440,6 +2494,7 @@ waytator_window_show_preferences(WaytatorWindow *self)
   adw_preferences_group_add(shortcuts_group, GTK_WIDGET(capture_screen_shortcut_row));
   adw_preferences_group_add(shortcuts_group, GTK_WIDGET(angle_snap_modifier_row));
   adw_preferences_page_add(page, group);
+  waytator_window_add_pen_preferences(self, page);
   adw_preferences_page_add(page, appearance_group);
   for (int i = WAYTATOR_SHORTCUT_TOOL_FIRST; i <= WAYTATOR_SHORTCUT_SIZE_INCREASE; i++)
     adw_preferences_group_add(tool_shortcuts_group,
@@ -5400,6 +5455,7 @@ waytator_window_dispose(GObject *object)
   g_clear_weak_pointer(&self->palette_add_button);
   g_clear_pointer(&self->saved_path, g_free);
   g_clear_pointer(&self->active_touch_sequences, g_hash_table_unref);
+  waytator_palm_rejection_clear(&self->palm_rejection);
   g_clear_pointer(&self->touch_tap_points, g_hash_table_unref);
 
   G_OBJECT_CLASS(waytator_window_parent_class)->dispose(object);
@@ -5568,6 +5624,7 @@ waytator_window_init_state(WaytatorWindow *self)
   self->window_background_opacity = 0.8;
   self->angle_snap_modifiers = GDK_SHIFT_MASK;
   self->allow_highlighter_overlap = TRUE;
+  waytator_palm_rejection_init(&self->palm_rejection);
   self->auto_copy_latest_change = FALSE;
   self->remember_last_tool = FALSE;
   self->default_primary_color = (GdkRGBA){0.96, 0.2, 0.28, 1.0};

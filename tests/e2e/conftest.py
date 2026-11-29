@@ -38,6 +38,18 @@ def identity(request) -> str:
     return "visible" if request.config.getoption("--visible") else "isolated"
 
 
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--visible"):
+        return
+    # sway 1.12 hands pen proximity on only while no touch or pen tip is down, and forgets the touches that came
+    # down with the pen when the pen lifts, so the app is never told of them
+    skip = pytest.mark.skip(reason="needs pen and touch at once, which sway 1.12 doesn't pass on. run with --visible "
+                                   "on a desktop that does")
+    for item in items:
+        if item.get_closest_marker("pen_and_touch_at_once") is not None:
+            item.add_marker(skip)
+
+
 @pytest.fixture(scope="session")
 def compositor(identity, tmp_path_factory):
     from simtouch import SEAT, isolation
@@ -113,8 +125,9 @@ def _check_the_pen_reaches(app, rig) -> None:
     if app.report.find("pen", mark, lambda event: event["phase"] == "proximity-out", timeout=5) is None:
         pytest.exit("the pen did not reach the waytator window, so nothing more was played. map the simtouch "
                     "touchscreen and pen to the output waytator opens on, see TESTING.md", returncode=4)
-    # libinput holds touches back for a moment after a paired pen leaves, and nothing says when that ends
-    time.sleep(0.2)
+    # waytator holds touches back for 500 ms after the pen leaves, and libinput for a moment after a paired pen
+    # does, which nothing announces
+    time.sleep(0.7)
 
 
 @dataclass
@@ -153,8 +166,9 @@ def waytator(request, identity, compositor, rig, countdown, tmp_path):
 
     apps = []
 
-    def start(tool: str = "brush") -> Session:
-        app = App(_tool("E2E_WAYTATOR"), _tool("E2E_DBUS_DAEMON"), compositor.wayland_display, tmp_path, tool)
+    def start(tool: str = "brush", **preferences: str) -> Session:
+        app = App(_tool("E2E_WAYTATOR"), _tool("E2E_DBUS_DAEMON"), compositor.wayland_display, tmp_path, tool,
+                  preferences)
         apps.append(app)
         if identity == "isolated":
             compositor.wait_fullscreen(APP_ID)

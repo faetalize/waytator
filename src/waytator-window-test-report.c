@@ -206,6 +206,16 @@ waytator_window_report_erase(WaytatorWindow *self,
 }
 
 void
+waytator_window_report_delete(WaytatorWindow *self)
+{
+  WaytatorTestReportLine *line = waytator_test_report_line_new("delete");
+
+  if (line != NULL)
+    waytator_window_report_add_document(self, line);
+  waytator_test_report_line_write(line);
+}
+
+void
 waytator_window_report_crop(WaytatorWindow *self,
                             int             left,
                             int             top,
@@ -325,7 +335,8 @@ waytator_window_report_event_position(WaytatorWindow *self,
 
 void
 waytator_window_report_touch(WaytatorWindow *self,
-                             GdkEvent       *event)
+                             GdkEvent       *event,
+                             gboolean        rejected)
 {
   WaytatorWindowReport *report = g_object_get_data(G_OBJECT(self), WAYTATOR_REPORT_KEY);
   WaytatorTestReportLine *line;
@@ -355,6 +366,8 @@ waytator_window_report_touch(WaytatorWindow *self,
   waytator_test_report_line_add_int(line, "id", GPOINTER_TO_UINT(gdk_event_get_event_sequence(event)));
   //how many fingers the canvas counts as down after this event
   waytator_test_report_line_add_int(line, "down", g_hash_table_size(self->active_touch_sequences));
+  if (rejected)
+    waytator_test_report_line_add_bool(line, "rejected", TRUE);
   if (waytator_window_report_event_position(self, event, &x, &y))
     waytator_window_report_add_window_point(self, line, x, y);
   waytator_window_report_defer(line);
@@ -441,6 +454,13 @@ waytator_window_report_view_line(WaytatorWindow        *self,
   waytator_test_report_line_add_doubles(line, "image", image, 2);
   waytator_test_report_line_add_doubles(line, "rect", shown, 4);
   waytator_test_report_line_add_double(line, "zoom", waytator_window_get_effective_zoom(self));
+  //the buttons beside a selected stroke, while there is one
+  if (gtk_widget_get_mapped(self->selection_actions)) {
+    waytator_test_report_line_begin_object(line, "selection");
+    waytator_window_report_add_widget(self, line, "edit", self->selection_edit_button);
+    waytator_window_report_add_widget(self, line, "delete", self->selection_delete_button);
+    waytator_test_report_line_end_object(line);
+  }
   return line;
 }
 
@@ -492,6 +512,7 @@ waytator_window_report_sample(gpointer user_data)
   WaytatorWindow *self = report->window;
   g_autofree char *seen = NULL;
   graphene_rect_t rect;
+  graphene_rect_t selection;
   double zoom;
 
   if (self->opening_zoom
@@ -510,14 +531,22 @@ waytator_window_report_sample(gpointer user_data)
     return G_SOURCE_CONTINUE;
   }
 
-  seen = g_strdup_printf("%d %d %.2f %.2f %.2f %.2f %.5f",
+  //the selection's buttons too, so a line follows when they show up, move or go
+  if (!gtk_widget_get_mapped(self->selection_actions)
+      || !gtk_widget_compute_bounds(self->selection_actions, GTK_WIDGET(self), &selection))
+    selection = GRAPHENE_RECT_INIT(0, 0, 0, 0);
+  seen = g_strdup_printf("%d %d %.2f %.2f %.2f %.2f %.5f %.1f %.1f %.1f %.1f",
                          gtk_widget_get_width(GTK_WIDGET(self)),
                          gtk_widget_get_height(GTK_WIDGET(self)),
                          rect.origin.x,
                          rect.origin.y,
                          rect.size.width,
                          rect.size.height,
-                         zoom);
+                         zoom,
+                         selection.origin.x,
+                         selection.origin.y,
+                         selection.size.width,
+                         selection.size.height);
   if (g_strcmp0(seen, report->seen) != 0) {
     g_set_str(&report->seen, seen);
     report->settled_samples = 0;

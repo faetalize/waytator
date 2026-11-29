@@ -48,6 +48,8 @@ waytator_sources = files(
   'waytator-notification.h',
   'waytator-ocr.c',
   'waytator-ocr.h',
+  'waytator-palm-rejection.c',
+  'waytator-palm-rejection.h',
   'waytator-passthrough.c',
   'waytator-passthrough.h',
   'waytator-pen-eraser.c',

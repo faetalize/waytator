@@ -3,6 +3,7 @@
 #include "waytator-canvas-view.h"
 #include "waytator-countdown.h"
 #include "waytator-document.h"
+#include "waytator-palm-rejection.h"
 #include "waytator-pen-eraser.h"
 #include "waytator-select.h"
 #include "waytator-settings.h"
@@ -50,6 +51,8 @@ struct _WaytatorWindow {
   GtkPicture *picture;
   GtkDrawingArea *drawing_area;
   GtkGesture *touch_pan_gesture;
+  //the pan drag over the whole canvas view, around the image too
+  GtkGesture *view_pan_gesture;
   GtkGesture *crop_gesture;
   GtkGesture *draw_gesture;
   GtkGesture *select_gesture;
@@ -57,6 +60,7 @@ struct _WaytatorWindow {
   GtkWidget *selection_area;
   GtkWidget *selection_actions;
   GtkWidget *selection_edit_button;
+  GtkWidget *selection_delete_button;
   GtkGesture *zoom_gesture;
   GtkEventController *touch_legacy_controller;
   GtkFixed *ocr_overlay;
@@ -317,6 +321,8 @@ struct _WaytatorWindow {
   int blur_type;
   WaytatorEraserStyle eraser_style;
   WaytatorPenEraser pen_eraser;
+  //touches on the image are ignored while a pen is near, see waytator-palm-rejection.c
+  WaytatorPalmRejection palm_rejection;
   //kept from every pointer event, for keeping GTK's layout motion away while the pen is in use
   WaytatorPenInput last_pointer_input;
   //the pen picked the tool, not a hand on the toolbar
@@ -453,6 +459,10 @@ void waytator_window_update_selection(WaytatorWindow *self);
 gboolean waytator_window_clear_selection(WaytatorWindow *self);
 gboolean waytator_window_delete_selection(WaytatorWindow *self);
 gboolean waytator_window_cancel_selection_drag(WaytatorWindow *self);
+//whether the canvas view's point is on the buttons beside the selected stroke
+gboolean waytator_window_selection_actions_at(WaytatorWindow *self,
+                                              double          viewport_x,
+                                              double          viewport_y);
 //where the selected stroke is in the document's list, -1 with nothing selected. the list is swapped for a copy by
 //undo and redo, the same place in the new one is the same stroke as long as none was added or removed
 int waytator_window_get_selection_index(WaytatorWindow *self);

@@ -295,8 +295,89 @@ waytator_window_touch_event(GtkEventControllerLegacy *controller,
     break;
   }
 
-  waytator_window_report_touch(self, event);
+  waytator_window_report_touch(self, event, FALSE);
   return FALSE;
+}
+
+//the pen has come near: whatever a touch had under way stops and leaves nothing behind. the touches go on to their
+//end, with every gesture turned away from them
+static void
+waytator_window_call_off_touches(WaytatorWindow *self)
+{
+  if (g_hash_table_size(self->active_touch_sequences) == 0)
+    return;
+
+  waytator_window_cancel_current_interaction(self);
+  waytator_window_cancel_touch_tool_gestures(self);
+  if (self->zoom_gesture != NULL)
+    gtk_gesture_set_state(self->zoom_gesture, GTK_EVENT_SEQUENCE_DENIED);
+  if (self->view_pan_gesture != NULL)
+    gtk_gesture_set_state(self->view_pan_gesture, GTK_EVENT_SEQUENCE_DENIED);
+  waytator_window_cancel_touch_tap(self, "after the pen came near");
+}
+
+//a touch landing on the buttons beside the selected stroke, which are controls like the toolbar
+static gboolean
+waytator_window_touch_on_selection_actions(WaytatorWindow *self,
+                                           GdkEvent       *event)
+{
+  graphene_point_t in_window;
+  graphene_point_t in_view;
+  double surface_x;
+  double surface_y;
+  double x;
+  double y;
+
+  if (!gtk_widget_get_mapped(self->selection_actions) || !gdk_event_get_position(event, &x, &y))
+    return FALSE;
+
+  //events come in surface coordinates, the window's own moved by its shadow when it has one
+  gtk_native_get_surface_transform(GTK_NATIVE(self), &surface_x, &surface_y);
+  in_window = GRAPHENE_POINT_INIT(x - surface_x, y - surface_y);
+  return gtk_widget_compute_point(GTK_WIDGET(self), GTK_WIDGET(self->canvas_view), &in_window, &in_view)
+      && waytator_window_selection_actions_at(self, in_view.x, in_view.y);
+}
+
+//ahead of everything on the canvas view, image and the space around it, so an ignored touch reaches none of it.
+//the toolbars aren't inside it, and the selection's buttons, which are, are let through: both keep taking taps
+static gboolean
+waytator_window_palm_rejection_touch(GtkEventControllerLegacy *controller,
+                                     GdkEvent                 *event,
+                                     gpointer                  user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+  GdkEventSequence *sequence = gdk_event_get_event_sequence(event);
+  gboolean ignored;
+
+  (void) controller;
+
+  //a popover on the canvas is a surface of its own, with its own controls
+  if (gdk_event_get_surface(event) != gtk_native_get_surface(GTK_NATIVE(self)))
+    return FALSE;
+
+  switch (gdk_event_get_event_type(event)) {
+  case GDK_TOUCH_BEGIN:
+    if (waytator_window_touch_on_selection_actions(self, event)) {
+      //its id may be one an ignored touch had, whose end never came
+      waytator_palm_rejection_touch_event(&self->palm_rejection, sequence, TRUE);
+      return FALSE;
+    }
+    ignored = waytator_palm_rejection_touch_begin(&self->palm_rejection, sequence, g_get_monotonic_time());
+    break;
+  case GDK_TOUCH_UPDATE:
+    ignored = waytator_palm_rejection_touch_event(&self->palm_rejection, sequence, FALSE);
+    break;
+  case GDK_TOUCH_END:
+  case GDK_TOUCH_CANCEL:
+    ignored = waytator_palm_rejection_touch_event(&self->palm_rejection, sequence, TRUE);
+    break;
+  default:
+    return FALSE;
+  }
+
+  if (ignored)
+    waytator_window_report_touch(self, event, TRUE);
+  return ignored;
 }
 
 static WaytatorPenInput
@@ -326,10 +407,18 @@ waytator_window_pen_eraser_event(GtkEventControllerLegacy *controller,
   (void) controller;
 
   waytator_window_report_pen(self, event);
+  if (type == GDK_PROXIMITY_OUT && self->palm_rejection.pen_in_range)
+    waytator_palm_rejection_pen_out(&self->palm_rejection, g_get_monotonic_time());
+
   if (type != GDK_MOTION_NOTIFY && type != GDK_PROXIMITY_IN && type != GDK_BUTTON_PRESS)
     return FALSE;
 
   input = waytator_window_classify_pen_input(event);
+
+  //any event of the nib or the eraser end says the pen is near, should its coming into range have gone unseen
+  if ((input == WAYTATOR_PEN_INPUT_NIB || input == WAYTATOR_PEN_INPUT_ERASER)
+      && waytator_palm_rejection_pen_in(&self->palm_rejection, g_get_monotonic_time()))
+    waytator_window_call_off_touches(self);
 
   //GTK's layout motion, kept from every gesture in the window, mid-stroke included
   if (type == GDK_MOTION_NOTIFY && waytator_pen_input_swallows_layout_motion(self->last_pointer_input, input))
@@ -1586,6 +1675,7 @@ waytator_window_setup_controllers(WaytatorWindow *self)
   GtkGesture *zoom;
   GtkGesture *right_click;
   GtkEventController *legacy;
+  GtkEventController *palm_rejection;
   GtkEventController *pen_eraser;
   GtkEventController *pad;
   GtkEventController *motion;
@@ -1603,6 +1693,7 @@ waytator_window_setup_controllers(WaytatorWindow *self)
   g_signal_connect(pan_drag, "drag-update", G_CALLBACK(waytator_window_pan_update), self);
   g_signal_connect(pan_drag, "drag-end", G_CALLBACK(waytator_window_pan_end), self);
   gtk_widget_add_controller(GTK_WIDGET(self->canvas_view), GTK_EVENT_CONTROLLER(pan_drag));
+  self->view_pan_gesture = pan_drag;
 
   pan_drag_touch = gtk_gesture_drag_new();
   gtk_gesture_single_set_touch_only(GTK_GESTURE_SINGLE(pan_drag_touch), TRUE);
@@ -1638,6 +1729,11 @@ waytator_window_setup_controllers(WaytatorWindow *self)
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(right_click), GDK_BUTTON_SECONDARY);
   g_signal_connect(right_click, "pressed", G_CALLBACK(waytator_window_canvas_right_clicked), self);
   gtk_widget_add_controller(GTK_WIDGET(self->canvas_view), GTK_EVENT_CONTROLLER(right_click));
+
+  palm_rejection = gtk_event_controller_legacy_new();
+  gtk_event_controller_set_propagation_phase(palm_rejection, GTK_PHASE_CAPTURE);
+  g_signal_connect(palm_rejection, "event", G_CALLBACK(waytator_window_palm_rejection_touch), self);
+  gtk_widget_add_controller(GTK_WIDGET(self->canvas_view), palm_rejection);
 
   legacy = gtk_event_controller_legacy_new();
   gtk_event_controller_set_propagation_phase(legacy, GTK_PHASE_CAPTURE);
