@@ -43,9 +43,10 @@ def pytest_collection_modifyitems(config, items):
         return
     # sway 1.12 hands pen proximity on only while no touch or pen tip is down, and forgets the touches that came
     # down with the pen when the pen lifts, so the app is never told of them
-    skip = pytest.mark.skip(reason="the headless sway doesn't pass on pen and touch at once, run with --visible")
+    skip = pytest.mark.skip(reason="needs pen and touch at once, which sway 1.12 doesn't pass on. run with --visible "
+                                   "on a desktop that does")
     for item in items:
-        if item.get_closest_marker("desktop_only") is not None:
+        if item.get_closest_marker("pen_and_touch_at_once") is not None:
             item.add_marker(skip)
 
 

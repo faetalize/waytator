@@ -145,7 +145,7 @@ def test_a_palm_landing_during_a_pen_stroke_leaves_it_alone(waytator):
     assert session.report.since(mark, "cancel") == []
 
 
-@pytest.mark.desktop_only
+@pytest.mark.pen_and_touch_at_once
 def test_the_pen_coming_near_calls_off_a_palm_already_drawing(waytator):
     session = waytator("brush")
     hands = session.hands

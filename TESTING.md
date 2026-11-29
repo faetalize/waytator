@@ -125,7 +125,8 @@ host's kernel and udev, so a container job can't.
   finger.
 - **Pen and touch at once only goes so far on sway.** sway 1.12 passes on the pen coming near only while no
   touch or pen tip is down, and never tells the app a touch lifted when it came down while the pen was down. A
-  test that needs either is marked `desktop_only`, and runs only with `--visible`.
+  test that needs either is marked `pen_and_touch_at_once`, and runs only with `--visible`, on a desktop whose
+  compositor does pass them on. A sway 1.12 desktop doesn't either.
 - **Aim in image pixels.** `session.at(x, y)` gives the window pixel an image pixel is shown at. The image's
   zoom and position depend on the size the window had when it opened.
 - **Show that it fails,** for instance by asserting a wrong value first.
