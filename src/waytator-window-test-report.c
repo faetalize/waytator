@@ -325,7 +325,8 @@ waytator_window_report_event_position(WaytatorWindow *self,
 
 void
 waytator_window_report_touch(WaytatorWindow *self,
-                             GdkEvent       *event)
+                             GdkEvent       *event,
+                             gboolean        rejected)
 {
   WaytatorWindowReport *report = g_object_get_data(G_OBJECT(self), WAYTATOR_REPORT_KEY);
   WaytatorTestReportLine *line;
@@ -355,6 +356,8 @@ waytator_window_report_touch(WaytatorWindow *self,
   waytator_test_report_line_add_int(line, "id", GPOINTER_TO_UINT(gdk_event_get_event_sequence(event)));
   //how many fingers the canvas counts as down after this event
   waytator_test_report_line_add_int(line, "down", g_hash_table_size(self->active_touch_sequences));
+  if (rejected)
+    waytator_test_report_line_add_bool(line, "rejected", TRUE);
   if (waytator_window_report_event_position(self, event, &x, &y))
     waytator_window_report_add_window_point(self, line, x, y);
   waytator_window_report_defer(line);

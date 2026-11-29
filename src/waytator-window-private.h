@@ -3,6 +3,7 @@
 #include "waytator-canvas-view.h"
 #include "waytator-countdown.h"
 #include "waytator-document.h"
+#include "waytator-palm-rejection.h"
 #include "waytator-pen-eraser.h"
 #include "waytator-select.h"
 #include "waytator-settings.h"
@@ -50,6 +51,8 @@ struct _WaytatorWindow {
   GtkPicture *picture;
   GtkDrawingArea *drawing_area;
   GtkGesture *touch_pan_gesture;
+  //the pan drag over the whole canvas view, around the image too
+  GtkGesture *view_pan_gesture;
   GtkGesture *crop_gesture;
   GtkGesture *draw_gesture;
   GtkGesture *select_gesture;
@@ -317,6 +320,8 @@ struct _WaytatorWindow {
   int blur_type;
   WaytatorEraserStyle eraser_style;
   WaytatorPenEraser pen_eraser;
+  //touches on the image are ignored while a pen is near, see waytator-palm-rejection.c
+  WaytatorPalmRejection palm_rejection;
   //kept from every pointer event, for keeping GTK's layout motion away while the pen is in use
   WaytatorPenInput last_pointer_input;
   //the pen picked the tool, not a hand on the toolbar

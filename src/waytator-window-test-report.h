@@ -30,9 +30,11 @@ void waytator_window_report_cancel(WaytatorWindow *self,
 //event is "undo" or "redo"
 void waytator_window_report_history(WaytatorWindow *self,
                                     const char     *event);
-//written once everything the event leads to has happened, so whatever it did is in the report ahead of it
+//written once everything the event leads to has happened, so whatever it did is in the report ahead of it.
+//rejected for a touch palm rejection keeps from the canvas
 void waytator_window_report_touch(WaytatorWindow *self,
-                                  GdkEvent       *event);
+                                  GdkEvent       *event,
+                                  gboolean        rejected);
 //only proximity events are written, the same way as touches
 void waytator_window_report_pen(WaytatorWindow *self,
                                 GdkEvent       *event);
@@ -107,10 +109,12 @@ waytator_window_report_history(WaytatorWindow *self,
 
 static inline void
 waytator_window_report_touch(WaytatorWindow *self,
-                             GdkEvent       *event)
+                             GdkEvent       *event,
+                             gboolean        rejected)
 {
   (void) self;
   (void) event;
+  (void) rejected;
 }
 
 static inline void
