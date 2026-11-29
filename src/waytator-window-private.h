@@ -459,6 +459,10 @@ void waytator_window_update_selection(WaytatorWindow *self);
 gboolean waytator_window_clear_selection(WaytatorWindow *self);
 gboolean waytator_window_delete_selection(WaytatorWindow *self);
 gboolean waytator_window_cancel_selection_drag(WaytatorWindow *self);
+//whether the canvas view's point is on the buttons beside the selected stroke
+gboolean waytator_window_selection_actions_at(WaytatorWindow *self,
+                                              double          viewport_x,
+                                              double          viewport_y);
 //where the selected stroke is in the document's list, -1 with nothing selected. the list is swapped for a copy by
 //undo and redo, the same place in the new one is the same stroke as long as none was added or removed
 int waytator_window_get_selection_index(WaytatorWindow *self);

@@ -289,7 +289,7 @@ waytator_window_selection_delete_clicked(GtkButton *button,
 
 //the buttons lie over the viewport like the strokes do. a button only claims its press once it is let go, so the
 //press comes by here first and has to be left alone
-static gboolean
+gboolean
 waytator_window_selection_actions_at(WaytatorWindow *self,
                                      double          viewport_x,
                                      double          viewport_y)
