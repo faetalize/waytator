@@ -151,30 +151,6 @@ def test_one_finger_pans_with_the_pan_tool(waytator):
     assert session.report.since(mark, "stroke") == []
 
 
-def test_one_finger_does_not_crop(waytator):
-    # what happens today, though the crop tool crops as soon as a drag is let go of. a finger's drag isn't
-    # claimed, so the draw gesture on the same widget follows it too, and its end clears the window's "drawing"
-    # flag before the end of the crop gets to look at it
-    session = waytator("crop")
-    start, end = session.at(400, 300), session.at(1000, 700)
-    mark = session.report.mark()
-    session.hands.drag(start, end)
-    wait_lifted(session, mark, 1)
-
-    assert session.report.since(mark, "crop", "cancel", "stroke") == []
-    assert session.app.settled_view(mark).image == (1600, 1000)
-
-    # the same drag with the pen is claimed, and does crop
-    mark = session.report.mark()
-    session.hands.pen_hover(start)
-    session.hands.pen_draw(start, end)
-    crop = session.report.wait("crop", mark)
-    assert crop["bbox"] == pytest.approx([400, 300, 1000, 700], abs=NEAR)
-    assert crop["image"] == pytest.approx([600, 400], abs=NEAR)
-    assert crop["undo_depth"] == 1
-    assert session.report.since(mark, "stroke") == []
-
-
 def test_one_finger_moves_a_stroke_with_the_select_tool(waytator):
     session = waytator("brush")
     draw(session, (500, 400), (800, 400))

@@ -72,6 +72,19 @@ def test_only_the_brush_follows_pressure(waytator, tool, width):
     assert (stroke["min_width"], stroke["max_width"]) == (width, width)
 
 
+def test_pen_drag_crops(waytator):
+    session = waytator("crop")
+    start, end = session.at(400, 300), session.at(1000, 700)
+    mark = session.report.mark()
+    session.hands.pen_hover(start)
+    session.hands.pen_draw(start, end)
+    crop = session.report.wait("crop", mark)
+    assert crop["bbox"] == pytest.approx([400, 300, 1000, 700], abs=NEAR)
+    assert crop["image"] == pytest.approx([600, 400], abs=NEAR)
+    assert crop["undo_depth"] == 1
+    assert session.report.since(mark, "stroke") == []
+
+
 def test_eraser_end_picks_the_eraser_and_the_nib_brings_the_tool_back(waytator):
     # not the brush a window starts with, so that coming back to it means something
     session = waytator("highlighter")
