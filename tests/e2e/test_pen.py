@@ -148,30 +148,7 @@ def test_a_tool_picked_by_hand_stays(waytator):
     assert tool_changes(session, mark) == [("eraser", "pen-flip"), ("highlighter", "pen-flip")]
 
 
-# palm rejection
-
-
-def test_touches_reach_the_canvas_while_an_unpaired_pen_is_in_range(waytator):
-    # what happens today: nothing in waytator holds touches back for the pen, and libinput has no reason to for
-    # a pen it doesn't know to be part of the touchscreen. palm rejection (#86) will change this
-    session = waytator("brush")
-    mark = session.report.mark()
-    session.hands.pen_hover(session.at(1100, 650))
-    proximity(session, mark, "proximity-in", "pen")
-
-    session.hands.drag(session.at(500, 400), session.at(800, 400))
-    stroke = session.report.wait("stroke", mark)
-    assert stroke["bbox"] == pytest.approx([500, 400, 800, 400], abs=NEAR)
-
-    first, second = session.at(500, 500), session.at(700, 500)
-    session.hands.fingers([first, second])
-    undone = session.report.wait("undo", mark)
-    assert (undone["strokes"], undone["redo_depth"]) == (0, 1)
-
-    kinds = [(event["event"], event.get("phase")) for event in session.report.since(mark, "pen", "touch")]
-    assert kinds[0] == ("pen", "proximity-in")
-    assert ("pen", "proximity-out") not in kinds
-    assert kinds.count(("touch", "begin")) == 3
+# what libinput does for a pen it knows to be part of the touchscreen
 
 
 def tap_until_one_arrives(session):
@@ -185,9 +162,10 @@ def tap_until_one_arrives(session):
         # libinput last saw a finger
         tried.append(session.at(1000 + 10 * attempt, 300 + 10 * attempt))
         session.hands.tap(tried[-1])
-        if session.report.find("touch", mark, timeout=0.5):
+        # waytator itself ignores touches for a moment after the pen leaves, those still get a line
+        if session.report.find("touch", mark, lambda event: not event.get("rejected"), timeout=0.5):
             # on a slow machine this can be the line of a tap from before the last one
-            first = session.report.since(mark, "touch")[0]
+            first = [event for event in session.report.since(mark, "touch") if not event.get("rejected")][0]
             arrived = [point for point in tried if near(first, point)]
             assert arrived, f"a touch arrived where none was put: {first}, tapped at {tried}"
             return mark, arrived[0]

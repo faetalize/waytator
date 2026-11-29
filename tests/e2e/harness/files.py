@@ -21,11 +21,13 @@ def write_png(path: Path, width: int, height: int, colour: tuple[int, int, int] 
                      + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b""))
 
 
-def write_settings(config_home: Path, tool: str) -> Path:
-    """preferences that start the window with this tool, the way "remember last tool" leaves them."""
+def write_settings(config_home: Path, tool: str, preferences: dict[str, str] | None = None) -> Path:
+    """preferences that start the window with this tool, the way "remember last tool" leaves them, and any others
+    given by their key in the file."""
     path = config_home / "waytator" / "settings.ini"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"[preferences]\nremember_last_tool=true\n\n[last_tool]\ntool={tool}\n")
+    lines = "".join(f"{key}={value}\n" for key, value in (preferences or {}).items())
+    path.write_text(f"[preferences]\nremember_last_tool=true\n{lines}\n[last_tool]\ntool={tool}\n")
     return path
 
 

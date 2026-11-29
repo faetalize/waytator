@@ -31,14 +31,15 @@ def _first_line(process: Process, timeout: float = 10.0) -> str:
 class App:
     """one fullscreen waytator window with a freshly made image open."""
 
-    def __init__(self, binary: str, dbus_daemon: str, wayland_display: str, workdir: Path, tool: str) -> None:
+    def __init__(self, binary: str, dbus_daemon: str, wayland_display: str, workdir: Path, tool: str,
+                 preferences: dict[str, str] | None = None) -> None:
         self.processes: list[Process] = []
         # short, a socket path has little room
         self.runtime = Path(tempfile.mkdtemp(prefix="waytator-e2e-"))
         try:
             home = workdir / "home"
             env = base_environment(home, self.runtime)
-            write_settings(Path(env["XDG_CONFIG_HOME"]), tool)
+            write_settings(Path(env["XDG_CONFIG_HOME"]), tool, preferences)
             self.wl_copy_log = workdir / "wl-copy.log"
             stubs = write_wl_copy_stub(workdir / "bin", self.wl_copy_log).parent
             env["PATH"] = f"{stubs}{os.pathsep}{env.get('PATH', os.defpath)}"
