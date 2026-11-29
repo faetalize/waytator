@@ -134,13 +134,18 @@ def test_a_palm_landing_during_a_pen_stroke_leaves_it_alone(waytator):
     with session.hands.rig.screen.frame():
         for contact in palm:
             contact.up()
-    wait_ignored(session, mark, 2)
 
+    # both parts of the palm reached the canvas, and were ignored, before the line was done. sway 1.12 never tells
+    # the app they lifted: it forgets the touches that came down while the pen was down, so no ends are waited for
+    touches = [event for event in session.report.events()[mark:session.report.events().index(stroke)]
+               if event["event"] == "touch"]
+    assert [(event["phase"], event.get("rejected")) for event in touches] == [("begin", True)] * 2, touches
     assert stroke["bbox"] == pytest.approx([400, 400, 1000, 400], abs=NEAR)
     assert (stroke["strokes"], stroke["undo_depth"]) == (1, 1)
     assert session.report.since(mark, "cancel") == []
 
 
+@pytest.mark.desktop_only
 def test_the_pen_coming_near_calls_off_a_palm_already_drawing(waytator):
     session = waytator("brush")
     hands = session.hands

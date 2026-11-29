@@ -123,6 +123,9 @@ host's kernel and udev, so a container job can't.
 - **Move a tap that has to get through.** A touch libinput rejects takes its coordinates with it, and the
   kernel only sends the ones that changed. A tap in the same spot again lands wherever libinput last saw a
   finger.
+- **Pen and touch at once only goes so far on sway.** sway 1.12 passes on the pen coming near only while no
+  touch or pen tip is down, and never tells the app a touch lifted when it came down while the pen was down. A
+  test that needs either is marked `desktop_only`, and runs only with `--visible`.
 - **Aim in image pixels.** `session.at(x, y)` gives the window pixel an image pixel is shown at. The image's
   zoom and position depend on the size the window had when it opened.
 - **Show that it fails,** for instance by asserting a wrong value first.

@@ -38,6 +38,17 @@ def identity(request) -> str:
     return "visible" if request.config.getoption("--visible") else "isolated"
 
 
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--visible"):
+        return
+    # sway 1.12 hands pen proximity on only while no touch or pen tip is down, and forgets the touches that came
+    # down with the pen when the pen lifts, so the app is never told of them
+    skip = pytest.mark.skip(reason="the headless sway doesn't pass on pen and touch at once, run with --visible")
+    for item in items:
+        if item.get_closest_marker("desktop_only") is not None:
+            item.add_marker(skip)
+
+
 @pytest.fixture(scope="session")
 def compositor(identity, tmp_path_factory):
     from simtouch import SEAT, isolation
