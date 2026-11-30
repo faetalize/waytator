@@ -82,6 +82,8 @@ waytator_sources = files(
   'waytator-settings.h',
   'waytator-stroke.c',
   'waytator-stroke.h',
+  'waytator-tool-behaviour.c',
+  'waytator-tool-behaviour.h',
   'waytator-transform.c',
   'waytator-transform.h',
   'waytator-types.h',
