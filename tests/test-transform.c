@@ -336,6 +336,34 @@ test_turn_turns_text(void)
   g_assert_cmpfloat_with_epsilon(y, WIDTH - before_x, EPSILON);
 }
 
+//a click with the crop tool and no drag, at a point between pixels as fit zoom almost always gives, crops nothing
+static void
+test_crop_click_keeps_image(void)
+{
+  int left = -1;
+  int top = -1;
+  int width = -1;
+  int height = -1;
+
+  g_assert_false(waytator_transform_crop_rect(40.3, 25.7, 40.3, 25.7, WIDTH, HEIGHT, &left, &top, &width, &height));
+}
+
+//a drag keeps every pixel it touches
+static void
+test_crop_drag_keeps_touched_pixels(void)
+{
+  int left = -1;
+  int top = -1;
+  int width = -1;
+  int height = -1;
+
+  g_assert_true(waytator_transform_crop_rect(30.5, 50.2, 10.2, 20.6, WIDTH, HEIGHT, &left, &top, &width, &height));
+  g_assert_cmpint(left, ==, 10);
+  g_assert_cmpint(top, ==, 20);
+  g_assert_cmpint(width, ==, 21);
+  g_assert_cmpint(height, ==, 31);
+}
+
 static void
 test_crop_carries_strokes(void)
 {
@@ -419,6 +447,8 @@ main(int argc, char **argv)
   g_test_add_func("/transform/round-trip", test_round_trip);
   g_test_add_func("/transform/flip-keeps-text-readable", test_flip_keeps_text_readable);
   g_test_add_func("/transform/turn-turns-text", test_turn_turns_text);
+  g_test_add_func("/transform/crop-click-keeps-image", test_crop_click_keeps_image);
+  g_test_add_func("/transform/crop-drag-keeps-touched-pixels", test_crop_drag_keeps_touched_pixels);
   g_test_add_func("/transform/crop-carries-strokes", test_crop_carries_strokes);
   g_test_add_func("/transform/blur-merges-into-image", test_blur_merges_into_image);
 

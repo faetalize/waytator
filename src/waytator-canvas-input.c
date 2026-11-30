@@ -1225,15 +1225,22 @@ waytator_window_crop_end(GtkGestureDrag *gesture,
   self->drawing = FALSE;
 
   if (gtk_gesture_drag_get_start_point(gesture, NULL, NULL)) {
-    const int image_width = gdk_texture_get_width(self->texture);
-    const int image_height = gdk_texture_get_height(self->texture);
-    const int left = CLAMP((int) floor(MIN(self->crop_start_x, self->crop_end_x)), 0, MAX(0, image_width - 1));
-    const int top = CLAMP((int) floor(MIN(self->crop_start_y, self->crop_end_y)), 0, MAX(0, image_height - 1));
-    const int right = CLAMP((int) ceil(MAX(self->crop_start_x, self->crop_end_x)), 1, image_width);
-    const int bottom = CLAMP((int) ceil(MAX(self->crop_start_y, self->crop_end_y)), 1, image_height);
+    int left;
+    int top;
+    int width;
+    int height;
 
-    if (right > left && bottom > top)
-      waytator_window_apply_crop(self, left, top, right - left, bottom - top);
+    if (waytator_transform_crop_rect(self->crop_start_x,
+                                     self->crop_start_y,
+                                     self->crop_end_x,
+                                     self->crop_end_y,
+                                     gdk_texture_get_width(self->texture),
+                                     gdk_texture_get_height(self->texture),
+                                     &left,
+                                     &top,
+                                     &width,
+                                     &height))
+      waytator_window_apply_crop(self, left, top, width, height);
   }
 
   self->crop_start_x = 0.0;

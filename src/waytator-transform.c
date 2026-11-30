@@ -165,6 +165,37 @@ waytator_transform_merge_stroke(cairo_surface_t *source,
   return result;
 }
 
+gboolean
+waytator_transform_crop_rect(double start_x,
+                             double start_y,
+                             double end_x,
+                             double end_y,
+                             int    image_width,
+                             int    image_height,
+                             int   *left,
+                             int   *top,
+                             int   *width,
+                             int   *height)
+{
+  const int crop_left = CLAMP((int) floor(MIN(start_x, end_x)), 0, MAX(0, image_width - 1));
+  const int crop_top = CLAMP((int) floor(MIN(start_y, end_y)), 0, MAX(0, image_height - 1));
+  const int crop_right = CLAMP((int) ceil(MAX(start_x, end_x)), 1, image_width);
+  const int crop_bottom = CLAMP((int) ceil(MAX(start_y, end_y)), 1, image_height);
+
+  //a click, or a drag along one line, rounds out to a pixel or a strip that nobody meant to keep
+  if (fabs(end_x - start_x) < 1.0 || fabs(end_y - start_y) < 1.0)
+    return FALSE;
+
+  if (crop_right <= crop_left || crop_bottom <= crop_top)
+    return FALSE;
+
+  *left = crop_left;
+  *top = crop_top;
+  *width = crop_right - crop_left;
+  *height = crop_bottom - crop_top;
+  return TRUE;
+}
+
 cairo_surface_t *
 waytator_transform_crop_surface(cairo_surface_t *source,
                                 int              left,
