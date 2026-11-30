@@ -160,6 +160,22 @@ waytator_window_cancel_touch_tool_gestures(WaytatorWindow *self)
     gtk_gesture_set_state(self->select_gesture, GTK_EVENT_SEQUENCE_DENIED);
 }
 
+//like waytator_window_cancel_touch_tool_gestures, but the touches' points are dropped rather than turned away.
+//a gesture holding a point from one device ignores every other device until that point ends, so a palm that was
+//only turned away kept the pen from drawing for as long as it rested there
+static void
+waytator_window_reset_touch_tool_gestures(WaytatorWindow *self)
+{
+  GtkGesture *gestures[] = {
+    self->touch_pan_gesture, self->crop_gesture, self->draw_gesture, self->select_gesture,
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS(gestures); i++) {
+    if (gestures[i] != NULL)
+      gtk_event_controller_reset(GTK_EVENT_CONTROLLER(gestures[i]));
+  }
+}
+
 static void
 waytator_window_reset_touch_tap(WaytatorWindow *self)
 {
@@ -310,7 +326,7 @@ waytator_window_call_off_touches(WaytatorWindow *self)
     return;
 
   waytator_window_cancel_current_interaction(self);
-  waytator_window_cancel_touch_tool_gestures(self);
+  waytator_window_reset_touch_tool_gestures(self);
   if (self->zoom_gesture != NULL)
     gtk_gesture_set_state(self->zoom_gesture, GTK_EVENT_SEQUENCE_DENIED);
   if (self->view_pan_gesture != NULL)
