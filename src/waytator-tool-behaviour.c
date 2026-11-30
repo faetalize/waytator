@@ -85,3 +85,27 @@ waytator_tool_event_pressure(WaytatorTool tool,
 
   return value;
 }
+
+gboolean
+waytator_tool_uses_draw_gesture(WaytatorTool tool)
+{
+  switch (tool) {
+  case WAYTATOR_TOOL_PAN:
+  case WAYTATOR_TOOL_SELECT:
+  case WAYTATOR_TOOL_CROP:
+  case WAYTATOR_TOOL_OCR:
+    return FALSE;
+  case WAYTATOR_TOOL_BRUSH:
+  case WAYTATOR_TOOL_MARKER:
+  case WAYTATOR_TOOL_ERASER:
+  case WAYTATOR_TOOL_RECTANGLE:
+  case WAYTATOR_TOOL_CIRCLE:
+  case WAYTATOR_TOOL_LINE:
+  case WAYTATOR_TOOL_ARROW:
+  case WAYTATOR_TOOL_TEXT:
+  case WAYTATOR_TOOL_BLUR:
+    return TRUE;
+  }
+
+  g_return_val_if_reached(TRUE);
+}

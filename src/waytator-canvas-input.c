@@ -1489,7 +1489,7 @@ waytator_window_draw_end(GtkGestureDrag *gesture,
 
   //a finger is seen by the crop, select and pan gestures too, and nothing claims it for them. this gesture's end
   //comes first and leaves their drag alone, or the crop finds it over and drops the crop
-  if (waytator_tool_is_non_drawing(self->active_tool))
+  if (!waytator_tool_uses_draw_gesture(self->active_tool))
     return;
 
   self->drawing = FALSE;

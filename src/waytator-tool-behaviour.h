@@ -49,6 +49,10 @@ typedef struct {
 
 WaytatorToolBehaviour waytator_tool_behaviour(WaytatorTool tool);
 
+//whether the draw gesture works for this tool. the crop, select and pan gestures see the same finger and do the
+//work of the tools it doesn't, so its handlers leave their state alone
+gboolean waytator_tool_uses_draw_gesture(WaytatorTool tool);
+
 //the pressure a tool draws with from one event, or -1 for none. has_axis and value are what gdk_event_get_axis
 //gave, tool_axes the axes the pen says it has, or GDK_AXIS_FLAG_PRESSURE when there is no pen to ask
 double waytator_tool_event_pressure(WaytatorTool tool,
