@@ -271,6 +271,16 @@ test_shortcut_defaults = executable(
 )
 test('shortcut-defaults', test_shortcut_defaults)
 
+#a piped image is read without holding up the main loop
+test_stream_read = executable(
+  'test-stream-read',
+  'test-stream-read.c',
+  files('../src/waytator-stream-read.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep],
+)
+test('stream-read', test_stream_read)
+
 #the pen's dot cursor, drawn for the screen's scale
 test_dot_cursor = executable(
   'test-dot-cursor',
