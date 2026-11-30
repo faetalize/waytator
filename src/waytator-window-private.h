@@ -4,6 +4,7 @@
 #include "waytator-countdown.h"
 #include "waytator-document.h"
 #include "waytator-palm-rejection.h"
+#include "waytator-paste-key.h"
 #include "waytator-pen-eraser.h"
 #include "waytator-select.h"
 #include "waytator-settings.h"
@@ -227,6 +228,7 @@ struct _WaytatorWindow {
   gboolean from_capture;
   //set in dispose, for callbacks that hold a reference past it
   gboolean disposed;
+  WaytatorPasteKey paste_key;
   //a fresh capture is still being written to the screenshot folder
   gboolean capture_storing;
   //counts the images this window has shown, so late news about an old one can be told apart
