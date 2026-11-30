@@ -261,6 +261,16 @@ test_tool_behaviour = executable(
 )
 test('tool-behaviour', test_tool_behaviour)
 
+#a shortcut added in a newer version gives way to a key the user already chose
+test_shortcut_defaults = executable(
+  'test-shortcut-defaults',
+  'test-shortcut-defaults.c',
+  files('../src/waytator-shortcut-defaults.c'),
+  include_directories: waytator_include,
+  dependencies: [gobject_dep],
+)
+test('shortcut-defaults', test_shortcut_defaults)
+
 #the pen's dot cursor, drawn for the screen's scale
 test_dot_cursor = executable(
   'test-dot-cursor',

@@ -57,6 +57,7 @@ waytator_sources = files(
   'waytator-passthrough.c',
   'waytator-passthrough.h',
   'waytator-paste-key.c',
+  'waytator-shortcut-defaults.c',
   'waytator-paste-key.h',
   'waytator-pen-eraser.c',
   'waytator-pen-eraser.h',

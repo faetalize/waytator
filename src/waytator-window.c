@@ -16,6 +16,7 @@
 #include "waytator-render.h"
 #include "waytator-save.h"
 #include "waytator-screenshot.h"
+#include "waytator-shortcut-defaults.h"
 #include "waytator-stroke.h"
 #include "waytator-tablet-button.h"
 #include "waytator-transform.h"
@@ -445,6 +446,13 @@ waytator_window_accelerators_equal(const char *first,
       && first_modifiers == second_modifiers;
 }
 
+static gboolean
+waytator_window_accelerators_equal_func(gconstpointer first,
+                                        gconstpointer second)
+{
+  return waytator_window_accelerators_equal(first, second);
+}
+
 //the keys bound in main.c, which nothing in the preferences can take over
 static const struct {
   const char *action;
@@ -639,6 +647,8 @@ waytator_window_angle_snap_modifier_label(GdkModifierType modifiers)
 static void
 waytator_window_load_preferences(WaytatorWindow *self)
 {
+  gboolean from_file[WAYTATOR_N_SHORTCUTS] = { FALSE };
+  gboolean unbind[WAYTATOR_N_SHORTCUTS] = { FALSE };
   g_autofree char *path = waytator_settings_path();
   g_autoptr(GKeyFile) key_file = g_key_file_new();
   g_autoptr(GError) error = NULL;
@@ -729,7 +739,8 @@ waytator_window_load_preferences(WaytatorWindow *self)
     g_autofree char *accelerator = NULL;
     g_autofree char *normalized = NULL;
 
-    if (!g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, waytator_shortcuts[i].settings_key, NULL))
+    from_file[i] = g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, waytator_shortcuts[i].settings_key, NULL);
+    if (!from_file[i])
       continue;
 
     accelerator = g_key_file_get_string(key_file,
@@ -739,6 +750,16 @@ waytator_window_load_preferences(WaytatorWindow *self)
     normalized = waytator_window_normalize_shortcut(accelerator);
     if (normalized != NULL)
       waytator_window_apply_shortcut(self, i, normalized);
+  }
+
+  waytator_shortcut_defaults_resolve((const char *const *) self->shortcut_accels,
+                                     from_file,
+                                     WAYTATOR_N_SHORTCUTS,
+                                     waytator_window_accelerators_equal_func,
+                                     unbind);
+  for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
+    if (unbind[i])
+      waytator_window_apply_shortcut(self, i, "");
   }
 
   //these two used to be switches, a switched off one is now just an unassigned shortcut
