@@ -75,8 +75,11 @@ class Process:
         except (ProcessLookupError, PermissionError):
             pass
 
-    def stop(self, timeout: float = 5.0) -> None:
-        if self.popen.poll() is None:
+    def stop(self, timeout: float = 5.0) -> int | None:
+        """ends it and whatever it started. the exit status when it had already exited by itself, None when it was
+        still running and this ended it"""
+        exited = self.popen.poll()
+        if exited is None:
             self._signal(signal.SIGTERM)
             try:
                 self.popen.wait(timeout)
@@ -87,6 +90,7 @@ class Process:
         self.popen.wait()
         if self.popen.stdout is not None:
             self.popen.stdout.close()
+        return exited
 
 
 def base_environment(home: Path, runtime: Path) -> dict[str, str]:
