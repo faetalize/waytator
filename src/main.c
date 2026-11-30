@@ -13,6 +13,7 @@
 #include "waytator-instance.h"
 #include "waytator-notification.h"
 #include "waytator-recording.h"
+#include "waytator-save.h"
 #include "waytator-screenshot.h"
 #include "waytator-video-cache.h"
 #include "waytator-video-editor.h"
@@ -247,16 +248,48 @@ app_get_or_create_window(AdwApplication *app)
 }
 
 static void
+quit_response(AdwAlertDialog *dialog,
+              const char     *response,
+              gpointer        user_data)
+{
+  (void) dialog;
+
+  if (g_strcmp0(response, "quit") == 0)
+    g_application_quit(G_APPLICATION(user_data));
+}
+
+//quitting closes every window at once and skips each one's own question, so it asks for all of them here
+static void
 quit_action(GSimpleAction *action,
             GVariant      *parameter,
             gpointer       user_data)
 {
   GApplication *app = G_APPLICATION(user_data);
+  GtkWindow *window = gtk_application_get_active_window(GTK_APPLICATION(app));
+  WaytatorLeaveQuestion question;
+  AdwDialog *dialog;
 
   (void) action;
   (void) parameter;
 
-  g_application_quit(app);
+  if (window == NULL
+      || !waytator_save_quit_question(waytator_window_count_with_progress(GTK_APPLICATION(app)),
+                                      waytator_instance_has_work(),
+                                      &question)) {
+    g_application_quit(app);
+    return;
+  }
+
+  dialog = adw_alert_dialog_new(question.heading, question.body);
+  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
+                                 "cancel", question.keep,
+                                 "quit", question.leave,
+                                 NULL);
+  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "quit", ADW_RESPONSE_DESTRUCTIVE);
+  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  g_signal_connect_object(dialog, "response", G_CALLBACK(quit_response), app, G_CONNECT_DEFAULT);
+  adw_dialog_present(dialog, GTK_WIDGET(window));
 }
 
 static const GActionEntry app_actions[] = {

@@ -6012,6 +6012,19 @@ waytator_window_has_progress(WaytatorWindow *self)
           || self->capture_storing);
 }
 
+guint
+waytator_window_count_with_progress(GtkApplication *app)
+{
+  guint count = 0;
+
+  for (GList *link = gtk_application_get_windows(app); link != NULL; link = link->next) {
+    if (WAYTATOR_IS_WINDOW(link->data) && waytator_window_has_progress(WAYTATOR_WINDOW(link->data)))
+      count++;
+  }
+
+  return count;
+}
+
 //the new version opens what this window shows, and takes over from this process
 static void
 waytator_window_restart(WaytatorWindow *self)
@@ -6132,11 +6145,53 @@ waytator_window_setup_popovers(WaytatorWindow *self)
                                             GTK_POS_BOTTOM);
 }
 
-//an edited video gets a chance to stay, its edits exist nowhere else
+static void
+waytator_window_discard_response(AdwAlertDialog *dialog,
+                                 const char     *response,
+                                 gpointer        user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+
+  (void) dialog;
+
+  if (g_strcmp0(response, "discard") != 0)
+    return;
+
+  self->close_confirmed = TRUE;
+  gtk_window_close(GTK_WINDOW(self));
+}
+
+//asks before edits that aren't in a file are thrown away. TRUE keeps the window open for now
+static gboolean
+waytator_window_image_close_request(WaytatorWindow *self)
+{
+  WaytatorLeaveQuestion question;
+  AdwDialog *dialog;
+
+  if (self->close_confirmed
+      || waytator_window_is_video(self)
+      || !waytator_save_close_question(waytator_window_has_unsaved_changes(self), &question))
+    return FALSE;
+
+  dialog = adw_alert_dialog_new(question.heading, question.body);
+  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
+                                 "cancel", question.keep,
+                                 "discard", question.leave,
+                                 NULL);
+  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "discard", ADW_RESPONSE_DESTRUCTIVE);
+  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  g_signal_connect(dialog, "response", G_CALLBACK(waytator_window_discard_response), self);
+  adw_dialog_present(dialog, GTK_WIDGET(self));
+  return TRUE;
+}
+
+//edits get a chance to stay, they exist nowhere else
 static gboolean
 waytator_window_close_request(GtkWindow *window)
 {
-  if (waytator_window_video_close_request(WAYTATOR_WINDOW(window)))
+  if (waytator_window_video_close_request(WAYTATOR_WINDOW(window))
+      || waytator_window_image_close_request(WAYTATOR_WINDOW(window)))
     return TRUE;
 
   return GTK_WINDOW_CLASS(waytator_window_parent_class)->close_request(window);
