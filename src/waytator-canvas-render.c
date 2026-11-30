@@ -193,10 +193,6 @@ waytator_window_drawing_area_draw(GtkDrawingArea *area,
                         tool_width);
         cairo_set_source_rgba(cr, tool_color.red, tool_color.green, tool_color.blue, 0.45);
         cairo_fill(cr);
-      } else if (self->active_tool == WAYTATOR_TOOL_BLUR) {
-        cairo_arc(cr, self->pointer_x, self->pointer_y, tool_width / 2.0, 0.0, 2.0 * G_PI);
-        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.6);
-        cairo_fill(cr);
       } else {
         cairo_arc(cr, self->pointer_x, self->pointer_y, tool_width / 2.0, 0.0, 2.0 * G_PI);
         cairo_set_source_rgba(cr, tool_color.red, tool_color.green, tool_color.blue, tool_color.alpha);
