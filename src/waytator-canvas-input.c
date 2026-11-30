@@ -738,6 +738,13 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
       && waytator_window_delete_selection(self))
     return TRUE;
 
+  //here rather than bound in main.c, where it would come before a text field's own paste. it can't be reassigned
+  if (waytator_window_is_paste_key(keyval, state)
+      && (focus == NULL || gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL)) {
+    gtk_widget_activate_action(GTK_WIDGET(self), "win.paste", NULL);
+    return TRUE;
+  }
+
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
     if (!waytator_window_shortcut_is_active(self, i)
         || !waytator_window_parse_shortcut_match(waytator_window_shortcut_accel(self, i), keyval, state))

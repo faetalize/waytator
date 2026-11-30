@@ -5,6 +5,7 @@
 #include "waytator-capture-overlay.h"
 #include "waytator-export.h"
 #include "waytator-file-name.h"
+#include "waytator-incoming.h"
 #include "waytator-instance.h"
 #include "waytator-last-tool.h"
 #include "waytator-ocr.h"
@@ -463,7 +464,16 @@ static const struct {
   { "app.quit", "Quit" },
 };
 
-//what a key bound in main.c does, or NULL. those come first, a shortcut on the same key never fires
+//Ctrl+V, which opens what was copied the way Open does
+gboolean
+waytator_window_is_paste_key(guint           keyval,
+                             GdkModifierType state)
+{
+  return gdk_keyval_to_lower(keyval) == GDK_KEY_v
+      && (state & gtk_accelerator_get_default_mod_mask()) == GDK_CONTROL_MASK;
+}
+
+//what a key bound in main.c does, or Paste, or NULL. those come first, a shortcut on the same key never fires
 static const char *
 waytator_window_fixed_shortcut_title(WaytatorWindow *self,
                                      const char     *accelerator)
@@ -476,6 +486,9 @@ waytator_window_fixed_shortcut_title(WaytatorWindow *self,
 
   if (app == NULL || !waytator_window_parse_accelerator(accelerator, &keyval, &modifiers))
     return NULL;
+
+  if (waytator_window_is_paste_key(keyval, modifiers))
+    return "Paste";
 
   name = gtk_accelerator_name(keyval, modifiers);
   actions = gtk_application_get_actions_for_accel(app, name);
@@ -4394,6 +4407,123 @@ waytator_window_for_new_image(GtkApplication *app)
   return waytator_window_new(ADW_APPLICATION(app));
 }
 
+//file opens the way a new image does, what goes wrong is told in self, the window it was opened from
+static void
+waytator_window_open_file_for_new_image(WaytatorWindow *self,
+                                        GFile          *file)
+{
+  g_autoptr(GError) error = NULL;
+  WaytatorWindow *target = waytator_window_for_new_image(gtk_window_get_application(GTK_WINDOW(self)));
+
+  if (waytator_window_open_file(target, file, &error)) {
+    gtk_window_present(GTK_WINDOW(target));
+    return;
+  }
+
+  //a window made just for this file has no reason to stay
+  if (target != self && !gtk_widget_get_visible(GTK_WIDGET(target)))
+    gtk_window_destroy(GTK_WINDOW(target));
+  waytator_window_show_error(self, error->message);
+}
+
+//each file gets a window, the first one this window when it is empty. a picture without a file is like a
+//screenshot not saved yet, saving it asks where
+static void
+waytator_window_open_incoming(WaytatorWindow   *self,
+                              WaytatorIncoming *incoming,
+                              const char       *picture_name)
+{
+  WaytatorWindow *target;
+
+  for (GSList *link = incoming->files; link != NULL; link = link->next)
+    waytator_window_open_file_for_new_image(self, link->data);
+
+  if (incoming->texture == NULL)
+    return;
+
+  target = waytator_window_for_new_image(gtk_window_get_application(GTK_WINDOW(self)));
+  waytator_window_open_capture(target, incoming->texture, picture_name, FALSE);
+  gtk_window_present(GTK_WINDOW(target));
+}
+
+static void
+waytator_window_drop_read(GObject      *source_object,
+                          GAsyncResult *result,
+                          gpointer      user_data)
+{
+  g_autoptr(WaytatorWindow) self = user_data;
+  g_autoptr(WaytatorIncoming) incoming = NULL;
+  g_autoptr(GError) error = NULL;
+  GdkDrop *drop = GDK_DROP(source_object);
+
+  incoming = waytator_incoming_read_finish(result, &error);
+  //the other side waits for this before it lets go, the windows can open after
+  gdk_drop_finish(drop, incoming != NULL ? GDK_ACTION_COPY : 0);
+  if (incoming != NULL)
+    waytator_window_open_incoming(self, incoming, "Dropped image.png");
+  else
+    waytator_window_show_error(self, error->message);
+}
+
+static gboolean
+waytator_window_drop(GtkDropTargetAsync *target,
+                     GdkDrop            *drop,
+                     double              x,
+                     double              y,
+                     gpointer            user_data)
+{
+  (void) target;
+  (void) x;
+  (void) y;
+
+  waytator_incoming_read_drop_async(drop, waytator_window_drop_read, g_object_ref(user_data));
+  return TRUE;
+}
+
+static void
+waytator_window_setup_drop_target(WaytatorWindow *self)
+{
+  g_autoptr(GdkContentFormats) formats = waytator_incoming_formats();
+  GtkDropTargetAsync *target = gtk_drop_target_async_new(g_steal_pointer(&formats), GDK_ACTION_COPY);
+
+  g_signal_connect(target, "drop", G_CALLBACK(waytator_window_drop), self);
+  gtk_widget_add_controller(GTK_WIDGET(self), GTK_EVENT_CONTROLLER(target));
+}
+
+static void
+waytator_window_paste_read(GObject      *source_object,
+                           GAsyncResult *result,
+                           gpointer      user_data)
+{
+  g_autoptr(WaytatorWindow) self = user_data;
+  g_autoptr(WaytatorIncoming) incoming = NULL;
+  g_autoptr(GError) error = NULL;
+
+  (void) source_object;
+
+  incoming = waytator_incoming_read_finish(result, &error);
+  if (incoming != NULL)
+    waytator_window_open_incoming(self, incoming, "Pasted image.png");
+  //a stray Ctrl+V over copied text isn't worth a dialog
+  else if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED))
+    adw_toast_overlay_add_toast(self->toast_overlay, adw_toast_new("No image or video to paste"));
+  else
+    waytator_window_show_error(self, error->message);
+}
+
+static void
+waytator_window_paste_action(GtkWidget  *widget,
+                             const char *action_name,
+                             GVariant   *parameter)
+{
+  (void) action_name;
+  (void) parameter;
+
+  waytator_incoming_read_clipboard_async(gtk_widget_get_clipboard(widget),
+                                         waytator_window_paste_read,
+                                         g_object_ref(widget));
+}
+
 static void
 waytator_window_open_ready(GObject      *source_object,
                            GAsyncResult *result,
@@ -4402,7 +4532,6 @@ waytator_window_open_ready(GObject      *source_object,
   g_autoptr(GError) error = NULL;
   g_autoptr(GFile) file = NULL;
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-  WaytatorWindow *target;
 
   file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source_object), result, &error);
 
@@ -4414,16 +4543,7 @@ waytator_window_open_ready(GObject      *source_object,
     return;
   }
 
-  target = waytator_window_for_new_image(gtk_window_get_application(GTK_WINDOW(self)));
-  if (waytator_window_open_file(target, file, &error)) {
-    gtk_window_present(GTK_WINDOW(target));
-  } else {
-    //a window made just for this file has no reason to stay
-    if (target != self && !gtk_widget_get_visible(GTK_WIDGET(target)))
-      gtk_window_destroy(GTK_WINDOW(target));
-    waytator_window_show_error(self, error->message);
-  }
-
+  waytator_window_open_file_for_new_image(self, file);
   g_object_unref(self);
 }
 
@@ -5574,6 +5694,7 @@ static void
 waytator_window_install_actions(GtkWidgetClass *widget_class)
 {
   gtk_widget_class_install_action(widget_class, "win.open", NULL, waytator_window_open_action);
+  gtk_widget_class_install_action(widget_class, "win.paste", NULL, waytator_window_paste_action);
   gtk_widget_class_install_action(widget_class, "win.capture-area", NULL, waytator_window_capture_action);
   gtk_widget_class_install_action(widget_class, "win.capture-screen", NULL, waytator_window_capture_action);
   gtk_widget_class_install_action(widget_class, "win.record-area", NULL, waytator_window_record_action);
@@ -6069,6 +6190,7 @@ waytator_window_init(WaytatorWindow *self)
   waytator_window_setup_capture_button(self);
   waytator_window_setup_tool_shortcut_hints(self);
   waytator_window_setup_controllers(self);
+  waytator_window_setup_drop_target(self);
   waytator_window_setup_selection(self);
   waytator_window_setup_signals(self);
   waytator_window_setup_chrome_layout(self);

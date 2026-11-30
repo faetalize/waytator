@@ -385,6 +385,8 @@ const char *waytator_window_shortcut_accel(WaytatorWindow  *self,
 void waytator_window_activate_shortcut(WaytatorWindow  *self,
                                        WaytatorShortcut shortcut);
 const char *waytator_window_shortcut_title(WaytatorShortcut shortcut);
+gboolean waytator_window_is_paste_key(guint           keyval,
+                                      GdkModifierType state);
 gboolean waytator_window_capture_tablet_button(WaytatorWindow *self,
                                                guint           button);
 int waytator_window_shortcut_conflict(WaytatorWindow  *self,

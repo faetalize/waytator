@@ -6,6 +6,12 @@
   background-color: transparent;
 }
 
+/* a file or picture held over the window, ready to be dropped. an outline, drawn over the canvas */
+window:drop(active) .drop-area {
+  outline: 2px solid var(--accent-bg-color);
+  outline-offset: -2px;
+}
+
 .home-actions {
   padding: 6px;
 }

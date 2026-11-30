@@ -38,6 +38,8 @@ waytator_sources = files(
   'waytator-export.h',
   'waytator-file-name.c',
   'waytator-file-name.h',
+  'waytator-incoming.c',
+  'waytator-incoming.h',
   'waytator-instance.c',
   'waytator-instance.h',
   'waytator-last-tool.c',

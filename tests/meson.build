@@ -73,6 +73,16 @@ test_choice_list = executable(
 )
 test('choice-list', test_choice_list)
 
+#what a drop or Ctrl+V opens, read from a real clipboard on a Broadway display of the test's own
+test_incoming = executable(
+  'test-incoming',
+  'test-incoming.c',
+  files('../src/waytator-incoming.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep, gtk_dep],
+)
+test('incoming', test_incoming)
+
 #makes its own videos and saves them through every turn and flip, checking the corners land where the editor shows them
 test_video_export = executable(
   'test-video-export',

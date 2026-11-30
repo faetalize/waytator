@@ -29,6 +29,9 @@
 
         <child>
           <object class="GtkOverlay">
+            <style>
+              <class name="drop-area"/>
+            </style>
             <property name="child">
               <object class="GtkStack" id="canvas_stack">
                 <property name="hexpand">True</property>
