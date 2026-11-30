@@ -1125,9 +1125,16 @@ main(int    argc,
   main_thread = g_thread_self();
   pw_init(NULL, NULL);
 
+  //every case needs what is missing. meson only shows a suite as skipped when it exits 77, a suite of skipped
+  //cases otherwise passes as OK and hides that nothing ran
   if (missing != NULL) {
-    g_test_add_data_func("/record-recorder/skipped", missing, test_skipped);
-  } else {
+    g_print("skipped: %s\n", missing);
+    test_remove_tree(root);
+    g_free(test_pipewire);
+    return 77;
+  }
+
+  {
     g_test_add_func("/record-recorder/screen-memory", test_screen_memory);
     g_test_add_func("/record-recorder/screen-dmabuf", test_screen_dmabuf);
     g_test_add_func("/record-recorder/window", test_window);
