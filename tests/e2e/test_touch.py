@@ -138,6 +138,19 @@ def test_one_finger_erases_by_dragging_not_tapping(waytator):
     assert session.report.since(mark, "stroke") == []
 
 
+def test_one_finger_drag_crops(waytator):
+    """#105: the draw gesture sees the same finger, and its end cleared the drawing flag before the crop's end
+    looked at it, so the crop was dropped"""
+    session = waytator("crop")
+    mark = session.report.mark()
+    session.hands.drag(session.at(400, 300), session.at(1000, 700))
+    crop = session.report.wait("crop", mark)
+    assert crop["bbox"] == pytest.approx([400, 300, 1000, 700], abs=NEAR)
+    assert crop["image"] == pytest.approx([600, 400], abs=NEAR)
+    assert crop["undo_depth"] == 1
+    assert session.report.since(mark, "stroke") == []
+
+
 def test_one_finger_pans_with_the_pan_tool(waytator):
     session = waytator("pan")
     before = session.view
