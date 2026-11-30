@@ -73,15 +73,19 @@ waytator_incoming_texture_read(GObject      *source,
   g_task_return_pointer(task, incoming, (GDestroyNotify) waytator_incoming_free);
 }
 
-static gboolean
-waytator_incoming_all_native(GSList *files)
+//the files on this machine, in their order, each with a ref of its own. the rest, web addresses and network
+//shares, would be fetched while the window waits, opening a file is done in one go
+static GSList *
+waytator_incoming_native_files(GSList *files)
 {
+  GSList *native = NULL;
+
   for (GSList *link = files; link != NULL; link = link->next) {
-    if (!g_file_is_native(link->data))
-      return FALSE;
+    if (g_file_is_native(link->data))
+      native = g_slist_prepend(native, g_object_ref(link->data));
   }
 
-  return TRUE;
+  return g_slist_reverse(native);
 }
 
 static void
@@ -94,20 +98,20 @@ waytator_incoming_files_read(GObject      *source,
   const GValue *value = waytator_incoming_read_value_finish(source, result, &error);
   const gboolean has_texture = GPOINTER_TO_INT(g_task_get_task_data(task));
   GSList *files = value != NULL ? gdk_file_list_get_files(g_value_get_boxed(value)) : NULL;
+  GSList *native = waytator_incoming_native_files(files);
+  const gboolean all_native = g_slist_length(native) == g_slist_length(files);
 
+  g_slist_free(files);
   //a picture dragged out of a browser comes with its web address as the file, the picture itself opens instead
-  if (files != NULL && (!has_texture || waytator_incoming_all_native(files))) {
+  if (native != NULL && (all_native || !has_texture)) {
     WaytatorIncoming *incoming = g_new0(WaytatorIncoming, 1);
 
-    //the list is ours, the files in it still belong to the value
-    for (GSList *link = files; link != NULL; link = link->next)
-      g_object_ref(link->data);
-    incoming->files = files;
+    incoming->files = native;
     g_task_return_pointer(task, incoming, (GDestroyNotify) waytator_incoming_free);
     return;
   }
 
-  g_slist_free(files);
+  g_slist_free_full(native, g_object_unref);
   if (has_texture)
     waytator_incoming_read_value(g_steal_pointer(&task), GDK_TYPE_TEXTURE, waytator_incoming_texture_read);
   else if (error != NULL)

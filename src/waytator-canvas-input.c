@@ -738,10 +738,11 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
       && waytator_window_delete_selection(self))
     return TRUE;
 
-  //here rather than bound in main.c, where it would come before a text field's own paste. it can't be reassigned
-  if (waytator_window_is_paste_key(keyval, state)
+  //here rather than bound in main.c, where it would come before a text field's own paste
+  if (waytator_paste_key_matches(keyval, state)
       && (focus == NULL || gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL)) {
-    gtk_widget_activate_action(GTK_WIDGET(self), "win.paste", NULL);
+    if (waytator_paste_key_press(&self->paste_key))
+      gtk_widget_activate_action(GTK_WIDGET(self), "win.paste", NULL);
     return TRUE;
   }
 
@@ -764,6 +765,34 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
   }
 
   return FALSE;
+}
+
+static void
+waytator_window_global_key_released(GtkEventControllerKey *controller,
+                                    guint                  keyval,
+                                    guint                  keycode,
+                                    GdkModifierType        state,
+                                    gpointer               user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+
+  (void) controller;
+  (void) keycode;
+  (void) state;
+
+  waytator_paste_key_release(&self->paste_key, keyval);
+}
+
+static void
+waytator_window_active_changed(GtkWindow  *window,
+                               GParamSpec *pspec,
+                               gpointer    user_data)
+{
+  (void) pspec;
+  (void) user_data;
+
+  if (!gtk_window_is_active(window))
+    waytator_paste_key_reset(&WAYTATOR_WINDOW(window)->paste_key);
 }
 
 //tablet pad buttons reach the window itself, whatever has focus, and fire their shortcut the way a key does
@@ -1847,5 +1876,7 @@ waytator_window_setup_controllers(WaytatorWindow *self)
 
   keys = gtk_event_controller_key_new();
   g_signal_connect(keys, "key-pressed", G_CALLBACK(waytator_window_global_key_pressed), self);
+  g_signal_connect(keys, "key-released", G_CALLBACK(waytator_window_global_key_released), self);
   gtk_widget_add_controller(GTK_WIDGET(self), keys);
+  g_signal_connect(self, "notify::is-active", G_CALLBACK(waytator_window_active_changed), NULL);
 }

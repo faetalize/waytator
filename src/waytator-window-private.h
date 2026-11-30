@@ -4,6 +4,7 @@
 #include "waytator-countdown.h"
 #include "waytator-document.h"
 #include "waytator-palm-rejection.h"
+#include "waytator-paste-key.h"
 #include "waytator-pen-eraser.h"
 #include "waytator-select.h"
 #include "waytator-settings.h"
@@ -227,6 +228,7 @@ struct _WaytatorWindow {
   gboolean from_capture;
   //set in dispose, for callbacks that hold a reference past it
   gboolean disposed;
+  WaytatorPasteKey paste_key;
   //a fresh capture is still being written to the screenshot folder
   gboolean capture_storing;
   //counts the images this window has shown, so late news about an old one can be told apart
@@ -385,8 +387,6 @@ const char *waytator_window_shortcut_accel(WaytatorWindow  *self,
 void waytator_window_activate_shortcut(WaytatorWindow  *self,
                                        WaytatorShortcut shortcut);
 const char *waytator_window_shortcut_title(WaytatorShortcut shortcut);
-gboolean waytator_window_is_paste_key(guint           keyval,
-                                      GdkModifierType state);
 gboolean waytator_window_capture_tablet_button(WaytatorWindow *self,
                                                guint           button);
 int waytator_window_shortcut_conflict(WaytatorWindow  *self,

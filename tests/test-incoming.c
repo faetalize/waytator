@@ -143,14 +143,33 @@ test_picture_before_web_address(void)
   test_read_clear(&read);
 }
 
-//with nothing else, a web address is still tried, opening it is what says whether it works
+//a link dragged out of a browser. opening it would fetch it over the network, holding up the window meanwhile
 static void
 test_web_address_alone(void)
 {
   g_autoptr(GdkContentProvider) provider = test_files("https://example.com/shot.png");
   TestRead read = test_read(provider);
 
-  assert_file(&read, "https://example.com/shot.png");
+  g_assert_null(read.incoming);
+  g_assert_error(read.error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+  test_read_clear(&read);
+}
+
+//the files that are here still open when a web address comes along with them
+static void
+test_web_address_left_out(void)
+{
+  g_autoptr(GFile) here = g_file_new_for_uri("file:///tmp/shot.png");
+  g_autoptr(GFile) web = g_file_new_for_uri("https://example.com/shot.png");
+  GSList second = { web, NULL };
+  GSList first = { here, &second };
+  GdkFileList *list = gdk_file_list_new_from_list(&first);
+  g_autoptr(GdkContentProvider) provider = gdk_content_provider_new_typed(GDK_TYPE_FILE_LIST, list);
+  TestRead read;
+
+  g_boxed_free(GDK_TYPE_FILE_LIST, list);
+  read = test_read(provider);
+  assert_file(&read, "file:///tmp/shot.png");
   test_read_clear(&read);
 }
 
@@ -271,6 +290,7 @@ main(int   argc,
     g_test_add_func("/incoming/file-before-picture", test_file_before_picture);
     g_test_add_func("/incoming/picture-before-web-address", test_picture_before_web_address);
     g_test_add_func("/incoming/web-address-alone", test_web_address_alone);
+    g_test_add_func("/incoming/web-address-left-out", test_web_address_left_out);
     g_test_add_func("/incoming/picture-alone", test_picture_alone);
     g_test_add_func("/incoming/text-is-nothing", test_text_is_nothing);
     g_test_add_func("/incoming/drop-takes-mime-types", test_drop_takes_mime_types);

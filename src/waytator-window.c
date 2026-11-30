@@ -464,15 +464,6 @@ static const struct {
   { "app.quit", "Quit" },
 };
 
-//Ctrl+V, which opens what was copied the way Open does
-gboolean
-waytator_window_is_paste_key(guint           keyval,
-                             GdkModifierType state)
-{
-  return gdk_keyval_to_lower(keyval) == GDK_KEY_v
-      && (state & gtk_accelerator_get_default_mod_mask()) == GDK_CONTROL_MASK;
-}
-
 //what a key bound in main.c does, or Paste, or NULL. those come first, a shortcut on the same key never fires
 static const char *
 waytator_window_fixed_shortcut_title(WaytatorWindow *self,
@@ -487,7 +478,7 @@ waytator_window_fixed_shortcut_title(WaytatorWindow *self,
   if (app == NULL || !waytator_window_parse_accelerator(accelerator, &keyval, &modifiers))
     return NULL;
 
-  if (waytator_window_is_paste_key(keyval, modifiers))
+  if (waytator_paste_key_matches(keyval, modifiers))
     return "Paste";
 
   name = gtk_accelerator_name(keyval, modifiers);
@@ -4459,6 +4450,10 @@ waytator_window_drop_read(GObject      *source_object,
   incoming = waytator_incoming_read_finish(result, &error);
   //the other side waits for this before it lets go, the windows can open after
   gdk_drop_finish(drop, incoming != NULL ? GDK_ACTION_COPY : 0);
+  //closed while the drop was read, it has no app to open a window in or anywhere to tell of it
+  if (self->disposed)
+    return;
+
   if (incoming != NULL)
     waytator_window_open_incoming(self, incoming, "Dropped image.png");
   else
@@ -4502,6 +4497,10 @@ waytator_window_paste_read(GObject      *source_object,
   (void) source_object;
 
   incoming = waytator_incoming_read_finish(result, &error);
+  //closed while the clipboard was read, the same as a drop
+  if (self->disposed)
+    return;
+
   if (incoming != NULL)
     waytator_window_open_incoming(self, incoming, "Pasted image.png");
   //a stray Ctrl+V over copied text isn't worth a dialog

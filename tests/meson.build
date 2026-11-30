@@ -83,6 +83,16 @@ test_incoming = executable(
 )
 test('incoming', test_incoming)
 
+#Ctrl+V held down, against a model of how its repeats arrive
+test_paste_key = executable(
+  'test-paste-key',
+  'test-paste-key.c',
+  files('../src/waytator-paste-key.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep],
+)
+test('paste-key', test_paste_key)
+
 #makes its own videos and saves them through every turn and flip, checking the corners land where the editor shows them
 test_video_export = executable(
   'test-video-export',
