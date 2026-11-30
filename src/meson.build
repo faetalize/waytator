@@ -8,8 +8,8 @@ waytator_video_edit_sources = files(
 )
 waytator_include = include_directories('.')
 
+#everything but main.c, so the tests can open a real window
 waytator_sources = files(
-  'main.c',
   'waytator-canvas-input.c',
   'waytator-canvas-layout.c',
   'waytator-canvas-render.c',
@@ -173,16 +173,28 @@ if get_option('test_report')
   waytator_c_args += '-DWAYTATOR_ENABLE_TEST_REPORT'
 endif
 
-executable(
-  'waytator',
+#the layer shell has to be linked ahead of libwayland-client to hook into it
+waytator_deps = [layer_shell_dep, gtk_dep, adw_dep, wayland_client_dep, m_dep, video_deps]
+
+#linked whole, so every object goes in, the one that registers the resources included
+waytator_app = static_library(
+  'waytator-app',
   waytator_sources,
   waytator_commit,
   waytator_resources,
   waytator_video_edit_sources,
   wayland_protocol_sources,
   c_args: waytator_c_args,
-  #the layer shell has to be linked ahead of libwayland-client to hook into it
-  dependencies: [layer_shell_dep, gtk_dep, adw_dep, wayland_client_dep, m_dep, video_deps],
+  dependencies: waytator_deps,
+)
+
+executable(
+  'waytator',
+  'main.c',
+  waytator_commit,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
   install: true,
 )
 

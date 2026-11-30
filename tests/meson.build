@@ -281,6 +281,17 @@ test_stream_read = executable(
 )
 test('stream-read', test_stream_read)
 
+#a real window on a Broadway display of the test's own, the whole app linked in
+test_window_tool = executable(
+  'test-window-tool',
+  'test-window-tool.c',
+  include_directories: waytator_include,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+)
+test('window-tool', test_window_tool, timeout: 60)
+
 #the pen's dot cursor, drawn for the screen's scale
 test_dot_cursor = executable(
   'test-dot-cursor',
