@@ -5455,6 +5455,7 @@ waytator_window_dispose(GObject *object)
   g_clear_weak_pointer(&self->palette_add_button);
   g_clear_pointer(&self->saved_path, g_free);
   g_clear_pointer(&self->active_touch_sequences, g_hash_table_unref);
+  g_clear_object(&self->pen_dot_cursor);
   waytator_palm_rejection_clear(&self->palm_rejection);
   g_clear_pointer(&self->touch_tap_points, g_hash_table_unref);
 

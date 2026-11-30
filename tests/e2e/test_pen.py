@@ -219,3 +219,55 @@ def test_libinput_cancels_a_resting_touch_for_a_paired_pen(waytator):
     dot = session.report.wait("stroke", taps)
     assert (dot["strokes"], dot["undo_depth"]) == (1, 1)
     assert dot["window_bbox"][:2] == pytest.approx(list(arrived_at), abs=NEAR)
+
+
+# what each tool shows the pen, see waytator-tool-behaviour.c
+
+
+@pytest.mark.parametrize(("tool", "cursor", "preview"), [
+    # the preview is the pen's cursor
+    ("brush", "none", True),
+    ("highlighter", "none", True),
+    ("eraser", "none", True),
+    ("text", "none", True),
+    # a dot where the shape starts, no circle over it
+    ("rectangle", "dot", False),
+    ("line", "dot", False),
+    # blur's size is a strength, a circle of it previews nothing
+    ("blur", "crosshair", False),
+    # tools that set their own cursors leave the image's alone
+    ("select", "default", False),
+    ("pan", "default", False),
+])
+def test_each_tool_shows_the_pen_its_cursor(waytator, tool, cursor, preview):
+    session = waytator(tool)
+    mark = session.report.mark()
+    session.hands.pen_hover(session.at(800, 500))
+    shown = session.report.wait("cursor", mark, lambda event: event["input"] == "pen")
+
+    assert (shown["tool"], shown["cursor"], shown["preview"]) == (tool, cursor, preview)
+
+
+def test_the_eraser_follows_pressure(waytator):
+    session = waytator("brush")
+    mark = session.report.mark()
+    session.hands.drag(session.at(500, 450), session.at(900, 450))
+    line = session.report.wait("stroke", mark)
+    assert line["max_width"] == 8
+    session.tap_button("eraser")
+
+    # 12 px from the line's middle. the eraser is 28 wide and reaches 14 past its centre, plus half the line's
+    # width. pressed lightly it reaches a fifth of that, short of the line
+    mark = session.report.mark()
+    session.hands.pen_hover(session.at(600, 462))
+    session.hands.pen_draw(session.at(600, 462), session.at(800, 462), pressure=0.2)
+    session.hands.pen_leave()
+    proximity(session, mark, "proximity-out", "pen")
+    assert session.report.since(mark, "erase") == []
+
+    # pressed fully, the same pass takes it
+    mark = session.report.mark()
+    session.hands.pen_hover(session.at(600, 462))
+    session.hands.pen_draw(session.at(600, 462), session.at(800, 462), pressure=0.95)
+    erased = session.report.wait("erase", mark)
+    assert (erased["removed"], erased["strokes"]) == (1, 0)

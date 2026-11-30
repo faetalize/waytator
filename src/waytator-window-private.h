@@ -323,6 +323,8 @@ struct _WaytatorWindow {
   WaytatorPenEraser pen_eraser;
   //touches on the image are ignored while a pen is near, see waytator-palm-rejection.c
   WaytatorPalmRejection palm_rejection;
+  //the small gray dot a pen shows for a tool that starts at an exact point, made when first needed
+  GdkCursor *pen_dot_cursor;
   //kept from every pointer event, for keeping GTK's layout motion away while the pen is in use
   WaytatorPenInput last_pointer_input;
   //the pen picked the tool, not a hand on the toolbar
@@ -459,6 +461,14 @@ void waytator_window_update_selection(WaytatorWindow *self);
 gboolean waytator_window_clear_selection(WaytatorWindow *self);
 gboolean waytator_window_delete_selection(WaytatorWindow *self);
 gboolean waytator_window_cancel_selection_drag(WaytatorWindow *self);
+//whether the pointer last over the window was a pen, either end of it, rather than a mouse
+gboolean waytator_window_pointer_is_pen(WaytatorWindow *self);
+//whether the tool's preview shows under the pointer, see waytator-tool-behaviour.c
+gboolean waytator_window_shows_preview(WaytatorWindow *self);
+//the image's cursor, for the tool and the pointer in use
+void waytator_window_update_canvas_cursor(WaytatorWindow *self);
+//how far the eraser reaches from its centre, in image pixels, with the pen's pressure while erasing with one
+double waytator_window_eraser_radius(WaytatorWindow *self);
 //whether the canvas view's point is on the buttons beside the selected stroke
 gboolean waytator_window_selection_actions_at(WaytatorWindow *self,
                                               double          viewport_x,

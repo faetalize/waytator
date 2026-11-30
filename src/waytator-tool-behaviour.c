@@ -1,0 +1,73 @@
+#include "waytator-tool-behaviour.h"
+
+//a tool without a case below is a build error, so a new tool can't be added without saying how it works with a
+//mouse and with a pen. there's no default for the same reason
+#pragma GCC diagnostic error "-Wswitch"
+
+//every field is an argument, so none can be left out the way a struct literal would let it be
+static WaytatorMouseBehaviour
+waytator_mouse(WaytatorToolCursor cursor,
+               gboolean           preview)
+{
+  return (WaytatorMouseBehaviour){ cursor, preview };
+}
+
+static WaytatorPenBehaviour
+waytator_pen(WaytatorToolCursor  cursor,
+             gboolean            preview,
+             WaytatorPenPressure pressure,
+             WaytatorPenTilt     tilt)
+{
+  return (WaytatorPenBehaviour){ cursor, preview, pressure, tilt };
+}
+
+static WaytatorToolBehaviour
+waytator_both(WaytatorMouseBehaviour mouse,
+              WaytatorPenBehaviour   pen)
+{
+  return (WaytatorToolBehaviour){ mouse, pen };
+}
+
+WaytatorToolBehaviour
+waytator_tool_behaviour(WaytatorTool tool)
+{
+  switch (tool) {
+  //the pen's preview is its cursor. the mouse keeps its arrow over it
+  case WAYTATOR_TOOL_BRUSH:
+  case WAYTATOR_TOOL_ERASER:
+    return waytator_both(waytator_mouse(WAYTATOR_TOOL_CURSOR_ARROW, TRUE),
+                         waytator_pen(WAYTATOR_TOOL_CURSOR_NONE, TRUE, WAYTATOR_PEN_PRESSURE_WIDTH,
+                                      WAYTATOR_PEN_TILT_NONE));
+  //a highlighter keeps an even width, like the pen it stands for
+  case WAYTATOR_TOOL_MARKER:
+  case WAYTATOR_TOOL_TEXT:
+    return waytator_both(waytator_mouse(WAYTATOR_TOOL_CURSOR_ARROW, TRUE),
+                         waytator_pen(WAYTATOR_TOOL_CURSOR_NONE, TRUE, WAYTATOR_PEN_PRESSURE_NONE,
+                                      WAYTATOR_PEN_TILT_NONE));
+  //a shape starts at an exact point, which the dot shows and a circle as wide as the line would cover
+  case WAYTATOR_TOOL_RECTANGLE:
+  case WAYTATOR_TOOL_CIRCLE:
+  case WAYTATOR_TOOL_LINE:
+  case WAYTATOR_TOOL_ARROW:
+    return waytator_both(waytator_mouse(WAYTATOR_TOOL_CURSOR_ARROW, TRUE),
+                         waytator_pen(WAYTATOR_TOOL_CURSOR_DOT, FALSE, WAYTATOR_PEN_PRESSURE_NONE,
+                                      WAYTATOR_PEN_TILT_NONE));
+  //a rectangle dragged out from a corner. its size is a strength, so a circle of it would preview nothing
+  case WAYTATOR_TOOL_BLUR:
+    return waytator_both(waytator_mouse(WAYTATOR_TOOL_CURSOR_CROSSHAIR, FALSE),
+                         waytator_pen(WAYTATOR_TOOL_CURSOR_CROSSHAIR, FALSE, WAYTATOR_PEN_PRESSURE_NONE,
+                                      WAYTATOR_PEN_TILT_NONE));
+  //not drawing tools, they keep the cursors they set for themselves
+  case WAYTATOR_TOOL_PAN:
+  case WAYTATOR_TOOL_SELECT:
+  case WAYTATOR_TOOL_CROP:
+  case WAYTATOR_TOOL_OCR:
+    return waytator_both(waytator_mouse(WAYTATOR_TOOL_CURSOR_OWN, FALSE),
+                         waytator_pen(WAYTATOR_TOOL_CURSOR_OWN, FALSE, WAYTATOR_PEN_PRESSURE_NONE,
+                                      WAYTATOR_PEN_TILT_NONE));
+  }
+
+  g_return_val_if_reached(waytator_both(waytator_mouse(WAYTATOR_TOOL_CURSOR_ARROW, FALSE),
+                                        waytator_pen(WAYTATOR_TOOL_CURSOR_ARROW, FALSE,
+                                                     WAYTATOR_PEN_PRESSURE_NONE, WAYTATOR_PEN_TILT_NONE)));
+}

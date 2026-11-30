@@ -11,6 +11,8 @@
 //"ready" and "view" lines say where the image is shown once that holds still
 void waytator_window_report_attach(WaytatorWindow *self);
 void waytator_window_report_tool(WaytatorWindow *self);
+//the cursor over the image and whether the tool's preview shows, for the pointer in use. only when it changes
+void waytator_window_report_cursor(WaytatorWindow *self);
 //a stroke or shape that is now part of the document
 void waytator_window_report_stroke(WaytatorWindow *self,
                                    WaytatorStroke *stroke);
@@ -51,6 +53,12 @@ waytator_window_report_attach(WaytatorWindow *self)
 
 static inline void
 waytator_window_report_tool(WaytatorWindow *self)
+{
+  (void) self;
+}
+
+static inline void
+waytator_window_report_cursor(WaytatorWindow *self)
 {
   (void) self;
 }

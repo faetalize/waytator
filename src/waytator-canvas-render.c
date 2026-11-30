@@ -156,7 +156,7 @@ waytator_window_drawing_area_draw(GtkDrawingArea *area,
 
   if (self->pointer_in
       && (!self->drawing || self->active_tool == WAYTATOR_TOOL_ERASER)
-      && !waytator_tool_is_non_drawing(self->active_tool)) {
+      && waytator_window_shows_preview(self)) {
     //where the pointer is over the image now that this frame is laid out. the last motion was measured against
     //where the image was before, which a pan or zoom since has moved
     if (!self->drawing && self->pointer_over_canvas) {
@@ -184,7 +184,7 @@ waytator_window_drawing_area_draw(GtkDrawingArea *area,
       cairo_show_text(cr, "T");
     } else {
       if (self->active_tool == WAYTATOR_TOOL_ERASER) {
-        waytator_window_draw_eraser_preview(self, cr, scale, tool_width / 2.0);
+        waytator_window_draw_eraser_preview(self, cr, scale, waytator_window_eraser_radius(self));
       } else if (self->active_tool == WAYTATOR_TOOL_MARKER) {
         cairo_rectangle(cr,
                         self->pointer_x - tool_width / 4.0,
@@ -192,10 +192,6 @@ waytator_window_drawing_area_draw(GtkDrawingArea *area,
                         tool_width / 2.0,
                         tool_width);
         cairo_set_source_rgba(cr, tool_color.red, tool_color.green, tool_color.blue, 0.45);
-        cairo_fill(cr);
-      } else if (self->active_tool == WAYTATOR_TOOL_BLUR) {
-        cairo_arc(cr, self->pointer_x, self->pointer_y, tool_width / 2.0, 0.0, 2.0 * G_PI);
-        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.6);
         cairo_fill(cr);
       } else {
         cairo_arc(cr, self->pointer_x, self->pointer_y, tool_width / 2.0, 0.0, 2.0 * G_PI);

@@ -3,6 +3,8 @@
 #include "waytator-stroke.h"
 #include "waytator-tablet-button.h"
 #include "waytator-transform.h"
+#include "waytator-dot-cursor.h"
+#include "waytator-tool-behaviour.h"
 #include "waytator-window-test-report.h"
 
 #include <math.h>
@@ -393,6 +395,52 @@ waytator_window_classify_pen_input(GdkEvent *event)
                                      gdk_event_get_time(event));
 }
 
+gboolean
+waytator_window_pointer_is_pen(WaytatorWindow *self)
+{
+  return self->last_pointer_input == WAYTATOR_PEN_INPUT_NIB || self->last_pointer_input == WAYTATOR_PEN_INPUT_ERASER;
+}
+
+gboolean
+waytator_window_shows_preview(WaytatorWindow *self)
+{
+  const WaytatorToolBehaviour behaviour = waytator_tool_behaviour(self->active_tool);
+
+  return waytator_window_pointer_is_pen(self) ? behaviour.pen.preview : behaviour.mouse.preview;
+}
+
+//GTK has one cursor for a widget, whatever pointer is over it, so it follows whichever moved last. with a mouse
+//and a pen both over the image, the one left still shows the other's cursor until it moves
+void
+waytator_window_update_canvas_cursor(WaytatorWindow *self)
+{
+  const WaytatorToolBehaviour behaviour = waytator_tool_behaviour(self->active_tool);
+  const WaytatorToolCursor cursor = waytator_window_pointer_is_pen(self) ? behaviour.pen.cursor
+                                                                         : behaviour.mouse.cursor;
+  GtkWidget *area = GTK_WIDGET(self->drawing_area);
+
+  switch (cursor) {
+  case WAYTATOR_TOOL_CURSOR_ARROW:
+  case WAYTATOR_TOOL_CURSOR_OWN:
+    gtk_widget_set_cursor(area, NULL);
+    break;
+  case WAYTATOR_TOOL_CURSOR_NONE:
+    gtk_widget_set_cursor_from_name(area, "none");
+    break;
+  case WAYTATOR_TOOL_CURSOR_DOT:
+    if (self->pen_dot_cursor == NULL)
+      self->pen_dot_cursor = waytator_dot_cursor_new();
+    gtk_widget_set_cursor(area, self->pen_dot_cursor);
+    break;
+  case WAYTATOR_TOOL_CURSOR_CROSSHAIR:
+    gtk_widget_set_cursor_from_name(area, "crosshair");
+    break;
+  }
+
+  gtk_widget_queue_draw(area);
+  waytator_window_report_cursor(self);
+}
+
 //flipping the pen to its eraser end picks the eraser, the nib or the mouse brings the tool back, see waytator-pen-eraser.c
 static gboolean
 waytator_window_pen_eraser_event(GtkEventControllerLegacy *controller,
@@ -424,7 +472,13 @@ waytator_window_pen_eraser_event(GtkEventControllerLegacy *controller,
   if (type == GDK_MOTION_NOTIFY && waytator_pen_input_swallows_layout_motion(self->last_pointer_input, input))
     return TRUE;
 
-  self->last_pointer_input = waytator_pen_input_note(self->last_pointer_input, input);
+  {
+    const gboolean was_pen = waytator_window_pointer_is_pen(self);
+
+    self->last_pointer_input = waytator_pen_input_note(self->last_pointer_input, input);
+    if (waytator_window_pointer_is_pen(self) != was_pen)
+      waytator_window_update_canvas_cursor(self);
+  }
 
   //not halfway through a drag, the tool under it would change
   if (type == GDK_MOTION_NOTIFY
@@ -457,7 +511,7 @@ waytator_window_record_interaction_undo_step(WaytatorWindow *self)
   self->interaction_has_undo_step = TRUE;
 }
 
-//only the pen follows pressure, the highlighter keeps an even width
+//only for a tool whose width follows the pen's pressure, see waytator-tool-behaviour.c
 static double
 waytator_window_event_pressure(WaytatorWindow     *self,
                                GtkEventController *controller)
@@ -465,7 +519,7 @@ waytator_window_event_pressure(WaytatorWindow     *self,
   GdkEvent *event = gtk_event_controller_get_current_event(controller);
   double pressure;
 
-  if (self->active_tool != WAYTATOR_TOOL_BRUSH
+  if (waytator_tool_behaviour(self->active_tool).pen.pressure != WAYTATOR_PEN_PRESSURE_WIDTH
       || event == NULL
       || !gdk_event_get_axis(event, GDK_AXIS_PRESSURE, &pressure))
     return -1.0;
@@ -821,6 +875,17 @@ waytator_window_maybe_snap_shape_endpoint(GtkGestureDrag *gesture,
   }
 }
 
+double
+waytator_window_eraser_radius(WaytatorWindow *self)
+{
+  const double radius = self->tool_widths[WAYTATOR_TOOL_ERASER] / 2.0;
+
+  //pressed with a pen, as wide as it's pressed. never nothing, a light touch still erases under the nib
+  if (self->drawing && self->draw_pressure >= 0.0)
+    return radius * MAX(self->draw_pressure, 0.05);
+  return radius;
+}
+
 static gboolean
 waytator_window_erase_strokes(WaytatorWindow *self,
                                double          x0,
@@ -828,7 +893,7 @@ waytator_window_erase_strokes(WaytatorWindow *self,
                               double          x1,
                               double          y1)
 {
-  const double radius = self->tool_widths[WAYTATOR_TOOL_ERASER] / 2.0;
+  const double radius = waytator_window_eraser_radius(self);
   GPtrArray *strokes = waytator_window_strokes(self);
   gboolean removed_stroke = FALSE;
   guint n_before;
@@ -1304,6 +1369,12 @@ waytator_window_draw_update(GtkGestureDrag *gesture,
     return;
 
   if (self->active_tool == WAYTATOR_TOOL_ERASER) {
+    if (self->draw_pressure >= 0.0) {
+      const double pressure = waytator_window_event_pressure(self, GTK_EVENT_CONTROLLER(gesture));
+
+      if (pressure >= 0.0)
+        self->draw_pressure = pressure;
+    }
     self->pointer_x = image_x;
     self->pointer_y = image_y;
     waytator_window_erase_strokes(self,

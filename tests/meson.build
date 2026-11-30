@@ -231,6 +231,26 @@ test_palm_rejection = executable(
 )
 test('palm-rejection', test_palm_rejection)
 
+#how every tool works with a mouse and with a pen
+test_tool_behaviour = executable(
+  'test-tool-behaviour',
+  'test-tool-behaviour.c',
+  files('../src/waytator-tool-behaviour.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep],
+)
+test('tool-behaviour', test_tool_behaviour)
+
+#the pen's dot cursor, drawn for the screen's scale
+test_dot_cursor = executable(
+  'test-dot-cursor',
+  'test-dot-cursor.c',
+  files('../src/waytator-dot-cursor.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, m_dep],
+)
+test('dot-cursor', test_dot_cursor)
+
 test_tablet_button = executable(
   'test-tablet-button',
   'test-tablet-button.c',
