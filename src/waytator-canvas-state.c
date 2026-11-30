@@ -434,6 +434,7 @@ waytator_window_tool_toggled(GtkToggleButton *button,
   waytator_window_update_size_controls(self);
   waytator_window_update_tool_ui(self);
   waytator_window_report_tool(self);
+  waytator_window_update_canvas_cursor(self);
 }
 
 static void

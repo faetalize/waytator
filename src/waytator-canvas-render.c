@@ -156,7 +156,7 @@ waytator_window_drawing_area_draw(GtkDrawingArea *area,
 
   if (self->pointer_in
       && (!self->drawing || self->active_tool == WAYTATOR_TOOL_ERASER)
-      && !waytator_tool_is_non_drawing(self->active_tool)) {
+      && waytator_window_shows_preview(self)) {
     //where the pointer is over the image now that this frame is laid out. the last motion was measured against
     //where the image was before, which a pan or zoom since has moved
     if (!self->drawing && self->pointer_over_canvas) {

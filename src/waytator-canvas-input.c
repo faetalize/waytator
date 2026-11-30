@@ -393,6 +393,24 @@ waytator_window_classify_pen_input(GdkEvent *event)
                                      gdk_event_get_time(event));
 }
 
+gboolean
+waytator_window_pointer_is_pen(WaytatorWindow *self)
+{
+  return self->last_pointer_input == WAYTATOR_PEN_INPUT_NIB || self->last_pointer_input == WAYTATOR_PEN_INPUT_ERASER;
+}
+
+gboolean
+waytator_window_shows_preview(WaytatorWindow *self)
+{
+  return !waytator_tool_is_non_drawing(self->active_tool);
+}
+
+void
+waytator_window_update_canvas_cursor(WaytatorWindow *self)
+{
+  waytator_window_report_cursor(self);
+}
+
 //flipping the pen to its eraser end picks the eraser, the nib or the mouse brings the tool back, see waytator-pen-eraser.c
 static gboolean
 waytator_window_pen_eraser_event(GtkEventControllerLegacy *controller,
@@ -424,7 +442,13 @@ waytator_window_pen_eraser_event(GtkEventControllerLegacy *controller,
   if (type == GDK_MOTION_NOTIFY && waytator_pen_input_swallows_layout_motion(self->last_pointer_input, input))
     return TRUE;
 
-  self->last_pointer_input = waytator_pen_input_note(self->last_pointer_input, input);
+  {
+    const gboolean was_pen = waytator_window_pointer_is_pen(self);
+
+    self->last_pointer_input = waytator_pen_input_note(self->last_pointer_input, input);
+    if (waytator_window_pointer_is_pen(self) != was_pen)
+      waytator_window_update_canvas_cursor(self);
+  }
 
   //not halfway through a drag, the tool under it would change
   if (type == GDK_MOTION_NOTIFY

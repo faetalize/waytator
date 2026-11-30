@@ -25,6 +25,8 @@ typedef struct {
   //every finger lifted since the last view line, so one is written even when the fingers changed nothing: it
   //tells the tests the view has held still since
   gboolean fingers_lifted;
+  //the cursor line as last written
+  char *cursor;
 } WaytatorWindowReport;
 
 #define WAYTATOR_REPORT_KEY "waytator-test-report"
@@ -296,6 +298,35 @@ waytator_window_report_tool(WaytatorWindow *self)
 
   waytator_test_report_line_add_string(line, "tool", waytator_last_tool_name(self->active_tool));
   waytator_test_report_line_add_string(line, "by", self->pen_eraser_switching ? "pen-flip" : "pick");
+  waytator_test_report_line_write(line);
+}
+
+void
+waytator_window_report_cursor(WaytatorWindow *self)
+{
+  WaytatorWindowReport *report = g_object_get_data(G_OBJECT(self), WAYTATOR_REPORT_KEY);
+  GdkCursor *cursor = gtk_widget_get_cursor(GTK_WIDGET(self->drawing_area));
+  const char *input = waytator_window_pointer_is_pen(self) ? "pen" : "mouse";
+  const char *name = "default";
+  g_autofree char *seen = NULL;
+  WaytatorTestReportLine *line;
+
+  if (cursor != NULL)
+    name = gdk_cursor_get_name(cursor) != NULL ? gdk_cursor_get_name(cursor)
+         : cursor == self->pen_dot_cursor ? "dot"
+         : "texture";
+
+  seen = g_strdup_printf("%s %s %s %d", input, waytator_last_tool_name(self->active_tool), name,
+                         waytator_window_shows_preview(self));
+  if (report == NULL || g_strcmp0(seen, report->cursor) == 0)
+    return;
+  g_set_str(&report->cursor, seen);
+
+  line = waytator_test_report_line_new("cursor");
+  waytator_test_report_line_add_string(line, "input", input);
+  waytator_test_report_line_add_string(line, "tool", waytator_last_tool_name(self->active_tool));
+  waytator_test_report_line_add_string(line, "cursor", name);
+  waytator_test_report_line_add_bool(line, "preview", waytator_window_shows_preview(self));
   waytator_test_report_line_write(line);
 }
 
@@ -578,6 +609,7 @@ waytator_window_report_free(gpointer user_data)
   g_clear_handle_id(&report->sample_id, g_source_remove);
   g_free(report->seen);
   g_free(report->written);
+  g_free(report->cursor);
   g_free(report);
 }
 
