@@ -184,7 +184,7 @@ waytator_window_drawing_area_draw(GtkDrawingArea *area,
       cairo_show_text(cr, "T");
     } else {
       if (self->active_tool == WAYTATOR_TOOL_ERASER) {
-        waytator_window_draw_eraser_preview(self, cr, scale, tool_width / 2.0);
+        waytator_window_draw_eraser_preview(self, cr, scale, waytator_window_eraser_radius(self));
       } else if (self->active_tool == WAYTATOR_TOOL_MARKER) {
         cairo_rectangle(cr,
                         self->pointer_x - tool_width / 4.0,

@@ -3,6 +3,7 @@
 #include "waytator-stroke.h"
 #include "waytator-tablet-button.h"
 #include "waytator-transform.h"
+#include "waytator-tool-behaviour.h"
 #include "waytator-window-test-report.h"
 
 #include <math.h>
@@ -402,12 +403,65 @@ waytator_window_pointer_is_pen(WaytatorWindow *self)
 gboolean
 waytator_window_shows_preview(WaytatorWindow *self)
 {
-  return !waytator_tool_is_non_drawing(self->active_tool);
+  const WaytatorToolBehaviour behaviour = waytator_tool_behaviour(self->active_tool);
+
+  return waytator_window_pointer_is_pen(self) ? behaviour.pen.preview : behaviour.mouse.preview;
+}
+
+//a gray dot ringed in white, so it shows on light and dark pictures alike
+static GdkCursor *
+waytator_window_new_dot_cursor(void)
+{
+  const int size = 11;
+  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
+  cairo_t *cr = cairo_create(surface);
+  g_autoptr(GBytes) bytes = NULL;
+  g_autoptr(GdkTexture) texture = NULL;
+
+  cairo_arc(cr, size / 2.0, size / 2.0, 3.5, 0.0, 2.0 * G_PI);
+  cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+  cairo_fill(cr);
+  cairo_arc(cr, size / 2.0, size / 2.0, 2.5, 0.0, 2.0 * G_PI);
+  cairo_set_source_rgb(cr, 0.45, 0.45, 0.45);
+  cairo_fill(cr);
+  cairo_destroy(cr);
+  cairo_surface_flush(surface);
+
+  bytes = g_bytes_new(cairo_image_surface_get_data(surface),
+                      (gsize) cairo_image_surface_get_stride(surface) * size);
+  //cairo's ARGB32 is GDK's default memory layout on every machine
+  texture = gdk_memory_texture_new(size, size, GDK_MEMORY_DEFAULT, bytes, cairo_image_surface_get_stride(surface));
+  cairo_surface_destroy(surface);
+  return gdk_cursor_new_from_texture(texture, size / 2, size / 2, NULL);
 }
 
 void
 waytator_window_update_canvas_cursor(WaytatorWindow *self)
 {
+  const WaytatorToolBehaviour behaviour = waytator_tool_behaviour(self->active_tool);
+  const WaytatorToolCursor cursor = waytator_window_pointer_is_pen(self) ? behaviour.pen.cursor
+                                                                         : behaviour.mouse.cursor;
+  GtkWidget *area = GTK_WIDGET(self->drawing_area);
+
+  switch (cursor) {
+  case WAYTATOR_TOOL_CURSOR_ARROW:
+  case WAYTATOR_TOOL_CURSOR_OWN:
+    gtk_widget_set_cursor(area, NULL);
+    break;
+  case WAYTATOR_TOOL_CURSOR_NONE:
+    gtk_widget_set_cursor_from_name(area, "none");
+    break;
+  case WAYTATOR_TOOL_CURSOR_DOT:
+    if (self->pen_dot_cursor == NULL)
+      self->pen_dot_cursor = waytator_window_new_dot_cursor();
+    gtk_widget_set_cursor(area, self->pen_dot_cursor);
+    break;
+  case WAYTATOR_TOOL_CURSOR_CROSSHAIR:
+    gtk_widget_set_cursor_from_name(area, "crosshair");
+    break;
+  }
+
+  gtk_widget_queue_draw(area);
   waytator_window_report_cursor(self);
 }
 
@@ -481,7 +535,7 @@ waytator_window_record_interaction_undo_step(WaytatorWindow *self)
   self->interaction_has_undo_step = TRUE;
 }
 
-//only the pen follows pressure, the highlighter keeps an even width
+//only for a tool whose width follows the pen's pressure, see waytator-tool-behaviour.c
 static double
 waytator_window_event_pressure(WaytatorWindow     *self,
                                GtkEventController *controller)
@@ -489,7 +543,7 @@ waytator_window_event_pressure(WaytatorWindow     *self,
   GdkEvent *event = gtk_event_controller_get_current_event(controller);
   double pressure;
 
-  if (self->active_tool != WAYTATOR_TOOL_BRUSH
+  if (waytator_tool_behaviour(self->active_tool).pen.pressure != WAYTATOR_PEN_PRESSURE_WIDTH
       || event == NULL
       || !gdk_event_get_axis(event, GDK_AXIS_PRESSURE, &pressure))
     return -1.0;
@@ -845,6 +899,17 @@ waytator_window_maybe_snap_shape_endpoint(GtkGestureDrag *gesture,
   }
 }
 
+double
+waytator_window_eraser_radius(WaytatorWindow *self)
+{
+  const double radius = self->tool_widths[WAYTATOR_TOOL_ERASER] / 2.0;
+
+  //pressed with a pen, as wide as it's pressed. never nothing, a light touch still erases under the nib
+  if (self->drawing && self->draw_pressure >= 0.0)
+    return radius * MAX(self->draw_pressure, 0.05);
+  return radius;
+}
+
 static gboolean
 waytator_window_erase_strokes(WaytatorWindow *self,
                                double          x0,
@@ -852,7 +917,7 @@ waytator_window_erase_strokes(WaytatorWindow *self,
                               double          x1,
                               double          y1)
 {
-  const double radius = self->tool_widths[WAYTATOR_TOOL_ERASER] / 2.0;
+  const double radius = waytator_window_eraser_radius(self);
   GPtrArray *strokes = waytator_window_strokes(self);
   gboolean removed_stroke = FALSE;
   guint n_before;
@@ -1328,6 +1393,12 @@ waytator_window_draw_update(GtkGestureDrag *gesture,
     return;
 
   if (self->active_tool == WAYTATOR_TOOL_ERASER) {
+    if (self->draw_pressure >= 0.0) {
+      const double pressure = waytator_window_event_pressure(self, GTK_EVENT_CONTROLLER(gesture));
+
+      if (pressure >= 0.0)
+        self->draw_pressure = pressure;
+    }
     self->pointer_x = image_x;
     self->pointer_y = image_y;
     waytator_window_erase_strokes(self,

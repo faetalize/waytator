@@ -467,6 +467,8 @@ gboolean waytator_window_pointer_is_pen(WaytatorWindow *self);
 gboolean waytator_window_shows_preview(WaytatorWindow *self);
 //the image's cursor, for the tool and the pointer in use
 void waytator_window_update_canvas_cursor(WaytatorWindow *self);
+//how far the eraser reaches from its centre, in image pixels, with the pen's pressure while erasing with one
+double waytator_window_eraser_radius(WaytatorWindow *self);
 //whether the canvas view's point is on the buttons beside the selected stroke
 gboolean waytator_window_selection_actions_at(WaytatorWindow *self,
                                               double          viewport_x,
