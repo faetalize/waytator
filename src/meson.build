@@ -32,6 +32,8 @@ waytator_sources = files(
   'waytator-countdown.h',
   'waytator-document.c',
   'waytator-document.h',
+  'waytator-dot-cursor.c',
+  'waytator-dot-cursor.h',
   'waytator-export.c',
   'waytator-export.h',
   'waytator-file-name.c',

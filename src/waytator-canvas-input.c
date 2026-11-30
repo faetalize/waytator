@@ -3,6 +3,7 @@
 #include "waytator-stroke.h"
 #include "waytator-tablet-button.h"
 #include "waytator-transform.h"
+#include "waytator-dot-cursor.h"
 #include "waytator-tool-behaviour.h"
 #include "waytator-window-test-report.h"
 
@@ -408,33 +409,8 @@ waytator_window_shows_preview(WaytatorWindow *self)
   return waytator_window_pointer_is_pen(self) ? behaviour.pen.preview : behaviour.mouse.preview;
 }
 
-//a gray dot ringed in white, so it shows on light and dark pictures alike
-static GdkCursor *
-waytator_window_new_dot_cursor(void)
-{
-  const int size = 11;
-  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
-  cairo_t *cr = cairo_create(surface);
-  g_autoptr(GBytes) bytes = NULL;
-  g_autoptr(GdkTexture) texture = NULL;
-
-  cairo_arc(cr, size / 2.0, size / 2.0, 3.5, 0.0, 2.0 * G_PI);
-  cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-  cairo_fill(cr);
-  cairo_arc(cr, size / 2.0, size / 2.0, 2.5, 0.0, 2.0 * G_PI);
-  cairo_set_source_rgb(cr, 0.45, 0.45, 0.45);
-  cairo_fill(cr);
-  cairo_destroy(cr);
-  cairo_surface_flush(surface);
-
-  bytes = g_bytes_new(cairo_image_surface_get_data(surface),
-                      (gsize) cairo_image_surface_get_stride(surface) * size);
-  //cairo's ARGB32 is GDK's default memory layout on every machine
-  texture = gdk_memory_texture_new(size, size, GDK_MEMORY_DEFAULT, bytes, cairo_image_surface_get_stride(surface));
-  cairo_surface_destroy(surface);
-  return gdk_cursor_new_from_texture(texture, size / 2, size / 2, NULL);
-}
-
+//GTK has one cursor for a widget, whatever pointer is over it, so it follows whichever moved last. with a mouse
+//and a pen both over the image, the one left still shows the other's cursor until it moves
 void
 waytator_window_update_canvas_cursor(WaytatorWindow *self)
 {
@@ -453,7 +429,7 @@ waytator_window_update_canvas_cursor(WaytatorWindow *self)
     break;
   case WAYTATOR_TOOL_CURSOR_DOT:
     if (self->pen_dot_cursor == NULL)
-      self->pen_dot_cursor = waytator_window_new_dot_cursor();
+      self->pen_dot_cursor = waytator_dot_cursor_new();
     gtk_widget_set_cursor(area, self->pen_dot_cursor);
     break;
   case WAYTATOR_TOOL_CURSOR_CROSSHAIR:
