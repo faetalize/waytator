@@ -49,4 +49,11 @@ typedef struct {
 
 WaytatorToolBehaviour waytator_tool_behaviour(WaytatorTool tool);
 
+//the pressure a tool draws with from one event, or -1 for none. has_axis and value are what gdk_event_get_axis
+//gave, tool_axes the axes the pen says it has, or GDK_AXIS_FLAG_PRESSURE when there is no pen to ask
+double waytator_tool_event_pressure(WaytatorTool tool,
+                                    gboolean     has_axis,
+                                    double       value,
+                                    GdkAxisFlags tool_axes);
+
 G_END_DECLS

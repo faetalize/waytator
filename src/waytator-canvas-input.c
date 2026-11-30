@@ -517,14 +517,19 @@ waytator_window_event_pressure(WaytatorWindow     *self,
                                GtkEventController *controller)
 {
   GdkEvent *event = gtk_event_controller_get_current_event(controller);
-  double pressure;
+  GdkDeviceTool *tool;
+  double pressure = 0.0;
+  gboolean has_axis;
 
-  if (waytator_tool_behaviour(self->active_tool).pen.pressure != WAYTATOR_PEN_PRESSURE_WIDTH
-      || event == NULL
-      || !gdk_event_get_axis(event, GDK_AXIS_PRESSURE, &pressure))
+  if (event == NULL)
     return -1.0;
 
-  return pressure;
+  has_axis = gdk_event_get_axis(event, GDK_AXIS_PRESSURE, &pressure);
+  tool = gdk_event_get_device_tool(event);
+  return waytator_tool_event_pressure(self->active_tool,
+                                      has_axis,
+                                      pressure,
+                                      tool != NULL ? gdk_device_tool_get_axes(tool) : GDK_AXIS_FLAG_PRESSURE);
 }
 
 static void

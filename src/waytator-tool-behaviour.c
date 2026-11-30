@@ -71,3 +71,17 @@ waytator_tool_behaviour(WaytatorTool tool)
                                         waytator_pen(WAYTATOR_TOOL_CURSOR_ARROW, FALSE,
                                                      WAYTATOR_PEN_PRESSURE_NONE, WAYTATOR_PEN_TILT_NONE)));
 }
+
+double
+waytator_tool_event_pressure(WaytatorTool tool,
+                             gboolean     has_axis,
+                             double       value,
+                             GdkAxisFlags tool_axes)
+{
+  if (waytator_tool_behaviour(tool).pen.pressure != WAYTATOR_PEN_PRESSURE_WIDTH
+      || !has_axis
+      || (tool_axes & GDK_AXIS_FLAG_PRESSURE) == 0)
+    return -1.0;
+
+  return value;
+}

@@ -75,11 +75,34 @@ test_tools_with_their_own_cursors(void)
           WAYTATOR_TOOL_CURSOR_OWN, FALSE, WAYTATOR_TOOL_CURSOR_OWN, FALSE, WAYTATOR_PEN_PRESSURE_NONE);
 }
 
+//gdk says an axis is there for every tablet event, also when the pen can't sense pressure and the slot holds 0
+static void
+test_pressure_needs_a_pen_that_senses_it(void)
+{
+  g_assert_cmpfloat(waytator_tool_event_pressure(WAYTATOR_TOOL_BRUSH, TRUE, 0.0, GDK_AXIS_FLAG_X | GDK_AXIS_FLAG_Y),
+                    ==, -1.0);
+  g_assert_cmpfloat(waytator_tool_event_pressure(WAYTATOR_TOOL_ERASER, TRUE, 0.0, GDK_AXIS_FLAG_X | GDK_AXIS_FLAG_Y),
+                    ==, -1.0);
+}
+
+static void
+test_pressure_from_a_pen_that_senses_it(void)
+{
+  g_assert_cmpfloat(waytator_tool_event_pressure(WAYTATOR_TOOL_BRUSH, TRUE, 0.4, GDK_AXIS_FLAG_PRESSURE), ==, 0.4);
+  //a tool whose width doesn't follow pressure ignores it
+  g_assert_cmpfloat(waytator_tool_event_pressure(WAYTATOR_TOOL_ARROW, TRUE, 0.4, GDK_AXIS_FLAG_PRESSURE), ==, -1.0);
+  //a mouse gives no axis
+  g_assert_cmpfloat(waytator_tool_event_pressure(WAYTATOR_TOOL_BRUSH, FALSE, 0.0, GDK_AXIS_FLAG_PRESSURE), ==, -1.0);
+}
+
 int
 main(int    argc,
      char **argv)
 {
   g_test_init(&argc, &argv, NULL);
+
+  g_test_add_func("/tool-behaviour/pressure-needs-a-pen-that-senses-it", test_pressure_needs_a_pen_that_senses_it);
+  g_test_add_func("/tool-behaviour/pressure-from-a-pen-that-senses-it", test_pressure_from_a_pen_that_senses_it);
 
   g_test_add_func("/tool-behaviour/drawing-tools", test_drawing_tools);
   g_test_add_func("/tool-behaviour/blur", test_blur);
