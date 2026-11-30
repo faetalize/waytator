@@ -27,7 +27,7 @@ Get it from the AUR:
 yay -S waytator
 ```
 
-### Fedora
+### Fedora 45
 
 ```bash
 curl -LO https://github.com/faetalize/waytator/releases/latest/download/waytator-fedora-x86_64.rpm
