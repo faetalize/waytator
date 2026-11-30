@@ -99,12 +99,53 @@ test_turning_is_a_change(void)
   waytator_document_free(document);
 }
 
+//a note copied and then deleted again leaves the picture as it was saved, which still isn't what the clipboard holds
+static void
+test_deleting_back_to_saved_is_a_change_to_copy(void)
+{
+  WaytatorDocument *document = waytator_test_document_new();
+  GPtrArray *strokes = waytator_document_get_strokes(document);
+
+  g_assert_false(waytator_document_changed_since_copy(document));
+  waytator_test_document_draw(document, 0.0);
+  g_assert_true(waytator_document_changed_since_copy(document));
+
+  waytator_document_mark_copied(document);
+  g_assert_false(waytator_document_changed_since_copy(document));
+
+  g_ptr_array_remove_index(strokes, strokes->len - 1);
+  g_assert_false(waytator_document_has_unsaved_changes(document));
+  g_assert_true(waytator_document_changed_since_copy(document));
+
+  waytator_document_free(document);
+}
+
+//a copy that failed changed nothing on the clipboard, so the next change is measured against the saved picture again
+static void
+test_failed_copy_is_forgotten(void)
+{
+  WaytatorDocument *document = waytator_test_document_new();
+  GPtrArray *strokes = waytator_document_get_strokes(document);
+
+  waytator_test_document_draw(document, 0.0);
+  waytator_document_mark_copied(document);
+  waytator_document_forget_copy(document);
+  g_assert_true(waytator_document_changed_since_copy(document));
+  g_ptr_array_remove_index(strokes, strokes->len - 1);
+  g_assert_false(waytator_document_changed_since_copy(document));
+
+  waytator_document_free(document);
+}
+
 int
 main(int   argc,
      char *argv[])
 {
   g_test_init(&argc, &argv, NULL);
   g_test_add_func("/document/save-marks-saved", test_save_marks_saved);
+  g_test_add_func("/document/deleting-back-to-saved-is-a-change-to-copy",
+                  test_deleting_back_to_saved_is_a_change_to_copy);
+  g_test_add_func("/document/failed-copy-is-forgotten", test_failed_copy_is_forgotten);
   g_test_add_func("/document/stroke-during-save-stays-unsaved", test_stroke_during_save_stays_unsaved);
   g_test_add_func("/document/failed-save-keeps-saved-state", test_failed_save_keeps_saved_state);
   g_test_add_func("/document/turning-is-a-change", test_turning_is_a_change);

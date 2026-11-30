@@ -21,6 +21,8 @@ struct _WaytatorDocument {
   WaytatorDocumentSnapshot *saved_state;
   //what the running save is writing, it only becomes saved_state once the file is written
   WaytatorDocumentSnapshot *saving_state;
+  //what the last copy put on the clipboard, NULL before the first one
+  WaytatorDocumentSnapshot *copied_state;
   GQueue *undo_history;
   GQueue *redo_history;
 };
@@ -217,6 +219,7 @@ waytator_document_free(WaytatorDocument *document)
   g_clear_pointer(&document->strokes, g_ptr_array_unref);
   waytator_document_snapshot_free(document->saved_state);
   waytator_document_snapshot_free(document->saving_state);
+  waytator_document_snapshot_free(document->copied_state);
   g_clear_pointer(&document->undo_history, g_queue_free);
   g_clear_pointer(&document->redo_history, g_queue_free);
   g_free(document);
@@ -262,6 +265,34 @@ waytator_document_set_image(WaytatorDocument *document,
   document->image_width = pixels != NULL ? width : 0;
   document->image_height = pixels != NULL ? height : 0;
   document->image_stride = pixels != NULL ? stride : 0;
+}
+
+gboolean
+waytator_document_changed_since_copy(WaytatorDocument *document)
+{
+  WaytatorDocumentSnapshot *current_state;
+  gboolean changed;
+
+  if (document->copied_state == NULL)
+    return waytator_document_has_unsaved_changes(document);
+
+  current_state = waytator_document_snapshot_from_document(document);
+  changed = !waytator_document_snapshot_equal(current_state, document->copied_state);
+  waytator_document_snapshot_free(current_state);
+  return changed;
+}
+
+void
+waytator_document_mark_copied(WaytatorDocument *document)
+{
+  waytator_document_snapshot_free(document->copied_state);
+  document->copied_state = waytator_document_snapshot_from_document(document);
+}
+
+void
+waytator_document_forget_copy(WaytatorDocument *document)
+{
+  g_clear_pointer(&document->copied_state, waytator_document_snapshot_free);
 }
 
 gboolean

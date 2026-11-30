@@ -3013,6 +3013,7 @@ waytator_window_start_copy(WaytatorWindow *self,
 
   self->copy_in_progress = TRUE;
   self->close_after_copy = close_after;
+  waytator_document_mark_copied(self->document);
   task = g_task_new(self, NULL, waytator_window_copy_export_ready, g_object_ref(self));
   g_task_set_task_data(task, request, (GDestroyNotify) waytator_export_request_free);
   g_task_run_in_thread(task, waytator_export_run_task);
@@ -3043,7 +3044,8 @@ waytator_window_update_copy_controls(WaytatorWindow *self)
 void
 waytator_window_maybe_auto_copy_latest_change(WaytatorWindow *self)
 {
-  if (!self->auto_copy_latest_change || self->texture == NULL || !waytator_window_has_unsaved_changes(self))
+  //by the last copy rather than the saved file, so deleting or undoing back to the saved picture copies it again
+  if (!self->auto_copy_latest_change || self->texture == NULL || !waytator_document_changed_since_copy(self->document))
     return;
 
   if (self->copy_in_progress) {
@@ -3275,10 +3277,12 @@ waytator_window_has_unsaved_changes(WaytatorWindow *self)
   return self->texture != NULL && waytator_document_has_unsaved_changes(self->document);
 }
 
+//a new picture, or none: whatever the clipboard holds came from another one
 static void
 waytator_window_mark_saved(WaytatorWindow *self)
 {
   waytator_document_mark_saved(self->document);
+  waytator_document_forget_copy(self->document);
 }
 
 void
@@ -3584,6 +3588,7 @@ waytator_window_copy_export_ready(GObject      *source_object,
   copy_result = g_task_propagate_pointer(G_TASK(result), &error);
   self->copy_in_progress = FALSE;
   if (copy_result == NULL) {
+    waytator_document_forget_copy(self->document);
     self->close_after_copy = FALSE;
     self->close_copy_pending = FALSE;
     g_clear_pointer(&self->saved_path, g_free);
@@ -3614,6 +3619,7 @@ waytator_window_copy_export_ready(GObject      *source_object,
   waytator_window_log_formats("Clipboard provider formats", provider_formats);
 
   if (!gdk_clipboard_set_content(clipboard, provider)) {
+    waytator_document_forget_copy(self->document);
     self->close_after_copy = FALSE;
     self->close_copy_pending = FALSE;
     g_clear_pointer(&self->saved_path, g_free);
