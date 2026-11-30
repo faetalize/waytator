@@ -38,8 +38,11 @@ Depends:
  ${shlibs:Depends},
  ${misc:Depends},
  wl-clipboard,
+#OCR goes through tesseract, screen recording through the ScreenCast portal, as do screenshots on desktops
+#without wlr-screencopy
 Recommends:
  tesseract-ocr,
+ xdg-desktop-portal,
 Description: Fast screen capture and editing
  Screenshot and record the screen, annotate images and edit videos,
  all in one GTK app for Wayland desktops.
