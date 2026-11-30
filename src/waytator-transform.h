@@ -21,6 +21,17 @@ void waytator_transform_strokes(GPtrArray        *strokes,
 //out from the image alone, so the strokes drawn over it stay as sharp as they were
 cairo_surface_t *waytator_transform_merge_stroke(cairo_surface_t *source,
                                                  WaytatorStroke  *stroke);
+//the whole pixels a crop drag from one image point to another keeps, FALSE when it keeps none
+gboolean waytator_transform_crop_rect(double start_x,
+                                      double start_y,
+                                      double end_x,
+                                      double end_y,
+                                      int    image_width,
+                                      int    image_height,
+                                      int   *left,
+                                      int   *top,
+                                      int   *width,
+                                      int   *height);
 cairo_surface_t *waytator_transform_crop_surface(cairo_surface_t *source,
                                                  int              left,
                                                  int              top,

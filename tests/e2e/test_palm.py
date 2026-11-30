@@ -171,6 +171,30 @@ def test_the_pen_coming_near_calls_off_a_palm_already_drawing(waytator):
     assert history(session, mark) == []
 
 
+@pytest.mark.pen_and_touch_at_once
+def test_a_palm_resting_before_the_pen_leaves_the_pen_free_to_draw(waytator):
+    """the palm's touch was only turned away from the gestures, and a gesture holding a point from the touchscreen
+    ignores the pen until that point ends, so the pen drew nothing while the palm rested"""
+    session = waytator("brush")
+    hands = session.hands
+    mark = session.report.mark()
+    palm = hands.rig.screen.finger(major=200)
+    palm.down(*hands.device(session.at(500, 700)))
+    time.sleep(PAUSE)
+    hands.move_finger(palm, session.at(500, 700), session.at(600, 700))
+    time.sleep(PAUSE)
+
+    hands.pen_hover(session.at(400, 300))
+    session.report.wait("cancel", mark)
+    hands.pen_draw(session.at(400, 300), session.at(1000, 300))
+    stroke = session.report.wait("stroke", mark)
+    palm.up()
+
+    assert stroke["tool"] == "brush"
+    assert stroke["bbox"] == pytest.approx([400, 300, 1000, 300], abs=NEAR)
+    assert (stroke["strokes"], stroke["undo_depth"]) == (1, 1)
+
+
 def test_touch_comes_back_after_the_delay(waytator):
     session = waytator("brush")
     hover(session, 1100, 650)

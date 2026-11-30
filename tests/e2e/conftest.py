@@ -183,9 +183,16 @@ def waytator(request, identity, compositor, rig, countdown, tmp_path):
         yield start
     finally:
         failed = getattr(getattr(request.node, "report_call", None), "failed", True)
+        crashes = []
         for app in apps:
             if failed:
                 print(f"--- report\n{app.report.describe()}\n{app.logs()}")
                 if identity == "isolated":
                     print(f"--- sway\n{compositor.process.log_tail(80)}")
-            app.close()
+            # every app is closed before a crash fails the test, so none outlives it
+            try:
+                app.close()
+            except AssertionError as crash:
+                crashes.append(crash)
+        if crashes:
+            raise crashes[0]

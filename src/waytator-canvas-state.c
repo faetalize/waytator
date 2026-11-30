@@ -388,6 +388,11 @@ waytator_window_tool_toggled(GtkToggleButton *button,
   if (!gtk_toggle_button_get_active(button))
     return;
 
+  //a toolbar tap with another finger can land mid-drag. the drag is called off while active_tool is still the tool
+  //it belongs to, or its stroke stays half made and the next tool works on it: the eraser frees it while it is
+  //still being drawn into
+  waytator_window_cancel_current_interaction(self);
+
   if (button == self->pan_tool_button)
     self->active_tool = WAYTATOR_TOOL_PAN;
   else if (button == self->select_tool_button)

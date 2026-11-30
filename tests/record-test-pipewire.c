@@ -1029,9 +1029,3 @@ test_missing(void)
   test_gpu_free(gpu);
   return works ? NULL : g_strdup("no VA-API on the render node");
 }
-
-void
-test_skipped(gconstpointer reason)
-{
-  g_test_skip(reason);
-}

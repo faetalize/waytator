@@ -138,6 +138,19 @@ def test_one_finger_erases_by_dragging_not_tapping(waytator):
     assert session.report.since(mark, "stroke") == []
 
 
+def test_one_finger_drag_crops(waytator):
+    """#105: the draw gesture sees the same finger, and its end cleared the drawing flag before the crop's end
+    looked at it, so the crop was dropped"""
+    session = waytator("crop")
+    mark = session.report.mark()
+    session.hands.drag(session.at(400, 300), session.at(1000, 700))
+    crop = session.report.wait("crop", mark)
+    assert crop["bbox"] == pytest.approx([400, 300, 1000, 700], abs=NEAR)
+    assert crop["image"] == pytest.approx([600, 400], abs=NEAR)
+    assert crop["undo_depth"] == 1
+    assert session.report.since(mark, "stroke") == []
+
+
 def test_one_finger_pans_with_the_pan_tool(waytator):
     session = waytator("pan")
     before = session.view
@@ -215,6 +228,35 @@ def test_second_finger_calls_off_a_crop(waytator):
 
     assert (cancel["what"], cancel["undo_depth"]) == ("crop", 0)
     assert session.report.since(mark, "crop") == []
+
+
+def test_a_tool_picked_mid_stroke_calls_the_stroke_off(waytator):
+    """another finger picks the eraser and then the brush while one draws. the stroke is called off before the tool
+    changes: left to the eraser, it was erased while still being drawn into, and the brush went on writing into
+    the freed stroke"""
+    session = waytator("brush")
+    hands = session.hands
+    mark = session.report.mark()
+    drawing = hands.rig.screen.finger()
+    drawing.down(*hands.device(session.at(500, 450)))
+    time.sleep(0.06)
+    hands.move_finger(drawing, session.at(500, 450), session.at(800, 450))
+    hands.tap(middle(session.app.buttons["eraser"]))
+    session.report.wait("tool", mark, lambda event: event["tool"] == "eraser")
+    hands.move_finger(drawing, session.at(800, 450), session.at(650, 450))
+    hands.tap(middle(session.app.buttons["brush"]))
+    session.report.wait("tool", mark, lambda event: event["tool"] == "brush")
+    hands.move_finger(drawing, session.at(650, 450), session.at(900, 600))
+    time.sleep(0.06)
+    drawing.up()
+    session.report.wait("touch", mark, lambda event: event["phase"] == "end" and event["down"] == 0)
+
+    [cancel] = session.report.since(mark, "cancel")
+    assert (cancel["what"], cancel["tool"], cancel["strokes"], cancel["undo_depth"]) == ("stroke", "brush", 0, 0)
+    assert session.report.since(mark, "erase", "stroke") == []
+
+    after = draw(session, (500, 600), (900, 600))
+    assert (after["strokes"], after["undo_depth"]) == (1, 1)
 
 
 # taps

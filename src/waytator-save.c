@@ -30,3 +30,36 @@ waytator_save_menu_label(const char *destination)
 
   return g_strdup_printf("Save to %s", escaped);
 }
+
+gboolean
+waytator_save_close_question(gboolean               unsaved_edits,
+                             WaytatorLeaveQuestion *question)
+{
+  if (!unsaved_edits)
+    return FALSE;
+
+  //the same words as an edited video's
+  *question = (WaytatorLeaveQuestion) { "Discard the edit?", NULL, "_Keep Editing", "_Discard" };
+  return TRUE;
+}
+
+gboolean
+waytator_save_quit_question(guint                  windows_with_progress,
+                            gboolean               background_work,
+                            WaytatorLeaveQuestion *question)
+{
+  const char *body;
+
+  if (windows_with_progress == 0 && !background_work)
+    return FALSE;
+
+  if (windows_with_progress > 0 && background_work)
+    body = "Unsaved edits will be lost, and a capture or recording that is still being saved will stop.";
+  else if (windows_with_progress > 0)
+    body = "Unsaved edits will be lost.";
+  else
+    body = "A capture or recording that is still being saved will stop.";
+
+  *question = (WaytatorLeaveQuestion) { "Quit Waytator?", body, "_Cancel", "_Quit" };
+  return TRUE;
+}

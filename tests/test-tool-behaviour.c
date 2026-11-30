@@ -75,11 +75,54 @@ test_tools_with_their_own_cursors(void)
           WAYTATOR_TOOL_CURSOR_OWN, FALSE, WAYTATOR_TOOL_CURSOR_OWN, FALSE, WAYTATOR_PEN_PRESSURE_NONE);
 }
 
+//gdk says an axis is there for every tablet event, also when the pen can't sense pressure and the slot holds 0
+static void
+test_pressure_needs_a_pen_that_senses_it(void)
+{
+  g_assert_cmpfloat(waytator_tool_event_pressure(WAYTATOR_TOOL_BRUSH, TRUE, 0.0, GDK_AXIS_FLAG_X | GDK_AXIS_FLAG_Y),
+                    ==, -1.0);
+  g_assert_cmpfloat(waytator_tool_event_pressure(WAYTATOR_TOOL_ERASER, TRUE, 0.0, GDK_AXIS_FLAG_X | GDK_AXIS_FLAG_Y),
+                    ==, -1.0);
+}
+
+static void
+test_pressure_from_a_pen_that_senses_it(void)
+{
+  g_assert_cmpfloat(waytator_tool_event_pressure(WAYTATOR_TOOL_BRUSH, TRUE, 0.4, GDK_AXIS_FLAG_PRESSURE), ==, 0.4);
+  //a tool whose width doesn't follow pressure ignores it
+  g_assert_cmpfloat(waytator_tool_event_pressure(WAYTATOR_TOOL_ARROW, TRUE, 0.4, GDK_AXIS_FLAG_PRESSURE), ==, -1.0);
+  //a mouse gives no axis
+  g_assert_cmpfloat(waytator_tool_event_pressure(WAYTATOR_TOOL_BRUSH, FALSE, 0.0, GDK_AXIS_FLAG_PRESSURE), ==, -1.0);
+}
+
+//#105: the draw gesture sees a finger meant for the crop too, and its end cleared the drag before the crop's end
+//looked at it
+static void
+test_draw_gesture_leaves_other_tools_alone(void)
+{
+  const WaytatorTool theirs[] = {
+    WAYTATOR_TOOL_PAN, WAYTATOR_TOOL_SELECT, WAYTATOR_TOOL_CROP, WAYTATOR_TOOL_OCR,
+  };
+  const WaytatorTool its[] = {
+    WAYTATOR_TOOL_BRUSH, WAYTATOR_TOOL_MARKER, WAYTATOR_TOOL_ERASER, WAYTATOR_TOOL_RECTANGLE,
+    WAYTATOR_TOOL_CIRCLE, WAYTATOR_TOOL_LINE, WAYTATOR_TOOL_ARROW, WAYTATOR_TOOL_TEXT, WAYTATOR_TOOL_BLUR,
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS(theirs); i++)
+    g_assert_false(waytator_tool_uses_draw_gesture(theirs[i]));
+  for (guint i = 0; i < G_N_ELEMENTS(its); i++)
+    g_assert_true(waytator_tool_uses_draw_gesture(its[i]));
+}
+
 int
 main(int    argc,
      char **argv)
 {
   g_test_init(&argc, &argv, NULL);
+
+  g_test_add_func("/tool-behaviour/draw-gesture-leaves-other-tools-alone", test_draw_gesture_leaves_other_tools_alone);
+  g_test_add_func("/tool-behaviour/pressure-needs-a-pen-that-senses-it", test_pressure_needs_a_pen_that_senses_it);
+  g_test_add_func("/tool-behaviour/pressure-from-a-pen-that-senses-it", test_pressure_from_a_pen_that_senses_it);
 
   g_test_add_func("/tool-behaviour/drawing-tools", test_drawing_tools);
   g_test_add_func("/tool-behaviour/blur", test_blur);

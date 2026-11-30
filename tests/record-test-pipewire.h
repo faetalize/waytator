@@ -185,5 +185,3 @@ void test_remove_tree(const char *path);
 //what is needed to run any of it, or why there is no point. NULL when it can all run. finds the pipewire
 //to start for test_pipewire
 char *test_missing(void);
-//a test that only says why it was skipped
-void test_skipped(gconstpointer reason);

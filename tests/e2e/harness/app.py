@@ -94,6 +94,11 @@ class App:
         return self.view
 
     def close(self) -> None:
-        for process in reversed(self.processes):
-            process.stop()
+        """stops everything, and fails the test when waytator had exited before that: a crash after the last line a
+        test waits for leaves every line it checks in place"""
+        exited = {process: process.stop() for process in reversed(self.processes)}
         shutil.rmtree(self.runtime, ignore_errors=True)
+        status = exited.get(getattr(self, "process", None))
+        if status is not None:
+            raise AssertionError(f"waytator exited by itself with {status} before the test was over:\n"
+                                 f"{self.process.log_tail()}")

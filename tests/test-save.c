@@ -64,6 +64,34 @@ test_menu_label_keeps_underscores(void)
   g_assert_cmpstr(label, ==, "Save to ~/bug__report__1.png");
 }
 
+//an image with edits that aren't in a file asks before it closes, one without closes straight away
+static void
+test_close_asks_about_edits(void)
+{
+  WaytatorLeaveQuestion question = { 0 };
+
+  g_assert_true(waytator_save_close_question(TRUE, &question));
+  g_assert_nonnull(question.heading);
+  g_assert_nonnull(question.keep);
+  g_assert_nonnull(question.leave);
+  g_assert_false(waytator_save_close_question(FALSE, &question));
+}
+
+//Ctrl+Q closes every window at once, so it asks when any of them, or a capture still being written, would be lost
+static void
+test_quit_asks_about_anything_to_lose(void)
+{
+  WaytatorLeaveQuestion question = { 0 };
+
+  g_assert_true(waytator_save_quit_question(1, FALSE, &question));
+  g_assert_nonnull(question.heading);
+  g_assert_nonnull(question.keep);
+  g_assert_nonnull(question.leave);
+  g_assert_true(waytator_save_quit_question(0, TRUE, &question));
+  g_assert_true(waytator_save_quit_question(3, TRUE, &question));
+  g_assert_false(waytator_save_quit_question(0, FALSE, &question));
+}
+
 int
 main(int   argc,
      char *argv[])
@@ -76,5 +104,7 @@ main(int   argc,
   g_test_add_func("/save/first-save-piped-asks", test_first_save_piped_asks);
   g_test_add_func("/save/first-save-capture", test_first_save_capture);
   g_test_add_func("/save/menu-label-keeps-underscores", test_menu_label_keeps_underscores);
+  g_test_add_func("/save/close-asks-about-edits", test_close_asks_about_edits);
+  g_test_add_func("/save/quit-asks-about-anything-to-lose", test_quit_asks_about_anything_to_lose);
   return g_test_run();
 }

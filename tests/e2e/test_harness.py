@@ -11,6 +11,7 @@ from harness.compositor import UnexpectedInput, check_inputs, find_window
 from harness.files import write_png, write_settings, write_wl_copy_stub
 from harness.geometry import View, middle
 from harness.lock import AlreadyRunning, one_run_at_a_time
+from harness.processes import Process
 from harness.report import Report
 
 
@@ -111,3 +112,14 @@ def test_a_second_run_is_turned_away(tmp_path):
                 pass
     with one_run_at_a_time(path):
         pass
+
+
+def test_a_process_that_died_by_itself_says_so_when_stopped(tmp_path):
+    """a crash after the last line a test waits for would otherwise go unseen, stop kills whatever is left"""
+    crashed = Process("crashes", ["sh", "-c", "kill -SEGV $$"], {}, tmp_path / "crashes.log")
+    crashed.popen.wait(5)
+    assert crashed.stop() == -11
+
+    running = Process("runs", ["sleep", "30"], {}, tmp_path / "runs.log")
+    assert running.stop() is None
+

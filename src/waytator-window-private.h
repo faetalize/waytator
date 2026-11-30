@@ -228,6 +228,8 @@ struct _WaytatorWindow {
   gboolean from_capture;
   //set in dispose, for callbacks that hold a reference past it
   gboolean disposed;
+  //the close question was answered with Discard, so the next close goes through
+  gboolean close_confirmed;
   WaytatorPasteKey paste_key;
   //a fresh capture is still being written to the screenshot folder
   gboolean capture_storing;

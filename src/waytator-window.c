@@ -16,6 +16,7 @@
 #include "waytator-render.h"
 #include "waytator-save.h"
 #include "waytator-screenshot.h"
+#include "waytator-shortcut-defaults.h"
 #include "waytator-stroke.h"
 #include "waytator-tablet-button.h"
 #include "waytator-transform.h"
@@ -445,6 +446,13 @@ waytator_window_accelerators_equal(const char *first,
       && first_modifiers == second_modifiers;
 }
 
+static gboolean
+waytator_window_accelerators_equal_func(gconstpointer first,
+                                        gconstpointer second)
+{
+  return waytator_window_accelerators_equal(first, second);
+}
+
 //the keys bound in main.c, which nothing in the preferences can take over
 static const struct {
   const char *action;
@@ -639,6 +647,8 @@ waytator_window_angle_snap_modifier_label(GdkModifierType modifiers)
 static void
 waytator_window_load_preferences(WaytatorWindow *self)
 {
+  gboolean from_file[WAYTATOR_N_SHORTCUTS] = { FALSE };
+  gboolean unbind[WAYTATOR_N_SHORTCUTS] = { FALSE };
   g_autofree char *path = waytator_settings_path();
   g_autoptr(GKeyFile) key_file = g_key_file_new();
   g_autoptr(GError) error = NULL;
@@ -729,7 +739,8 @@ waytator_window_load_preferences(WaytatorWindow *self)
     g_autofree char *accelerator = NULL;
     g_autofree char *normalized = NULL;
 
-    if (!g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, waytator_shortcuts[i].settings_key, NULL))
+    from_file[i] = g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, waytator_shortcuts[i].settings_key, NULL);
+    if (!from_file[i])
       continue;
 
     accelerator = g_key_file_get_string(key_file,
@@ -739,6 +750,16 @@ waytator_window_load_preferences(WaytatorWindow *self)
     normalized = waytator_window_normalize_shortcut(accelerator);
     if (normalized != NULL)
       waytator_window_apply_shortcut(self, i, normalized);
+  }
+
+  waytator_shortcut_defaults_resolve((const char *const *) self->shortcut_accels,
+                                     from_file,
+                                     WAYTATOR_N_SHORTCUTS,
+                                     waytator_window_accelerators_equal_func,
+                                     unbind);
+  for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
+    if (unbind[i])
+      waytator_window_apply_shortcut(self, i, "");
   }
 
   //these two used to be switches, a switched off one is now just an unassigned shortcut
@@ -3013,6 +3034,7 @@ waytator_window_start_copy(WaytatorWindow *self,
 
   self->copy_in_progress = TRUE;
   self->close_after_copy = close_after;
+  waytator_document_mark_copied(self->document);
   task = g_task_new(self, NULL, waytator_window_copy_export_ready, g_object_ref(self));
   g_task_set_task_data(task, request, (GDestroyNotify) waytator_export_request_free);
   g_task_run_in_thread(task, waytator_export_run_task);
@@ -3043,7 +3065,8 @@ waytator_window_update_copy_controls(WaytatorWindow *self)
 void
 waytator_window_maybe_auto_copy_latest_change(WaytatorWindow *self)
 {
-  if (!self->auto_copy_latest_change || self->texture == NULL || !waytator_window_has_unsaved_changes(self))
+  //by the last copy rather than the saved file, so deleting or undoing back to the saved picture copies it again
+  if (!self->auto_copy_latest_change || self->texture == NULL || !waytator_document_changed_since_copy(self->document))
     return;
 
   if (self->copy_in_progress) {
@@ -3275,10 +3298,12 @@ waytator_window_has_unsaved_changes(WaytatorWindow *self)
   return self->texture != NULL && waytator_document_has_unsaved_changes(self->document);
 }
 
+//a new picture, or none: whatever the clipboard holds came from another one
 static void
 waytator_window_mark_saved(WaytatorWindow *self)
 {
   waytator_document_mark_saved(self->document);
+  waytator_document_forget_copy(self->document);
 }
 
 void
@@ -3584,6 +3609,7 @@ waytator_window_copy_export_ready(GObject      *source_object,
   copy_result = g_task_propagate_pointer(G_TASK(result), &error);
   self->copy_in_progress = FALSE;
   if (copy_result == NULL) {
+    waytator_document_forget_copy(self->document);
     self->close_after_copy = FALSE;
     self->close_copy_pending = FALSE;
     g_clear_pointer(&self->saved_path, g_free);
@@ -3614,6 +3640,7 @@ waytator_window_copy_export_ready(GObject      *source_object,
   waytator_window_log_formats("Clipboard provider formats", provider_formats);
 
   if (!gdk_clipboard_set_content(clipboard, provider)) {
+    waytator_document_forget_copy(self->document);
     self->close_after_copy = FALSE;
     self->close_copy_pending = FALSE;
     g_clear_pointer(&self->saved_path, g_free);
@@ -5985,6 +6012,19 @@ waytator_window_has_progress(WaytatorWindow *self)
           || self->capture_storing);
 }
 
+guint
+waytator_window_count_with_progress(GtkApplication *app)
+{
+  guint count = 0;
+
+  for (GList *link = gtk_application_get_windows(app); link != NULL; link = link->next) {
+    if (WAYTATOR_IS_WINDOW(link->data) && waytator_window_has_progress(WAYTATOR_WINDOW(link->data)))
+      count++;
+  }
+
+  return count;
+}
+
 //the new version opens what this window shows, and takes over from this process
 static void
 waytator_window_restart(WaytatorWindow *self)
@@ -6105,11 +6145,53 @@ waytator_window_setup_popovers(WaytatorWindow *self)
                                             GTK_POS_BOTTOM);
 }
 
-//an edited video gets a chance to stay, its edits exist nowhere else
+static void
+waytator_window_discard_response(AdwAlertDialog *dialog,
+                                 const char     *response,
+                                 gpointer        user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+
+  (void) dialog;
+
+  if (g_strcmp0(response, "discard") != 0)
+    return;
+
+  self->close_confirmed = TRUE;
+  gtk_window_close(GTK_WINDOW(self));
+}
+
+//asks before edits that aren't in a file are thrown away. TRUE keeps the window open for now
+static gboolean
+waytator_window_image_close_request(WaytatorWindow *self)
+{
+  WaytatorLeaveQuestion question;
+  AdwDialog *dialog;
+
+  if (self->close_confirmed
+      || waytator_window_is_video(self)
+      || !waytator_save_close_question(waytator_window_has_unsaved_changes(self), &question))
+    return FALSE;
+
+  dialog = adw_alert_dialog_new(question.heading, question.body);
+  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
+                                 "cancel", question.keep,
+                                 "discard", question.leave,
+                                 NULL);
+  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "discard", ADW_RESPONSE_DESTRUCTIVE);
+  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  g_signal_connect(dialog, "response", G_CALLBACK(waytator_window_discard_response), self);
+  adw_dialog_present(dialog, GTK_WIDGET(self));
+  return TRUE;
+}
+
+//edits get a chance to stay, they exist nowhere else
 static gboolean
 waytator_window_close_request(GtkWindow *window)
 {
-  if (waytator_window_video_close_request(WAYTATOR_WINDOW(window)))
+  if (waytator_window_video_close_request(WAYTATOR_WINDOW(window))
+      || waytator_window_image_close_request(WAYTATOR_WINDOW(window)))
     return TRUE;
 
   return GTK_WINDOW_CLASS(waytator_window_parent_class)->close_request(window);

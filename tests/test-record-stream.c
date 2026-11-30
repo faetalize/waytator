@@ -892,9 +892,16 @@ main(int    argc,
   pw_init(NULL, NULL);
 
   missing = test_missing();
+  //every case needs what is missing. meson only shows a suite as skipped when it exits 77, a suite of skipped
+  //cases otherwise passes as OK and hides that nothing ran
   if (missing != NULL) {
-    g_test_add_data_func("/record-stream/skipped", missing, test_skipped);
-  } else {
+    g_print("skipped: %s\n", missing);
+    test_remove_tree(root);
+    g_free(test_pipewire);
+    return 77;
+  }
+
+  {
     g_test_add_func("/record-stream/memory", test_memory);
     g_test_add_func("/record-stream/times", test_times);
     g_test_add_func("/record-stream/dmabuf", test_dmabuf);

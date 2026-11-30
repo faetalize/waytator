@@ -13,7 +13,9 @@
 #include "waytator-instance.h"
 #include "waytator-notification.h"
 #include "waytator-recording.h"
+#include "waytator-save.h"
 #include "waytator-screenshot.h"
+#include "waytator-stream-read.h"
 #include "waytator-video-cache.h"
 #include "waytator-video-editor.h"
 #include "waytator-window.h"
@@ -24,74 +26,6 @@
 
 //what a launch tells the command it hands over: whether its stderr is a terminal someone is reading
 #define APP_STDERR_TERMINAL_KEY "waytator-stderr-terminal"
-
-//enough of a stream to tell what it holds, every format waytator opens says so in its first few bytes
-#define APP_STREAM_HEAD_SIZE 4096
-
-//the start of a stream, which can come in smaller pieces than asked for through a pipe
-static GBytes *
-app_read_stream_head(GInputStream *stream,
-                     GError      **error)
-{
-  g_autoptr(GByteArray) buffer = g_byte_array_new();
-
-  while (buffer->len < APP_STREAM_HEAD_SIZE) {
-    g_autoptr(GBytes) chunk = NULL;
-    gsize chunk_size;
-    const guint8 *chunk_data;
-
-    chunk = g_input_stream_read_bytes(stream, APP_STREAM_HEAD_SIZE - buffer->len, NULL, error);
-    if (chunk == NULL)
-      return NULL;
-
-    chunk_data = g_bytes_get_data(chunk, &chunk_size);
-    if (chunk_size == 0)
-      break;
-
-    g_byte_array_append(buffer, chunk_data, chunk_size);
-  }
-
-  return g_byte_array_free_to_bytes(g_steal_pointer(&buffer));
-}
-
-//the rest of the stream after head
-static GBytes *
-app_read_stream_bytes(GInputStream *stream,
-                      GBytes       *head,
-                      GError      **error)
-{
-  g_autoptr(GByteArray) buffer = g_byte_array_new();
-  gsize head_size;
-  const guint8 *head_data = g_bytes_get_data(head, &head_size);
-
-  g_byte_array_append(buffer, head_data, head_size);
-
-  while (TRUE) {
-    g_autoptr(GBytes) chunk = NULL;
-    gsize chunk_size;
-    const guint8 *chunk_data;
-
-    chunk = g_input_stream_read_bytes(stream, 64 * 1024, NULL, error);
-    if (chunk == NULL)
-      return NULL;
-
-    chunk_data = g_bytes_get_data(chunk, &chunk_size);
-    if (chunk_size == 0)
-      break;
-
-    g_byte_array_append(buffer, chunk_data, chunk_size);
-  }
-
-  if (buffer->len == 0) {
-    g_set_error(error,
-                G_IO_ERROR,
-                G_IO_ERROR_INVALID_ARGUMENT,
-                "No image data was provided on stdin");
-    return NULL;
-  }
-
-  return g_byte_array_free_to_bytes(g_steal_pointer(&buffer));
-}
 
 //a pipe or a file redirected in, not a terminal and not /dev/null
 static gboolean
@@ -247,16 +181,48 @@ app_get_or_create_window(AdwApplication *app)
 }
 
 static void
+quit_response(AdwAlertDialog *dialog,
+              const char     *response,
+              gpointer        user_data)
+{
+  (void) dialog;
+
+  if (g_strcmp0(response, "quit") == 0)
+    g_application_quit(G_APPLICATION(user_data));
+}
+
+//quitting closes every window at once and skips each one's own question, so it asks for all of them here
+static void
 quit_action(GSimpleAction *action,
             GVariant      *parameter,
             gpointer       user_data)
 {
   GApplication *app = G_APPLICATION(user_data);
+  GtkWindow *window = gtk_application_get_active_window(GTK_APPLICATION(app));
+  WaytatorLeaveQuestion question;
+  AdwDialog *dialog;
 
   (void) action;
   (void) parameter;
 
-  g_application_quit(app);
+  if (window == NULL
+      || !waytator_save_quit_question(waytator_window_count_with_progress(GTK_APPLICATION(app)),
+                                      waytator_instance_has_work(),
+                                      &question)) {
+    g_application_quit(app);
+    return;
+  }
+
+  dialog = adw_alert_dialog_new(question.heading, question.body);
+  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
+                                 "cancel", question.keep,
+                                 "quit", question.leave,
+                                 NULL);
+  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "quit", ADW_RESPONSE_DESTRUCTIVE);
+  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  g_signal_connect_object(dialog, "response", G_CALLBACK(quit_response), app, G_CONNECT_DEFAULT);
+  adw_dialog_present(dialog, GTK_WIDGET(window));
 }
 
 static const GActionEntry app_actions[] = {
@@ -452,6 +418,152 @@ app_edit_recording(GFile   *file,
   }
 
   gtk_window_present(GTK_WINDOW(window));
+}
+
+//an image or video piped in, read while the main loop goes on. the launch that sent it waits for its exit status
+//until this lets go of its command line
+typedef struct {
+  GApplication *app;
+  GApplicationCommandLine *command_line;
+  GInputStream *stream;
+  GBytes *head;
+  char *name;
+  GFile *save_path;
+  AppOverrides *overrides;
+} AppStdinRead;
+
+static void
+app_stdin_read_free(AppStdinRead *read)
+{
+  g_application_release(read->app);
+  g_clear_object(&read->command_line);
+  g_clear_object(&read->stream);
+  g_clear_pointer(&read->head, g_bytes_unref);
+  g_free(read->name);
+  g_clear_object(&read->save_path);
+  app_overrides_free(read->overrides);
+  g_free(read);
+}
+
+static WaytatorWindow *
+app_stdin_read_window(AppStdinRead *read,
+                      gboolean     *window_is_new)
+{
+  g_autoptr(GList) windows = g_list_copy(gtk_application_get_windows(GTK_APPLICATION(read->app)));
+  WaytatorWindow *window = waytator_window_for_new_image(GTK_APPLICATION(read->app));
+
+  *window_is_new = g_list_find(windows, window) == NULL;
+  app_apply_overrides(window, read->overrides->close_on_copy, (const char *const *) read->overrides->shortcuts);
+  return window;
+}
+
+static void
+app_stdin_read_failed(AppStdinRead *read,
+                      const char   *message)
+{
+  app_command_line_fail(read->app, read->command_line, "%s", message);
+  g_application_command_line_set_exit_status(read->command_line, 1);
+  app_stdin_read_free(read);
+}
+
+static void
+app_stdin_rest_ready(GObject      *source_object,
+                     GAsyncResult *result,
+                     gpointer      user_data)
+{
+  AppStdinRead *read = user_data;
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GBytes) bytes = waytator_stream_read_rest_finish(result, &error);
+  g_autofree char *save_name = read->save_path != NULL ? g_file_get_basename(read->save_path) : NULL;
+  g_autofree char *message = NULL;
+  WaytatorWindow *window;
+  gboolean window_is_new;
+
+  (void) source_object;
+
+  if (bytes != NULL) {
+    window = app_stdin_read_window(read, &window_is_new);
+    if (waytator_window_open_bytes(window,
+                                   bytes,
+                                   save_name != NULL ? save_name : read->name != NULL ? read->name : "stdin.png",
+                                   read->save_path,
+                                   &error)) {
+      gtk_window_present(GTK_WINDOW(window));
+      app_stdin_read_free(read);
+      return;
+    }
+
+    //left hidden it would keep waytator running with nothing on screen
+    if (window_is_new)
+      gtk_window_destroy(GTK_WINDOW(window));
+  }
+
+  message = g_strdup_printf("Error loading image from stdin: %s", error->message);
+  app_stdin_read_failed(read, message);
+}
+
+static void
+app_stdin_head_ready(GObject      *source_object,
+                     GAsyncResult *result,
+                     gpointer      user_data)
+{
+  AppStdinRead *read = user_data;
+  g_autoptr(GError) error = NULL;
+  WaytatorWindow *window;
+  gboolean window_is_new;
+
+  (void) source_object;
+
+  read->head = waytator_stream_read_head_finish(result, &error);
+  if (read->head == NULL) {
+    g_autofree char *message = g_strdup_printf("Error loading image from stdin: %s", error->message);
+
+    app_stdin_read_failed(read, message);
+    return;
+  }
+
+  //a video is read as it arrives, it can be far too big to hold, and it opens once the pipe closes
+  if (waytator_video_editor_handles_data(read->head)) {
+    if (read->save_path != NULL) {
+      app_stdin_read_failed(read, "--save-path only works with images, not videos");
+      return;
+    }
+
+    window = app_stdin_read_window(read, &window_is_new);
+    waytator_window_open_video_stream(window, read->stream, read->head, read->name != NULL ? read->name : "Video");
+    gtk_window_present(GTK_WINDOW(window));
+    app_stdin_read_free(read);
+    return;
+  }
+
+  waytator_stream_read_rest_async(read->stream, read->head, app_stdin_rest_ready, read);
+}
+
+static void
+app_stdin_read(GApplication            *app,
+               GApplicationCommandLine *command_line,
+               GInputStream            *stream,
+               const char              *name,
+               GFile                   *save_path,
+               AppOverrides            *overrides)
+{
+  AppStdinRead *read = g_new0(AppStdinRead, 1);
+
+  //nothing else may be open to keep waytator running while the pipe is read
+  g_application_hold(app);
+  read->app = app;
+  read->command_line = g_object_ref(command_line);
+  read->stream = stream;
+  read->name = g_strdup(name);
+  read->save_path = save_path != NULL ? g_object_ref(save_path) : NULL;
+  read->overrides = overrides;
+
+  if (stream == NULL) {
+    app_stdin_read_failed(read, "Error loading image from stdin: No image data was provided on stdin");
+    return;
+  }
+
+  waytator_stream_read_head_async(stream, app_stdin_head_ready, read);
 }
 
 //the preference for what a capture without --notify leads to
@@ -862,6 +974,17 @@ app_command_line(GApplication            *app,
     goto done;
   }
 
+  //the window is picked once the data is in, so none waits hidden meanwhile for another launch to take
+  if (use_stdin) {
+    app_stdin_read(app,
+                   command_line,
+                   g_steal_pointer(&stdin_stream),
+                   stdin_name,
+                   save_path,
+                   app_overrides_new(app, close_on_copy, shortcuts));
+    goto done;
+  }
+
   //the capture has nothing to wait for on screen, so it runs while the window is built rather than after
   if (screenshot
       && delay_seconds == 0
@@ -873,7 +996,7 @@ app_command_line(GApplication            *app,
   {
     g_autoptr(GList) windows = g_list_copy(gtk_application_get_windows(GTK_APPLICATION(app)));
 
-    window = screenshot || use_stdin || file != NULL
+    window = screenshot || file != NULL
            ? waytator_window_for_new_image(GTK_APPLICATION(app))
            : app_get_or_create_window(ADW_APPLICATION(app));
     window_is_new = g_list_find(windows, window) == NULL;
@@ -890,44 +1013,7 @@ app_command_line(GApplication            *app,
     goto done;
   }
 
-  if (use_stdin) {
-    GInputStream *stream = stdin_stream;
-    g_autoptr(GBytes) head = NULL;
-    g_autoptr(GBytes) bytes = NULL;
-    g_autofree char *save_name = NULL;
-
-    if (stream == NULL)
-      g_set_error_literal(&error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "No image data was provided on stdin");
-    head = stream != NULL ? app_read_stream_head(stream, &error) : NULL;
-    //a video is read as it arrives, it can be far too big to hold, and it opens once the pipe closes
-    if (head != NULL && waytator_video_editor_handles_data(head)) {
-      if (save_path != NULL) {
-        app_command_line_fail(app, command_line, "--save-path only works with images, not videos");
-        status = 1;
-        goto failed_to_open;
-      }
-
-      waytator_window_open_video_stream(window, stream, head, stdin_name != NULL ? stdin_name : "Video");
-      gtk_window_present(GTK_WINDOW(window));
-      goto done;
-    }
-
-    bytes = head != NULL ? app_read_stream_bytes(stream, head, &error) : NULL;
-    if (save_path != NULL)
-      save_name = g_file_get_basename(save_path);
-    if (bytes == NULL
-        || !waytator_window_open_bytes(window,
-                                       bytes,
-                                       save_name != NULL ? save_name : stdin_name != NULL ? stdin_name : "stdin.png",
-                                       save_path,
-                                       &error)) {
-      app_command_line_fail(app, command_line,
-                            "Error loading image from stdin: %s",
-                            error->message);
-      status = 1;
-      goto failed_to_open;
-    }
-  } else if (file != NULL) {
+  if (file != NULL) {
     if (!waytator_window_open_file(window, file, &error)) {
       app_command_line_fail(app, command_line,
                             "Error loading image '%s': %s",

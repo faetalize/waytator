@@ -71,3 +71,41 @@ waytator_tool_behaviour(WaytatorTool tool)
                                         waytator_pen(WAYTATOR_TOOL_CURSOR_ARROW, FALSE,
                                                      WAYTATOR_PEN_PRESSURE_NONE, WAYTATOR_PEN_TILT_NONE)));
 }
+
+double
+waytator_tool_event_pressure(WaytatorTool tool,
+                             gboolean     has_axis,
+                             double       value,
+                             GdkAxisFlags tool_axes)
+{
+  if (waytator_tool_behaviour(tool).pen.pressure != WAYTATOR_PEN_PRESSURE_WIDTH
+      || !has_axis
+      || (tool_axes & GDK_AXIS_FLAG_PRESSURE) == 0)
+    return -1.0;
+
+  return value;
+}
+
+gboolean
+waytator_tool_uses_draw_gesture(WaytatorTool tool)
+{
+  switch (tool) {
+  case WAYTATOR_TOOL_PAN:
+  case WAYTATOR_TOOL_SELECT:
+  case WAYTATOR_TOOL_CROP:
+  case WAYTATOR_TOOL_OCR:
+    return FALSE;
+  case WAYTATOR_TOOL_BRUSH:
+  case WAYTATOR_TOOL_MARKER:
+  case WAYTATOR_TOOL_ERASER:
+  case WAYTATOR_TOOL_RECTANGLE:
+  case WAYTATOR_TOOL_CIRCLE:
+  case WAYTATOR_TOOL_LINE:
+  case WAYTATOR_TOOL_ARROW:
+  case WAYTATOR_TOOL_TEXT:
+  case WAYTATOR_TOOL_BLUR:
+    return TRUE;
+  }
+
+  g_return_val_if_reached(TRUE);
+}

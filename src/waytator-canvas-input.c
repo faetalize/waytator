@@ -160,6 +160,22 @@ waytator_window_cancel_touch_tool_gestures(WaytatorWindow *self)
     gtk_gesture_set_state(self->select_gesture, GTK_EVENT_SEQUENCE_DENIED);
 }
 
+//like waytator_window_cancel_touch_tool_gestures, but the touches' points are dropped rather than turned away.
+//a gesture holding a point from one device ignores every other device until that point ends, so a palm that was
+//only turned away kept the pen from drawing for as long as it rested there
+static void
+waytator_window_reset_touch_tool_gestures(WaytatorWindow *self)
+{
+  GtkGesture *gestures[] = {
+    self->touch_pan_gesture, self->crop_gesture, self->draw_gesture, self->select_gesture,
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS(gestures); i++) {
+    if (gestures[i] != NULL)
+      gtk_event_controller_reset(GTK_EVENT_CONTROLLER(gestures[i]));
+  }
+}
+
 static void
 waytator_window_reset_touch_tap(WaytatorWindow *self)
 {
@@ -310,7 +326,7 @@ waytator_window_call_off_touches(WaytatorWindow *self)
     return;
 
   waytator_window_cancel_current_interaction(self);
-  waytator_window_cancel_touch_tool_gestures(self);
+  waytator_window_reset_touch_tool_gestures(self);
   if (self->zoom_gesture != NULL)
     gtk_gesture_set_state(self->zoom_gesture, GTK_EVENT_SEQUENCE_DENIED);
   if (self->view_pan_gesture != NULL)
@@ -517,14 +533,19 @@ waytator_window_event_pressure(WaytatorWindow     *self,
                                GtkEventController *controller)
 {
   GdkEvent *event = gtk_event_controller_get_current_event(controller);
-  double pressure;
+  GdkDeviceTool *tool;
+  double pressure = 0.0;
+  gboolean has_axis;
 
-  if (waytator_tool_behaviour(self->active_tool).pen.pressure != WAYTATOR_PEN_PRESSURE_WIDTH
-      || event == NULL
-      || !gdk_event_get_axis(event, GDK_AXIS_PRESSURE, &pressure))
+  if (event == NULL)
     return -1.0;
 
-  return pressure;
+  has_axis = gdk_event_get_axis(event, GDK_AXIS_PRESSURE, &pressure);
+  tool = gdk_event_get_device_tool(event);
+  return waytator_tool_event_pressure(self->active_tool,
+                                      has_axis,
+                                      pressure,
+                                      tool != NULL ? gdk_device_tool_get_axes(tool) : GDK_AXIS_FLAG_PRESSURE);
 }
 
 static void
@@ -1225,15 +1246,22 @@ waytator_window_crop_end(GtkGestureDrag *gesture,
   self->drawing = FALSE;
 
   if (gtk_gesture_drag_get_start_point(gesture, NULL, NULL)) {
-    const int image_width = gdk_texture_get_width(self->texture);
-    const int image_height = gdk_texture_get_height(self->texture);
-    const int left = CLAMP((int) floor(MIN(self->crop_start_x, self->crop_end_x)), 0, MAX(0, image_width - 1));
-    const int top = CLAMP((int) floor(MIN(self->crop_start_y, self->crop_end_y)), 0, MAX(0, image_height - 1));
-    const int right = CLAMP((int) ceil(MAX(self->crop_start_x, self->crop_end_x)), 1, image_width);
-    const int bottom = CLAMP((int) ceil(MAX(self->crop_start_y, self->crop_end_y)), 1, image_height);
+    int left;
+    int top;
+    int width;
+    int height;
 
-    if (right > left && bottom > top)
-      waytator_window_apply_crop(self, left, top, right - left, bottom - top);
+    if (waytator_transform_crop_rect(self->crop_start_x,
+                                     self->crop_start_y,
+                                     self->crop_end_x,
+                                     self->crop_end_y,
+                                     gdk_texture_get_width(self->texture),
+                                     gdk_texture_get_height(self->texture),
+                                     &left,
+                                     &top,
+                                     &width,
+                                     &height))
+      waytator_window_apply_crop(self, left, top, width, height);
   }
 
   self->crop_start_x = 0.0;
@@ -1458,6 +1486,11 @@ waytator_window_draw_end(GtkGestureDrag *gesture,
   double start_y;
   double image_x;
   double image_y;
+
+  //a finger is seen by the crop, select and pan gestures too, and nothing claims it for them. this gesture's end
+  //comes first and leaves their drag alone, or the crop finds it over and drops the crop
+  if (!waytator_tool_uses_draw_gesture(self->active_tool))
+    return;
 
   self->drawing = FALSE;
 

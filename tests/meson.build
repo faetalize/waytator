@@ -261,6 +261,37 @@ test_tool_behaviour = executable(
 )
 test('tool-behaviour', test_tool_behaviour)
 
+#a shortcut added in a newer version gives way to a key the user already chose
+test_shortcut_defaults = executable(
+  'test-shortcut-defaults',
+  'test-shortcut-defaults.c',
+  files('../src/waytator-shortcut-defaults.c'),
+  include_directories: waytator_include,
+  dependencies: [gobject_dep],
+)
+test('shortcut-defaults', test_shortcut_defaults)
+
+#a piped image is read without holding up the main loop
+test_stream_read = executable(
+  'test-stream-read',
+  'test-stream-read.c',
+  files('../src/waytator-stream-read.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep],
+)
+test('stream-read', test_stream_read)
+
+#a real window on a Broadway display of the test's own, the whole app linked in
+test_window_tool = executable(
+  'test-window-tool',
+  'test-window-tool.c',
+  include_directories: waytator_include,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+)
+test('window-tool', test_window_tool, timeout: 60)
+
 #the pen's dot cursor, drawn for the screen's scale
 test_dot_cursor = executable(
   'test-dot-cursor',
