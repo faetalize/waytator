@@ -6,6 +6,23 @@
 
 #include <glib/gstdio.h>
 
+//the buttons of the Actions popover
+#define WAYTATOR_ACTION_BUTTON_WIDTH 84
+#define WAYTATOR_ACTION_BUTTON_HEIGHT 48
+#define WAYTATOR_ACTIONS_SPACING 6
+#define WAYTATOR_ACTIONS_PADDING 8
+//this many rows are in view at most, however tall the window is, the rest is scrolled. with this many rows or fewer
+//there is no scrollbar at all
+#define WAYTATOR_ACTIONS_MAX_ROWS 2
+//the popover never has fewer columns than this, unless there are fewer buttons
+#define WAYTATOR_ACTIONS_MIN_COLUMNS 3
+//and never more, however much room the window has, the rest of the buttons are in more rows
+#define WAYTATOR_ACTIONS_MAX_COLUMNS 5
+//what the popover leaves free between itself and the sides of the window
+#define WAYTATOR_ACTIONS_SIDE_GAP 8
+//and between itself and the bottom of the window (the arrow included)
+#define WAYTATOR_ACTIONS_BOTTOM_GAP 24
+
 static gint64
 waytator_window_actions_file_stamp(void)
 {
@@ -181,8 +198,8 @@ waytator_window_new_action_button(WaytatorWindow *self,
       label = gtk_accelerator_get_label(gdk_keyval_to_upper(keyval), modifiers);
 
     hint = gtk_label_new(label != NULL ? label : "No shortcut");
-    gtk_label_set_width_chars(GTK_LABEL(hint), 12);
-    gtk_label_set_max_width_chars(GTK_LABEL(hint), 12);
+    gtk_label_set_width_chars(GTK_LABEL(hint), 10);
+    gtk_label_set_max_width_chars(GTK_LABEL(hint), 10);
     gtk_label_set_ellipsize(GTK_LABEL(hint), PANGO_ELLIPSIZE_END);
     gtk_widget_add_css_class(hint, "caption");
     gtk_widget_add_css_class(hint, "dim-label");
@@ -195,7 +212,7 @@ waytator_window_new_action_button(WaytatorWindow *self,
   gtk_button_set_child(GTK_BUTTON(button), box);
   gtk_widget_set_tooltip_text(button, tooltip);
   gtk_widget_set_name(button, action->name);
-  gtk_widget_set_size_request(button, 96, 56);
+  gtk_widget_set_size_request(button, WAYTATOR_ACTION_BUTTON_WIDTH, WAYTATOR_ACTION_BUTTON_HEIGHT);
   gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
   gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
   //every button is as big as the biggest one, with or without a keybind
@@ -206,50 +223,186 @@ waytator_window_new_action_button(WaytatorWindow *self,
   return button;
 }
 
-//the popover is never wider than the window, the rest is scrolled
-static void
-waytator_window_limit_actions_width(WaytatorWindow *self)
+static GtkScrolledWindow *
+waytator_window_actions_scroller(WaytatorWindow *self)
 {
   GtkPopover *popover = gtk_menu_button_get_popover(self->actions_button);
   GtkWidget *scroller = popover != NULL ? gtk_popover_get_child(popover) : NULL;
-  const int width = gtk_widget_get_width(GTK_WIDGET(self));
 
-  if (scroller != NULL)
-    gtk_scrolled_window_set_max_content_width(GTK_SCROLLED_WINDOW(scroller), width > 120 ? width - 48 : 400);
+  return scroller != NULL ? GTK_SCROLLED_WINDOW(scroller) : NULL;
+}
+
+static int
+waytator_window_actions_extent(guint rows,
+                               int   cell)
+{
+  return (int) rows * cell - (rows > 0 ? WAYTATOR_ACTIONS_SPACING : 0) + 2 * WAYTATOR_ACTIONS_PADDING;
+}
+
+//the container takes the room its buttons need, in rows of at most WAYTATOR_ACTIONS_MAX_COLUMNS, with at most
+//WAYTATOR_ACTIONS_MAX_ROWS of them in view and a vertical scrollbar for the rest, which is only there when there are
+//more rows than that. a window that is not tall enough for those rows gets one row in view. when the container runs out of the window it is moved sideways until it is inside.
+//when it still does not fit, it loses a column, and another one for every bit the window gets smaller, down to
+//WAYTATOR_ACTIONS_MIN_COLUMNS, so one row always has at least 3 buttons. nothing but the size and the offset of the
+//popover change, so this is cheap to call again and again
+static void
+waytator_window_size_actions(WaytatorWindow *self)
+{
+  GtkPopover *popover = gtk_menu_button_get_popover(self->actions_button);
+  GtkScrolledWindow *scroller = waytator_window_actions_scroller(self);
+  GtkWidget *viewport = scroller != NULL ? gtk_scrolled_window_get_child(scroller) : NULL;
+  GtkWidget *flow = viewport != NULL ? gtk_viewport_get_child(GTK_VIEWPORT(viewport)) : NULL;
+  const guint count = self->actions != NULL ? self->actions->len : 0;
+  const int window_width = gtk_widget_get_width(GTK_WIDGET(self));
+  const int window_height = gtk_widget_get_height(GTK_WIDGET(self));
+  const int cell_width = WAYTATOR_ACTION_BUTTON_WIDTH + WAYTATOR_ACTIONS_SPACING;
+  const int cell_height = WAYTATOR_ACTION_BUTTON_HEIGHT + WAYTATOR_ACTIONS_SPACING;
+  const guint min_columns = MIN(count, (guint) WAYTATOR_ACTIONS_MIN_COLUMNS);
+  graphene_rect_t bounds;
+  int scrollbar = 0;
+  int chrome = 0;
+  int available_height;
+  int content_width = 0;
+  int height = 0;
+  gboolean scrolls = FALSE;
+  int popover_width;
+  int left;
+  int offset;
+  guint columns;
+
+  if (popover == NULL || flow == NULL || count == 0 || window_width <= 0 || window_height <= 0)
+    return;
+
+  //the room is what is left of the window under the button
+  if (!gtk_widget_compute_bounds(GTK_WIDGET(self->actions_button), GTK_WIDGET(self), &bounds))
+    graphene_rect_init(&bounds, 0, 0, 0, 0);
+  available_height = window_height - (int) (bounds.origin.y + bounds.size.height) - WAYTATOR_ACTIONS_BOTTOM_GAP;
+
+  //what the popover has around its scrolled window (its padding and border)
+  {
+    int popover_natural = 0;
+    int scroller_natural = 0;
+
+    gtk_widget_measure(GTK_WIDGET(popover), GTK_ORIENTATION_HORIZONTAL, -1, NULL, &popover_natural, NULL, NULL);
+    gtk_widget_measure(GTK_WIDGET(scroller), GTK_ORIENTATION_HORIZONTAL, -1, NULL, &scroller_natural, NULL, NULL);
+    chrome = MAX(popover_natural - scroller_natural, 0);
+  }
+  gtk_widget_measure(gtk_scrolled_window_get_vscrollbar(scroller), GTK_ORIENTATION_HORIZONTAL, -1, &scrollbar, NULL, NULL, NULL);
+
+  //every column count from the widest down, the first that fits the window (moving it sideways is free) is taken
+  for (columns = MIN(count, (guint) WAYTATOR_ACTIONS_MAX_COLUMNS); columns >= min_columns; columns--) {
+    const guint rows = (count + columns - 1) / columns;
+    const int full_height = waytator_window_actions_extent(rows, cell_height);
+    const int tall_height = waytator_window_actions_extent(WAYTATOR_ACTIONS_MAX_ROWS, cell_height);
+
+    //this many rows or fewer are all shown, the height of the window does not take any of them away. more rows than
+    //that are scrolled, whole rows only: two when the window has the height for them, else one
+    if (rows <= (guint) WAYTATOR_ACTIONS_MAX_ROWS)
+      height = full_height;
+    else
+      height = tall_height <= available_height ? tall_height : waytator_window_actions_extent(1, cell_height);
+    scrolls = height < full_height;
+    //a scrollbar needs room beside the buttons
+    content_width = (int) columns * cell_width - WAYTATOR_ACTIONS_SPACING + 2 * WAYTATOR_ACTIONS_PADDING
+                  + (scrolls ? scrollbar : 0);
+    if (content_width + chrome <= window_width - 2 * WAYTATOR_ACTIONS_SIDE_GAP || columns == min_columns)
+      break;
+  }
+
+  gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(flow), columns);
+  gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(flow), columns);
+  //the scrollbar is only there when there are rows to scroll to
+  gtk_scrolled_window_set_policy(scroller, GTK_POLICY_NEVER, scrolls ? GTK_POLICY_ALWAYS : GTK_POLICY_NEVER);
+  gtk_scrolled_window_set_min_content_width(scroller, content_width);
+  gtk_scrolled_window_set_min_content_height(scroller, height);
+
+  //the popover sits centered under the button, a part of it that is outside the window moves it back in
+  popover_width = content_width + chrome;
+  left = (int) (bounds.origin.x + bounds.size.width / 2) - popover_width / 2;
+  offset = 0;
+  if (left + popover_width > window_width - WAYTATOR_ACTIONS_SIDE_GAP)
+    offset = window_width - WAYTATOR_ACTIONS_SIDE_GAP - (left + popover_width);
+  //too far left is the stronger rule, the left of the buttons is the part that is never cut off
+  if (left + offset < WAYTATOR_ACTIONS_SIDE_GAP)
+    offset = WAYTATOR_ACTIONS_SIDE_GAP - left;
+  gtk_popover_set_offset(popover, offset, 0);
+}
+
+static gboolean
+waytator_window_actions_tick(GtkWidget     *widget,
+                             GdkFrameClock *clock,
+                             gpointer       user_data)
+{
+  (void) widget;
+  (void) clock;
+  //the window may be resized while the popover is open
+  waytator_window_size_actions(WAYTATOR_WINDOW(user_data));
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+waytator_window_actions_popover_map(GtkWidget *popover,
+                                    gpointer   user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+
+  (void) popover;
+  if (self->actions_tick_id == 0)
+    self->actions_tick_id = gtk_widget_add_tick_callback(GTK_WIDGET(self), waytator_window_actions_tick, self, NULL);
+}
+
+static void
+waytator_window_actions_popover_unmap(GtkWidget *popover,
+                                      gpointer   user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+
+  (void) popover;
+  if (self->actions_tick_id != 0) {
+    gtk_widget_remove_tick_callback(GTK_WIDGET(self), self->actions_tick_id);
+    self->actions_tick_id = 0;
+  }
 }
 
 static void
 waytator_window_rebuild_actions(WaytatorWindow *self)
 {
   GtkWidget *popover = gtk_popover_new();
-  GtkWidget *rows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+  GtkWidget *flow = gtk_flow_box_new();
   const guint count = self->actions != NULL ? self->actions->len : 0;
-  const guint first_row = waytator_actions_first_row_size(count);
-  GtkWidget *row = NULL;
   GtkWidget *scroller;
   g_autoptr(GtkSizeGroup) sizes = gtk_size_group_new(GTK_SIZE_GROUP_BOTH);
 
+  gtk_widget_add_css_class(flow, "actions-flow");
+  gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(flow), GTK_SELECTION_NONE);
+  gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(flow), TRUE);
+  gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(flow), WAYTATOR_ACTIONS_SPACING);
+  gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(flow), WAYTATOR_ACTIONS_SPACING);
+  gtk_widget_set_halign(flow, GTK_ALIGN_START);
+  gtk_widget_set_valign(flow, GTK_ALIGN_START);
+  gtk_widget_set_margin_start(flow, WAYTATOR_ACTIONS_PADDING);
+  gtk_widget_set_margin_end(flow, WAYTATOR_ACTIONS_PADDING);
+  gtk_widget_set_margin_top(flow, WAYTATOR_ACTIONS_PADDING);
+  gtk_widget_set_margin_bottom(flow, WAYTATOR_ACTIONS_PADDING);
+
   for (guint i = 0; i < count; i++) {
-    if (i == 0 || i == first_row) {
-      row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-      gtk_box_append(GTK_BOX(rows), row);
-    }
-    gtk_box_append(GTK_BOX(row), waytator_window_new_action_button(self, g_ptr_array_index(self->actions, i), sizes));
+    GtkWidget *button = waytator_window_new_action_button(self, g_ptr_array_index(self->actions, i), sizes);
+
+    gtk_flow_box_append(GTK_FLOW_BOX(flow), button);
+    //the button takes the focus, not the cell around it
+    gtk_widget_set_focusable(gtk_widget_get_parent(button), FALSE);
   }
 
-  gtk_widget_set_margin_start(rows, 8);
-  gtk_widget_set_margin_end(rows, 8);
-  gtk_widget_set_margin_top(rows, 8);
-  gtk_widget_set_margin_bottom(rows, 8);
-  //a long row scrolls sideways instead of running out of the window
+  //the buttons wrap by the width of the window, and what does not fit in its height is scrolled
   scroller = gtk_scrolled_window_new();
-  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
-  gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(scroller), TRUE);
-  gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroller), TRUE);
-  gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), rows);
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(scroller), FALSE);
+  gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), flow);
   gtk_popover_set_child(GTK_POPOVER(popover), scroller);
+  g_signal_connect(popover, "map", G_CALLBACK(waytator_window_actions_popover_map), self);
+  g_signal_connect(popover, "unmap", G_CALLBACK(waytator_window_actions_popover_unmap), self);
   gtk_menu_button_set_popover(self->actions_button, popover);
-  waytator_window_limit_actions_width(self);
+  waytator_window_size_actions(self);
 }
 
 //reads actions.ini again when it changed, so edits show up without restarting
@@ -287,7 +440,7 @@ waytator_window_create_actions_popover(GtkMenuButton *button,
   (void) button;
   waytator_window_refresh_actions(WAYTATOR_WINDOW(user_data));
   //the window may have been resized since the popover was built
-  waytator_window_limit_actions_width(WAYTATOR_WINDOW(user_data));
+  waytator_window_size_actions(WAYTATOR_WINDOW(user_data));
 }
 
 static void
