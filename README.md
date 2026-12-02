@@ -254,6 +254,8 @@ Files are named like `Screenshot from 2026-11-27 14-05-09.png`. Preferences → 
 
 To prevent the editor from spawning after every screenshot, turn off Open in the editor in Preferences → Screenshots. `--notify` still lets you choose each time.
 
+To prevent screenshots from being saved right after capture, turn off Save automatically in Preferences → Screenshots → After capturing. The screenshot then only exists inside annotator until it is manually saved.
+
 A few more options:
 
 ```bash
