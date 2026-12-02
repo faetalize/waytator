@@ -30,6 +30,13 @@ void waytator_recording_toggle(GApplication                   *app,
                                WaytatorRecordingEditFunc       edit,
                                gpointer                        user_data,
                                GDestroyNotify                  user_data_free);
+//If auto save is off, then recording gets stored in recordings folder, and deleted when waytator is closed
+//unless it was copied or saved. the editor that opens it takes it over with this: TRUE once for a path that is being saved, which is no longer waiting after that
+gboolean waytator_recording_take_unsaved(const char *path);
+//removes a recording nobody saved or copied. a process of its own does it, so waytator can close right away
+void waytator_recording_discard_file(const char *path);
+//the same for every recording that is still waiting, when waytator is closing
+void waytator_recording_discard_unsaved(void);
 //whether a recording is being picked, waited for, counted down, recorded or saved
 gboolean waytator_recording_is_active(void);
 //whether a recording is being picked, waited for or counted down, with nothing recorded yet

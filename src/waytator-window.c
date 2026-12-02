@@ -1785,6 +1785,17 @@ waytator_window_recording_folder_choose_clicked(GtkButton    *button,
 }
 
 static void
+waytator_window_recording_autosave_changed(AdwSwitchRow   *row,
+                                           GParamSpec     *pspec,
+                                           WaytatorWindow *self)
+{
+  (void) pspec;
+
+  self->settings.recording_autosave = adw_switch_row_get_active(row);
+  waytator_window_save_preferences(self);
+}
+
+static void
 waytator_window_recording_copy_changed(AdwSwitchRow   *row,
                                        GParamSpec     *pspec,
                                        WaytatorWindow *self)
@@ -2093,6 +2104,7 @@ waytator_window_new_recordings_page(WaytatorWindow *self)
   AdwPreferencesGroup *while_group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
   AdwPreferencesGroup *after_group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
   AdwActionRow *folder_row = ADW_ACTION_ROW(adw_action_row_new());
+  AdwSwitchRow *autosave_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwSwitchRow *copy_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwSwitchRow *editor_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwComboRow *microphone_row = ADW_COMBO_ROW(adw_combo_row_new());
@@ -2124,6 +2136,12 @@ waytator_window_new_recordings_page(WaytatorWindow *self)
   g_object_set_data(G_OBJECT(folder_row), "window", self);
   waytator_window_update_recording_folder_row(self, folder_row);
   g_signal_connect(choose_button, "clicked", G_CALLBACK(waytator_window_recording_folder_choose_clicked), folder_row);
+
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(autosave_row), "Save automatically");
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(autosave_row),
+                              "When off, a recording is only saved when you export it from the editor");
+  adw_switch_row_set_active(autosave_row, self->settings.recording_autosave);
+  g_signal_connect(autosave_row, "notify::active", G_CALLBACK(waytator_window_recording_autosave_changed), self);
 
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(copy_row), "Copy to clipboard");
   adw_switch_row_set_active(copy_row, self->settings.recording_copy);
@@ -2162,6 +2180,7 @@ waytator_window_new_recordings_page(WaytatorWindow *self)
   adw_preferences_group_add(while_group, GTK_WIDGET(rate_row));
   adw_preferences_group_add(while_group, GTK_WIDGET(pointer_row));
   adw_preferences_group_add(while_group, GTK_WIDGET(bar_row));
+  adw_preferences_group_add(after_group, GTK_WIDGET(autosave_row));
   adw_preferences_group_add(after_group, GTK_WIDGET(copy_row));
   adw_preferences_group_add(after_group, GTK_WIDGET(editor_row));
   adw_preferences_page_add(page, file_group);
@@ -5403,7 +5422,7 @@ waytator_window_recording_done(GFile   *file,
   if (self == NULL || self->disposed)
     return;
 
-  toast = adw_toast_new("Recording saved");
+  toast = adw_toast_new(waytator_settings_recording_autosaves(&self->settings) ? "Recording saved" : "Recording finished");
   adw_toast_set_button_label(toast, "Edit");
   g_object_set_data_full(G_OBJECT(toast), "file", g_object_ref(file), g_object_unref);
   g_signal_connect(toast, "button-clicked", G_CALLBACK(waytator_window_recording_toast_edit), self);
@@ -5432,7 +5451,7 @@ waytator_window_record_action(GtkWidget  *widget,
   recording = g_new0(WaytatorWindowRecording, 1);
   recording->app = GTK_APPLICATION(g_object_ref(app));
   g_weak_ref_init(&recording->window, widget);
-  recording->open_editor = WAYTATOR_WINDOW(widget)->settings.recording_open_editor;
+  recording->open_editor = waytator_settings_recording_opens_editor(&WAYTATOR_WINDOW(widget)->settings);
   waytator_recording_toggle(app, &request, waytator_window_recording_done, recording, waytator_window_recording_free);
 }
 

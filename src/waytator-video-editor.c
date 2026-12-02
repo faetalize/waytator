@@ -1,4 +1,5 @@
 #include "waytator-video-editor.h"
+#include "waytator-recording.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -353,6 +354,8 @@ struct _WaytatorVideoEditor {
   WaytatorVideoCopy *copy;
   //keeps the sweep off the open video when it is itself a copy, -1 otherwise
   int copy_hold;
+  //remove the opened file when the video is closed, a recording nobody saved or copied
+  gboolean discard_file;
   //set while the controls are brought up to date, so their signals don't edit anything
   gboolean updating;
   //the slider being dragged, its changes undo as one until another control is used or its popover closes
@@ -1019,6 +1022,13 @@ waytator_video_editor_close(WaytatorVideoEditor *self)
     close(self->copy_hold);
     self->copy_hold = -1;
   }
+  if (self->discard_file && self->file != NULL) {
+    g_autofree char *path = g_file_get_path(self->file);
+
+    if (path != NULL)
+      waytator_recording_discard_file(path);
+  }
+  self->discard_file = FALSE;
   g_clear_object(&self->file);
   g_clear_pointer(&self->display_name, g_free);
 
@@ -1313,6 +1323,23 @@ waytator_video_editor_get_file(WaytatorVideoEditor *self)
   g_return_val_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self), NULL);
 
   return self->file;
+}
+
+void
+waytator_video_editor_set_discard_file(WaytatorVideoEditor *self,
+                                       gboolean             discard)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
+
+  self->discard_file = discard && self->file != NULL;
+}
+
+gboolean
+waytator_video_editor_get_discard_file(WaytatorVideoEditor *self)
+{
+  g_return_val_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self), FALSE);
+
+  return self->discard_file;
 }
 
 const char *
