@@ -445,6 +445,15 @@
                         </child>
 
                             <child>
+                              <object class="GtkMenuButton" id="actions_button">
+                                <property name="tooltip-text">Actions</property>
+                                <property name="icon-name">waytator-actions-symbolic</property>
+                                <property name="sensitive">False</property>
+                                <property name="visible">False</property>
+                              </object>
+                            </child>
+
+                            <child>
                               <object class="GtkButton" id="copy_button">
                                 <property name="tooltip-text">Copy</property>
                                 <property name="sensitive">False</property>
