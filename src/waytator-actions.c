@@ -1,3 +1,5 @@
+//_DEFAULT_SOURCE is for setsid() under -std=c11
+#define _DEFAULT_SOURCE
 #include "waytator-actions.h"
 #include "waytator-types.h"
 
@@ -5,6 +7,9 @@
 #include <gdk/gdk.h>
 #include <glib/gstdio.h>
 #include <string.h>
+#ifdef G_OS_UNIX
+#include <unistd.h>
+#endif
 
 char *
 waytator_actions_file_path(void)
@@ -56,16 +61,10 @@ waytator_action_copy(const WaytatorAction *action)
   copy->keybind = g_strdup(action->keybind);
   copy->timeout = action->timeout;
   copy->close = action->close;
+  copy->detach = action->detach;
   waytator_action_sink_copy(&copy->out, &action->out);
   waytator_action_sink_copy(&copy->err, &action->err);
   return copy;
-}
-
-guint
-waytator_actions_first_row_size(guint n)
-{
-  //an odd count puts the extra one in the first row
-  return n <= WAYTATOR_ACTIONS_ROW_MAX ? n : (n + 1) / 2;
 }
 
 static char *
@@ -219,8 +218,12 @@ waytator_actions_load(void)
     action->keybind = keybind != NULL && *g_strstrip(keybind) != '\0' ? g_strdup(keybind) : NULL;
     action->timeout = (guint) CLAMP(timeout, 1, WAYTATOR_ACTION_MAX_TIMEOUT);
     action->close = g_key_file_get_boolean(key_file, groups[i], "close", NULL);
-    waytator_actions_parse_sink(key_file, groups[i], "stdout", &action->out);
-    waytator_actions_parse_sink(key_file, groups[i], "stderr", &action->err);
+    action->detach = g_key_file_get_boolean(key_file, groups[i], "detach", NULL);
+    //don't keep output of detached commands
+    if (!action->detach) {
+      waytator_actions_parse_sink(key_file, groups[i], "stdout", &action->out);
+      waytator_actions_parse_sink(key_file, groups[i], "stderr", &action->err);
+    }
     g_ptr_array_add(actions, action);
   }
 
@@ -425,6 +428,40 @@ waytator_action_stream_flags(const WaytatorActionSink *sink,
   }
 }
 
+//the image is on stdin of a detached command, that is all it waits for
+static void
+waytator_action_detach_written(GObject      *source_object,
+                               GAsyncResult *result,
+                               gpointer      user_data)
+{
+  WaytatorActionRun *run = user_data;
+  g_autoptr(GError) error = NULL;
+
+  //a command that did not read all of it (or is not reading at all) is not a failure/error
+  g_output_stream_splice_finish(G_OUTPUT_STREAM(source_object), result, &error);
+  waytator_action_settle(run);
+}
+
+static gboolean
+waytator_action_detach_grace(gpointer user_data)
+{
+  WaytatorActionRun *run = user_data;
+
+  run->timeout_id = 0;
+  g_cancellable_cancel(run->cancellable);
+  return G_SOURCE_REMOVE;
+}
+
+#ifdef G_OS_UNIX
+static void
+waytator_action_detach_setup(gpointer user_data)
+{
+  (void) user_data;
+  //a session of its own, so it goes on after waytator closes and nothing is sent to waytator
+  setsid();
+}
+#endif
+
 static void
 waytator_action_prepare_file(const WaytatorActionSink *sink)
 {
@@ -449,7 +486,10 @@ waytator_actions_run(const WaytatorAction *action,
   g_autofree char *width_text = g_strdup_printf("%d", width);
   g_autofree char *height_text = g_strdup_printf("%d", height);
   WaytatorActionRun *run = g_new0(WaytatorActionRun, 1);
-  GSubprocessFlags flags = G_SUBPROCESS_FLAGS_STDIN_PIPE
+  //a detached command has its output thrown away, so it must not keep a pipe of ours open
+  GSubprocessFlags flags = action->detach
+                         ? G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE
+                         : G_SUBPROCESS_FLAGS_STDIN_PIPE
                            | waytator_action_stream_flags(&action->out, G_SUBPROCESS_FLAGS_STDOUT_SILENCE, G_SUBPROCESS_FLAGS_STDOUT_PIPE)
                            | waytator_action_stream_flags(&action->err, G_SUBPROCESS_FLAGS_STDERR_SILENCE, G_SUBPROCESS_FLAGS_STDERR_PIPE);
 
@@ -461,6 +501,10 @@ waytator_actions_run(const WaytatorAction *action,
   run->pending = 1;
 
   launcher = g_subprocess_launcher_new(flags);
+  #ifdef G_OS_UNIX
+    if (action->detach)
+      g_subprocess_launcher_set_child_setup(launcher, waytator_action_detach_setup, NULL, NULL);
+  #endif
   waytator_action_prepare_file(&action->out);
   waytator_action_prepare_file(&action->err);
   if (action->out.kind == WAYTATOR_ACTION_SINK_FILE)
@@ -474,6 +518,21 @@ waytator_actions_run(const WaytatorAction *action,
   if (run->process == NULL) {
     run->reason = g_strdup(error->message);
     waytator_action_settle(run);
+    return;
+  }
+
+  if (action->detach) {
+    g_autoptr(GInputStream) image = g_memory_input_stream_new_from_bytes(png);
+
+    //done once the image is handed over, the command itself is left alone
+    run->timeout_id = g_timeout_add_seconds(WAYTATOR_ACTION_DETACH_GRACE, waytator_action_detach_grace, run);
+    g_output_stream_splice_async(g_subprocess_get_stdin_pipe(run->process),
+                                 image,
+                                 G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE | G_OUTPUT_STREAM_SPLICE_CLOSE_TARGET,
+                                 G_PRIORITY_DEFAULT,
+                                 run->cancellable,
+                                 waytator_action_detach_written,
+                                 run);
     return;
   }
 

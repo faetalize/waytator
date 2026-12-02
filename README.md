@@ -310,6 +310,7 @@ close=false
 - `close` – `true` closes the annotator after the action succeeded (default `false`)
 - `icon` – 16x16 svg relative to `~/.config/waytator/icons/` (a `-symbolic.svg` name follows the theme colour). If svg is invalid, then a default icon would be used
 - `timeout` – seconds before the command is killed (default 10, max 600)
+- `detach` – `true` starts the command on its own detached from waytator and does not wait for it, so it keeps running after Waytator closes (default `false`). It still gets the image on stdin, which is handed over within 5 seconds. `stdout`, `stderr` and `timeout` are ignored and its output is discarded. The notification then means the command was started, only a failure to start is reported
 - `keybind` – Keybinding to run the action. Keys already used by Waytator or other actions are refused
 
 The command gets `WAYTATOR_IMAGE_WIDTH` and `WAYTATOR_IMAGE_HEIGHT` in its environment. A success shows a notification with the label as its body, a failure shows the reason (the first line of stderr when it is captured).
