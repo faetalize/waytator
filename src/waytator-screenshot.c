@@ -408,7 +408,8 @@ waytator_screenshot_store(GdkTexture                  *texture,
 
   store->texture = g_object_ref(texture);
   store->name = g_strdup(name);
-  store->save_dir = g_strdup(settings->screenshot_save_dir);
+  //without autosave nothing is written and the captures are saved in the directory set in preferences
+  store->save_dir = g_strdup(waytator_settings_screenshot_autosaves(settings) ? settings->screenshot_save_dir : "");
   store->copy = settings->screenshot_copy;
   store->done = done;
   store->user_data = user_data;
@@ -588,7 +589,7 @@ waytator_screenshot_captured(WaytatorScreenshot *shot,
   shot->name = waytator_screenshot_make_name(&shot->settings);
 
   //neither saved nor copied, the editor is the only place it would end up without a notification
-  if (*shot->settings.screenshot_save_dir == '\0' && !shot->settings.screenshot_copy) {
+  if (!waytator_settings_screenshot_autosaves(&shot->settings) && !shot->settings.screenshot_copy) {
     if (shot->notify) {
       waytator_screenshot_notify(shot);
     } else {
