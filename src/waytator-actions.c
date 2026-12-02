@@ -197,10 +197,6 @@ waytator_actions_load(void)
     WaytatorAction *action;
     int timeout = WAYTATOR_ACTION_DEFAULT_TIMEOUT;
 
-    if (actions->len >= WAYTATOR_ACTIONS_MAX) {
-      g_warning("actions.ini: at most %d actions are used, the rest are ignored", WAYTATOR_ACTIONS_MAX);
-      break;
-    }
     if (command != NULL)
       argv = waytator_actions_parse_command(g_strstrip(command), groups[i], "command");
     if (argv == NULL || argv[0] == NULL) {

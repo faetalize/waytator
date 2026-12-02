@@ -166,13 +166,40 @@ waytator_window_action_button_clicked(GtkButton *button,
   waytator_window_run_action(self, action);
 }
 
+//actions that share an icon, or all show the default one, are told apart by a number beside it, counted in the order
+//they are listed in. an icon that only one action has gets none. 0 is no number
+static guint
+waytator_window_action_icon_number(GPtrArray *actions,
+                                   guint      index)
+{
+  const WaytatorAction *action = g_ptr_array_index(actions, index);
+  guint number = 0;
+  gboolean shared = FALSE;
+
+  for (guint i = 0; i < actions->len; i++) {
+    const WaytatorAction *other = g_ptr_array_index(actions, i);
+
+    if (g_strcmp0(other->icon_path, action->icon_path) != 0)
+      continue;
+
+    if (i < index)
+      number++;
+    if (i != index)
+      shared = TRUE;
+  }
+
+  return shared ? number + 1 : 0;
+}
+
 static GtkWidget *
 waytator_window_new_action_button(WaytatorWindow *self,
                                   WaytatorAction *action,
-                                  GtkSizeGroup   *sizes)
+                                  GtkSizeGroup   *sizes,
+                                  guint           number)
 {
   GtkWidget *button = gtk_button_new();
   GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+  GtkWidget *icon_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
   GtkWidget *image;
   g_autofree char *tooltip = NULL;
 
@@ -185,7 +212,19 @@ waytator_window_new_action_button(WaytatorWindow *self,
     image = gtk_image_new_from_icon_name("system-run-symbolic");
   }
   gtk_image_set_pixel_size(GTK_IMAGE(image), 16);
-  gtk_box_append(GTK_BOX(box), image);
+  gtk_box_append(GTK_BOX(icon_row), image);
+  if (number > 0) {
+    g_autofree char *markup = g_strdup_printf("<span rise=\"-4000\">%u</span>", number);
+    GtkWidget *badge = gtk_label_new(NULL);
+
+    gtk_label_set_markup(GTK_LABEL(badge), markup);
+    gtk_widget_add_css_class(badge, "caption-heading");
+    gtk_widget_set_valign(badge, GTK_ALIGN_END);
+    gtk_widget_set_margin_top(badge, 6);
+    gtk_box_append(GTK_BOX(icon_row), badge);
+  }
+  gtk_widget_set_halign(icon_row, GTK_ALIGN_CENTER);
+  gtk_box_append(GTK_BOX(box), icon_row);
 
   //every button shows a caption and has the same size, with or without a keybind
   {
@@ -386,7 +425,10 @@ waytator_window_rebuild_actions(WaytatorWindow *self)
   gtk_widget_set_margin_bottom(flow, WAYTATOR_ACTIONS_PADDING);
 
   for (guint i = 0; i < count; i++) {
-    GtkWidget *button = waytator_window_new_action_button(self, g_ptr_array_index(self->actions, i), sizes);
+    GtkWidget *button = waytator_window_new_action_button(self,
+                                                           g_ptr_array_index(self->actions, i),
+                                                           sizes,
+                                                           waytator_window_action_icon_number(self->actions, i));
 
     gtk_flow_box_append(GTK_FLOW_BOX(flow), button);
     //the button takes the focus, not the cell around it

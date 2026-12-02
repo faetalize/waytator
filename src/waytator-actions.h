@@ -6,7 +6,6 @@ G_BEGIN_DECLS
 
 //custom actions are read from $XDG_CONFIG_HOME/waytator/actions.ini, one group per button. icons are 16x16 svgs under $XDG_CONFIG_HOME/waytator/icons/
 #define WAYTATOR_ACTIONS_FILE "waytator/actions.ini"
-#define WAYTATOR_ACTIONS_MAX 20
 #define WAYTATOR_ACTION_DEFAULT_TIMEOUT 10
 #define WAYTATOR_ACTION_MAX_TIMEOUT 600
 //a detached command that does not take the image from stdin is let go after this many seconds
@@ -42,7 +41,7 @@ typedef struct {
 typedef void (*WaytatorActionDone)(gboolean success, gpointer user_data);
 
 char *waytator_actions_file_path(void);
-//WaytatorAction pointers array, with length upto WAYTATOR_ACTIONS_MAX. a missing file is an empty list, problems are warned about
+//WaytatorAction pointers, as many as the file has. a missing file is an empty list, problems are warned about
 GPtrArray *waytator_actions_load(void);
 WaytatorAction *waytator_action_copy(const WaytatorAction *action);
 void waytator_action_free(WaytatorAction *action);
