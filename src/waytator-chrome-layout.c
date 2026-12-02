@@ -41,7 +41,7 @@ waytator_chrome_bar_widths(WaytatorWindow            *self,
                            int                       *start,
                            int                       *end)
 {
-  const guint i = folds->tight | folds->open_menu << 1 | folds->save << 2 | folds->keep_open << 3;
+  const guint i = folds->tight | folds->open_menu << 1 | folds->save << 2 | folds->keep_open << 3 | folds->actions << 4;
 
   if (self->chrome_widths.start[i] < 0) {
     waytator_chrome_apply(self, folds);
@@ -124,6 +124,7 @@ waytator_chrome_apply(WaytatorWindow            *self,
   gtk_widget_set_visible(GTK_WIDGET(self->zoom_drawer), folds->zoom == WAYTATOR_ZOOM_CHIP);
   gtk_widget_set_visible(GTK_WIDGET(self->zoom_drawer_button), folds->zoom == WAYTATOR_ZOOM_CHIP);
   waytator_window_update_save_menu(self);
+  waytator_window_update_actions_button(self);
   gtk_widget_set_visible(GTK_WIDGET(self->copy_keep_open_button), waytator_window_closes_on_copy(self) && folds->keep_open);
 
   gtk_widget_set_margin_start(self->top_bar, margin);
@@ -208,8 +209,8 @@ waytator_chrome_fold(WaytatorWindow      *self,
   folds->title = FALSE;
 
   //without a title the bar still has to fit: Open and capture fold into one menu first, then the spacing
-  //tightens, then Save goes, then the second copy button
-  for (int step = 0; step < 4 && !waytator_chrome_bar_fits(self, folds, width); step++) {
+  //tightens, then comes the Actions button, then Save, and then the second copy button
+  for (int step = 0; step < 5 && !waytator_chrome_bar_fits(self, folds, width); step++) {
     switch (step) {
     case 0:
       folds->open_menu = TRUE;
@@ -218,6 +219,9 @@ waytator_chrome_fold(WaytatorWindow      *self,
       folds->tight = TRUE;
       break;
     case 2:
+      folds->actions = FALSE;
+      break;
+    case 3:
       folds->save = FALSE;
       break;
     default:
@@ -235,6 +239,7 @@ waytator_chrome_relayout(WaytatorWindow *self)
     .zoom = WAYTATOR_ZOOM_FULL,
     .save = TRUE,
     .keep_open = TRUE,
+    .actions = TRUE,
   };
 
   g_clear_handle_id(&self->chrome_layout_id, g_source_remove);
@@ -327,8 +332,9 @@ waytator_chrome_layout_main_menu(WaytatorWindow *self)
   const gboolean closes_on_copy = waytator_window_closes_on_copy(self);
   const gboolean file_section = !folds->title || !folds->save || (closes_on_copy && !folds->keep_open);
   const char *file_name = gtk_label_get_text(self->file_label);
-  g_autofree char *key = g_strdup_printf("%d%d%d%d%d%d:%s", has_image, folds->title, folds->save, folds->keep_open,
-                                         folds->zoom, closes_on_copy, file_name);
+  const gboolean actions_in_menu = has_image && !folds->actions && self->actions != NULL && self->actions->len > 0;
+  g_autofree char *key = g_strdup_printf("%d%d%d%d%d%d%d%u:%s", has_image, folds->title, folds->save, folds->keep_open,
+                                         folds->zoom, closes_on_copy, actions_in_menu, self->actions_generation, file_name);
   g_autoptr(GMenu) common = g_menu_new();
 
   if (g_strcmp0(key, self->app_menu_key) == 0)
@@ -357,6 +363,9 @@ waytator_chrome_layout_main_menu(WaytatorWindow *self)
     g_menu_append(section, "Open containing folder", "win.open-containing-folder");
     g_menu_append_section(self->app_menu, heading, G_MENU_MODEL(section));
   }
+
+  if (actions_in_menu)
+    waytator_window_append_actions_menu(self, self->app_menu);
 
   if (folds->zoom == WAYTATOR_ZOOM_MENU) {
     g_autoptr(GMenu) section = g_menu_new();

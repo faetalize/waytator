@@ -277,6 +277,37 @@ waytator --gapplication-service
 
 This will keep Waytator loaded in memory, allowing it to load faster in subsequent command invocations.
 
+### Custom actions
+
+Create an `actions.ini` in `~/.config/waytator/` to add buttons(upto 20) to the **Actions** menu in top right side of the annotator. The image the annotator has in memory is piped to the command as png on stdin.
+
+```ini
+[ocr]
+label=Copy text (OCR)
+command=tesseract stdin stdout
+icon=ocr-symbolic.svg
+stdout=clipboard
+stderr=null
+timeout=20
+keybind=<Primary><Alt>o
+close=false
+```
+
+- `[name]` – unique name of the button
+- `label` – used for tooltip and notification body (defaults to name)
+- `command` – the program and its arguments, required. No pipes or redirections work here, checkout stdout and stderr field for that purpose.
+- `stdout`, `stderr` – where the output goes: `null` (default), `clipboard`, `file:PATH` (will be overwritten everytime) or `command:PROGRAM ARGS` stdout is only used when the command succeeds
+- `close` – `true` closes the annotator after the action succeeded (default `false`)
+- `icon` – 16x16 svg relative to `~/.config/waytator/icons/` (a `-symbolic.svg` name follows the theme colour). If svg is invalid, then a default icon would be used
+- `timeout` – seconds before the command is killed (default 10, max 600)
+- `keybind` – Keybinding to run the action. Keys already used by Waytator or other actions are refused
+
+The command gets `WAYTATOR_IMAGE_WIDTH` and `WAYTATOR_IMAGE_HEIGHT` in its environment. A success shows a notification with the label as its body, a failure shows the reason (the first line of stderr when it is captured).
+
+Arguments starting with `./` or `../` for commands are relative to `~/.config/waytator/`
+
+The clipboard is set through `wl-copy`.
+
 ## Desktop-specific notes
 
 Screenshots are tested on niri and GNOME.

@@ -45,6 +45,8 @@ static void waytator_window_copy_export_ready(GObject      *source_object,
 static gboolean waytator_window_parse_accelerator(const char       *accelerator,
                                                   guint            *keyval,
                                                   GdkModifierType  *modifiers);
+static gboolean waytator_window_accelerators_equal(const char *first, const char *second);
+static const char *waytator_window_fixed_shortcut_title(WaytatorWindow *self, const char *accelerator);
 static void waytator_window_apply_shortcut(WaytatorWindow  *self,
                                            WaytatorShortcut shortcut,
                                            const char      *accelerator);
@@ -406,6 +408,18 @@ waytator_window_shortcut_exists(WaytatorWindow  *self,
 {
   return shortcut < WAYTATOR_SHORTCUT_COLOR_FIRST
       || shortcut - WAYTATOR_SHORTCUT_COLOR_FIRST < self->n_palette_colors;
+}
+
+gboolean
+waytator_window_accel_taken(WaytatorWindow *self,
+                            const char     *accelerator)
+{
+  for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
+    if (waytator_window_shortcut_exists(self, i)
+        && waytator_window_accelerators_equal(accelerator, waytator_window_shortcut_accel(self, i)))
+      return TRUE;
+  }
+  return waytator_window_fixed_shortcut_title(self, accelerator) != NULL;
 }
 
 gboolean
@@ -5578,6 +5592,7 @@ waytator_window_dispose(GObject *object)
   g_clear_object(&self->app_menu);
   g_clear_object(&self->zoom_menu_row);
   g_clear_pointer(&self->app_menu_key, g_free);
+  g_clear_pointer(&self->actions, g_ptr_array_unref);
   waytator_settings_clear(&self->settings);
   waytator_window_clear_history(self);
   g_clear_pointer(&self->document, waytator_document_free);
@@ -5690,6 +5705,7 @@ waytator_window_bind_template_children(GtkWidgetClass *widget_class)
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, save_success_icon);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, copy_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, copy_keep_open_button);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, actions_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, app_menu_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, end_window_controls);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, copy_icon_stack);
@@ -5728,6 +5744,7 @@ waytator_window_install_actions(GtkWidgetClass *widget_class)
   gtk_widget_class_install_action(widget_class, "win.open-containing-folder", NULL, waytator_window_open_containing_folder_action);
   gtk_widget_class_install_action(widget_class, "win.copy-buffer", NULL, waytator_window_copy_action);
   gtk_widget_class_install_action(widget_class, "win.copy-keep-open", NULL, waytator_window_copy_keep_open_action);
+  waytator_window_install_actions_action(widget_class);
   gtk_widget_class_install_action(widget_class, "win.dismiss", NULL, waytator_window_dismiss_action);
   gtk_widget_class_install_action(widget_class, "win.close-window", NULL, waytator_window_close_window_action);
   gtk_widget_class_install_action(widget_class, "win.save", NULL, waytator_window_save_overwrite_action);
@@ -5755,6 +5772,7 @@ waytator_window_init_state(WaytatorWindow *self)
     .zoom = WAYTATOR_ZOOM_FULL,
     .save = TRUE,
     .keep_open = TRUE,
+    .actions = TRUE,
   };
   self->chrome_widths_stale = TRUE;
   self->active_tool = WAYTATOR_TOOL_BRUSH;
@@ -6278,6 +6296,7 @@ waytator_window_init(WaytatorWindow *self)
   g_signal_connect(self->copy_button, "clicked", G_CALLBACK(waytator_window_copy_clicked), self);
   g_signal_connect(self->save_as_button, "clicked", G_CALLBACK(waytator_window_save_as_clicked), self);
   g_signal_connect(self->copy_keep_open_button, "clicked", G_CALLBACK(waytator_window_copy_keep_open_clicked), self);
+  waytator_window_setup_actions(self);
   waytator_window_update_copy_controls(self);
   g_signal_connect(self->ocr_panel_toggle_button, "toggled", G_CALLBACK(waytator_window_ocr_panel_toggled), self);
   g_signal_connect(self->ocr_panel_close_button, "clicked", G_CALLBACK(waytator_window_ocr_panel_close_clicked), self);
