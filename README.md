@@ -289,7 +289,7 @@ This will keep Waytator loaded in memory, allowing it to load faster in subseque
 
 ### Custom actions
 
-Create an `actions.ini` in `~/.config/waytator/` to add buttons(upto 20) to the **Actions** menu in top right side of the annotator. The image the annotator has in memory is piped to the command as png on stdin.
+Create an `actions.ini` in `~/.config/waytator/` to add buttons to the **Actions** menu in top right side of the annotator. The image the annotator has in memory is piped to the command as png on stdin.
 
 ```ini
 [ocr]
@@ -308,7 +308,7 @@ close=false
 - `command` – the program and its arguments, required. No pipes or redirections work here, checkout stdout and stderr field for that purpose.
 - `stdout`, `stderr` – where the output goes: `null` (default), `clipboard`, `file:PATH` (will be overwritten everytime) or `command:PROGRAM ARGS` stdout is only used when the command succeeds
 - `close` – `true` closes the annotator after the action succeeded (default `false`)
-- `icon` – 16x16 svg relative to `~/.config/waytator/icons/` (a `-symbolic.svg` name follows the theme colour). If svg is invalid, then a default icon would be used
+- `icon` – 16x16 svg relative to `~/.config/waytator/icons/` (a `-symbolic.svg` name follows the theme colour). If svg is invalid, then a default icon would be used. Actions that share an icon, or all use the default one, get a number beside it (1, 2, 3…, in the order they are listed) so they can be told apart. An icon used by one action has no number.
 - `timeout` – seconds before the command is killed (default 10, max 600)
 - `detach` – `true` starts the command on its own detached from waytator and does not wait for it, so it keeps running after Waytator closes (default `false`). It still gets the image on stdin, which is handed over within 5 seconds. `stdout`, `stderr` and `timeout` are ignored and its output is discarded. The notification then means the command was started, only a failure to start is reported
 - `keybind` – Keybinding to run the action. Keys already used by Waytator or other actions are refused
