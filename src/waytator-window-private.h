@@ -159,6 +159,8 @@ struct _WaytatorWindow {
   GPtrArray *actions;
   gint64 actions_stamp;
   guint actions_generation;
+  //keeps the size of the Actions popover in step with the window while it is open
+  guint actions_tick_id;
   GtkMenuButton *app_menu_button;
   GtkWindowControls *end_window_controls;
   GListModel *end_window_controls_children;

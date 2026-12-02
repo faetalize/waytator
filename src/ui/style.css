@@ -804,3 +804,11 @@ videotimeline > accent {
   font-size: 0.85em;
   color: alpha(white, 0.8);
 }
+
+/* the action container have no padding of their own, its size is determined from the buttons */
+flowbox.actions-flow > flowboxchild {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+}

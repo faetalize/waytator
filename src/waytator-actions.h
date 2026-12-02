@@ -7,10 +7,10 @@ G_BEGIN_DECLS
 //custom actions are read from $XDG_CONFIG_HOME/waytator/actions.ini, one group per button. icons are 16x16 svgs under $XDG_CONFIG_HOME/waytator/icons/
 #define WAYTATOR_ACTIONS_FILE "waytator/actions.ini"
 #define WAYTATOR_ACTIONS_MAX 20
-//more buttons than this are split over two rows
-#define WAYTATOR_ACTIONS_ROW_MAX 10
 #define WAYTATOR_ACTION_DEFAULT_TIMEOUT 10
 #define WAYTATOR_ACTION_MAX_TIMEOUT 600
+//a detached command that does not take the image from stdin is let go after this many seconds
+#define WAYTATOR_ACTION_DETACH_GRACE 5
 
 typedef enum {
   WAYTATOR_ACTION_SINK_NULL,
@@ -34,6 +34,7 @@ typedef struct {
   char *keybind;   //keybinding
   guint timeout;   //seconds
   gboolean close;  //close the annotator after running the command
+  gboolean detach; //start the command on its own and do not wait for it, out, err and timeout are not used
   WaytatorActionSink out;
   WaytatorActionSink err;
 } WaytatorAction;
@@ -45,8 +46,6 @@ char *waytator_actions_file_path(void);
 GPtrArray *waytator_actions_load(void);
 WaytatorAction *waytator_action_copy(const WaytatorAction *action);
 void waytator_action_free(WaytatorAction *action);
-//how many buttons go in the first row, the second row has the rest
-guint waytator_actions_first_row_size(guint n);
 //runs the action on bytes without blocking, then notify with the label (or the failure)
 //the size of the image is given to the command as WAYTATOR_IMAGE_WIDTH and WAYTATOR_IMAGE_HEIGHT
 void waytator_actions_run(const WaytatorAction *action,
