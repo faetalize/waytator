@@ -37,6 +37,13 @@ gboolean waytator_capture_area_from_corners(GPtrArray           *outputs,
                                             double               end_y,
                                             WaytatorCaptureArea *area);
 
+//which of the screens the area's size is shown on, by its index, while its corner at end_x, end_y is dragged: the
+//one the corner is on, or with the corner between screens, the nearest one the area is on. -1 for none
+int waytator_capture_area_label_output(GPtrArray                 *outputs,
+                                       const WaytatorCaptureArea *area,
+                                       double                     end_x,
+                                       double                     end_y);
+
 //the screens' pixels under the area, at the sharpest one's density, with the others scaled to match: in blocks of
 //their own pixels when it is a whole number of times theirs, smoothed otherwise. a part on no screen, between
 //screens of different sizes, stays transparent. one too big for that density comes out at the one that fits.

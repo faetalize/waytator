@@ -147,6 +147,38 @@ waytator_capture_area_from_corners(GPtrArray           *outputs,
   return TRUE;
 }
 
+int
+waytator_capture_area_label_output(GPtrArray                 *outputs,
+                                   const WaytatorCaptureArea *area,
+                                   double                     end_x,
+                                   double                     end_y)
+{
+  int nearest = -1;
+  double nearest_distance = G_MAXDOUBLE;
+
+  for (guint i = 0; i < outputs->len; i++) {
+    const WaytatorCaptureOutput *output = g_ptr_array_index(outputs, i);
+    const double right = output->x + output->width;
+    const double bottom = output->y + output->height;
+    double distance;
+
+    if (end_x >= output->x && end_x < right && end_y >= output->y && end_y < bottom)
+      return (int) i;
+
+    if (area->x >= right || area->x + area->width <= output->x
+        || area->y >= bottom || area->y + area->height <= output->y)
+      continue;
+
+    distance = hypot(MAX(MAX(output->x - end_x, end_x - right), 0.0), MAX(MAX(output->y - end_y, end_y - bottom), 0.0));
+    if (distance < nearest_distance) {
+      nearest = (int) i;
+      nearest_distance = distance;
+    }
+  }
+
+  return nearest;
+}
+
 //a whole number when it is one give or take the slack
 static gboolean
 waytator_capture_area_is_whole(double value)

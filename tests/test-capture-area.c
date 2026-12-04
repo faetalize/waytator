@@ -262,6 +262,28 @@ test_brake_stays_on_its_screen(void)
   g_assert_cmpfloat_with_epsilon(area.y + area.height, 50.0, EPSILON);
 }
 
+//the size of an area goes on the screen its dragged corner is on, and with the corner in the gap below a shorter
+//screen, on the nearest screen the area is on
+static void
+test_label_follows_the_corner(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  WaytatorCaptureArea area;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, 0, 0, 1920, 1200, 1, 1));
+  g_ptr_array_add(outputs, waytator_test_output(2, 1920, 0, 1920, 1080, 1, 1));
+
+  g_assert_true(waytator_capture_area_from_corners(outputs, 1000.0, 500.0, 2500.0, 1000.0, &area));
+  g_assert_cmpint(waytator_capture_area_label_output(outputs, &area, 2500.0, 1000.0), ==, 1);
+  g_assert_cmpint(waytator_capture_area_label_output(outputs, &area, 1000.0, 500.0), ==, 0);
+
+  g_assert_true(waytator_capture_area_from_corners(outputs, 1000.0, 500.0, 2500.0, 1150.0, &area));
+  g_assert_cmpint(waytator_capture_area_label_output(outputs, &area, 2500.0, 1150.0), ==, 1);
+
+  g_assert_true(waytator_capture_area_from_corners(outputs, 1000.0, 500.0, 1990.0, 1190.0, &area));
+  g_assert_cmpint(waytator_capture_area_label_output(outputs, &area, 1990.0, 1190.0), ==, 0);
+}
+
 //screens of different heights leave a part of the desktop that is on neither
 static void
 test_no_screen_stays_transparent(void)
@@ -386,6 +408,7 @@ main(int   argc,
   g_test_add_func("/capture-area/mixed-scales", test_mixed_scales_take_the_sharpest);
   g_test_add_func("/capture-area/whole-ratio", test_whole_ratio_doubles_pixels);
   g_test_add_func("/capture-area/brake-stays-on-its-screen", test_brake_stays_on_its_screen);
+  g_test_add_func("/capture-area/label-follows-the-corner", test_label_follows_the_corner);
   g_test_add_func("/capture-area/no-screen", test_no_screen_stays_transparent);
   g_test_add_func("/capture-area/gap-only", test_nothing_but_a_gap_is_no_area);
   g_test_add_func("/capture-area/bounds", test_bounds_take_in_every_screen);

@@ -938,6 +938,7 @@ waytator_capture_view_snapshot(GtkWidget   *widget,
   double pointer_y;
   gboolean magnifier;
   gboolean on_view;
+  int label;
 
   gtk_snapshot_append_texture(snapshot, self->texture, &bounds);
 
@@ -999,9 +1000,8 @@ waytator_capture_view_snapshot(GtkWidget   *widget,
                                                              selection.size.width + 2.0f,
                                                              selection.size.height + 2.0f),
                                          1.0f);
-  //on the screen the corner being dragged is on
-  if (on_view
-      && waytator_capture_view_contains(self, overlay->end_x - self->output->x, overlay->end_y - self->output->y))
+  label = waytator_capture_area_label_output(overlay->shown, &area, overlay->end_x, overlay->end_y);
+  if (on_view && label >= 0 && g_ptr_array_index(overlay->shown, label) == self->output)
     waytator_capture_view_snapshot_size_label(self, snapshot, &area, &visible, width, height);
 
   if (magnifier)
