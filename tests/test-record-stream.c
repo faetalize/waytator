@@ -469,8 +469,8 @@ test_dmabuf(void)
   test_daemon_stop(daemon);
 }
 
-//every layout the gpu takes comes through whole, whichever the compositor picks: that is where a card
-//that turns one down would show
+//every layout of the pixels alone that the gpu takes comes through whole, whichever the compositor picks:
+//that is where a card that turns one down would show. the ones with more planes aren't offered
 static void
 test_layouts(void)
 {
@@ -481,6 +481,13 @@ test_layouts(void)
   gpu = test_gpu_new();
   g_assert_nonnull(gpu);
   modifiers = test_gpu_modifiers(gpu, test_formats[0].fourcc);
+  for (guint i = modifiers->len; i > 0; i--) {
+    const guint64 modifier = g_array_index(modifiers, guint64, i - 1);
+
+    if (modifier != DRM_FORMAT_MOD_INVALID
+        && gbm_device_get_format_modifier_plane_count(gpu->gbm, test_formats[0].fourcc, modifier) > 1)
+      g_array_remove_index(modifiers, i - 1);
+  }
   test_gpu_free(gpu);
 
   daemon = test_daemon_start();
@@ -511,6 +518,44 @@ test_layouts(void)
     test_picture_free(picture);
     test_session_free(session);
   }
+  test_daemon_stop(daemon);
+}
+
+//only layouts that are the pixels alone are offered: one with compression or a clear colour in planes of
+//its own comes through the import to the encoder as garbage with no error, as Intel's do (#68)
+static void
+test_plain_layouts(void)
+{
+  TestProducerConfig config = { .format = &test_formats[0], .dmabuf = TRUE, .rate = 30 };
+  TestDaemon *daemon;
+  TestSession *session;
+  TestGpu *gpu;
+  guint n_plain = 0;
+
+  daemon = test_daemon_start();
+  session = test_session_new(daemon, &config, 30, 2);
+  test_session_wait_pictures(session, 1);
+  gpu = test_gpu_new();
+  g_assert_nonnull(gpu);
+
+  g_mutex_lock(&session->producer->mutex);
+  g_assert_cmpuint(session->producer->offered->len, >, 0);
+  for (guint i = 0; i < session->producer->offered->len; i++) {
+    const guint64 modifier = g_array_index(session->producer->offered, guint64, i);
+    int planes;
+
+    if (modifier == DRM_FORMAT_MOD_INVALID)
+      continue;
+    planes = gbm_device_get_format_modifier_plane_count(gpu->gbm, config.format->fourcc, modifier);
+    g_test_message("offered layout %016" G_GINT64_MODIFIER "x has %d planes", modifier, planes);
+    g_assert_cmpint(planes, <=, 1);
+    n_plain++;
+  }
+  g_mutex_unlock(&session->producer->mutex);
+  g_assert_cmpuint(n_plain, >, 0);
+
+  test_gpu_free(gpu);
+  test_session_free(session);
   test_daemon_stop(daemon);
 }
 
@@ -906,6 +951,7 @@ main(int    argc,
     g_test_add_func("/record-stream/times", test_times);
     g_test_add_func("/record-stream/dmabuf", test_dmabuf);
     g_test_add_func("/record-stream/layouts", test_layouts);
+    g_test_add_func("/record-stream/plain-layouts", test_plain_layouts);
     g_test_add_func("/record-stream/reject", test_reject);
     g_test_add_func("/record-stream/rate", test_rate);
     g_test_add_func("/record-stream/crop", test_crop);

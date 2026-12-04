@@ -641,6 +641,12 @@ test_producer_format_changed(TestProducer         *producer,
     const guint64 *values = SPA_POD_CHOICE_VALUES(&prop->value);
     guint64 picked = values[n_values > 1 ? 1 : 0];
 
+    //the first value is the choice's default, the ones after it are what is on offer
+    g_mutex_lock(&producer->mutex);
+    g_array_set_size(producer->offered, 0);
+    g_array_append_vals(producer->offered, values + (n_values > 1 ? 1 : 0), n_values > 1 ? n_values - 1 : n_values);
+    g_mutex_unlock(&producer->mutex);
+
     if (producer->config.has_modifier) {
       gboolean found = FALSE;
 
@@ -912,6 +918,7 @@ test_producer_free(TestProducer *producer)
   pw_context_destroy(producer->context);
   pw_thread_loop_destroy(producer->loop);
   g_array_unref(producer->modifiers);
+  g_array_unref(producer->offered);
   g_mutex_clear(&producer->mutex);
   test_gpu_free(producer->gpu);
   g_free(producer);
@@ -943,6 +950,7 @@ test_producer_new(TestDaemon                 *daemon,
   producer->gpu = test_gpu_new();
   g_assert_nonnull(producer->gpu);
   producer->modifiers = test_gpu_modifiers(producer->gpu, config->format->fourcc);
+  producer->offered = g_array_new(FALSE, FALSE, sizeof(guint64));
   g_mutex_init(&producer->mutex);
   g_atomic_int_set(&producer->remaining, config->idle ? 0 : G_MAXINT);
 
