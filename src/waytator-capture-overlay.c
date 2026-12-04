@@ -93,6 +93,8 @@ struct _WaytatorCaptureOverlay {
   //held while shift is, on the view the pointer was over when it went down
   WaytatorPointerBrake *brake;
   WaytatorCaptureView *brake_view;
+  //shift is held but the brake couldn't start, the pointer being on another screen, and starts once it is back
+  gboolean brake_waiting;
   WaytatorCaptureOverlayRetakeCallback retake;
   WaytatorCaptureOverlayCallback callback;
   WaytatorCaptureOverlayRecordCallback record_callback;
@@ -358,8 +360,12 @@ waytator_capture_overlay_start_brake(WaytatorCaptureOverlay *overlay)
 
     //the compositor only holds the pointer still on the surface it is on, which for a drag that went on over
     //another screen is still the one it began on
-    if (!waytator_capture_view_contains(view, view->pointer_x, view->pointer_y))
+    if (!waytator_capture_view_contains(view, view->pointer_x, view->pointer_y)) {
+      overlay->brake_waiting = TRUE;
       return;
+    }
+
+    overlay->brake_waiting = FALSE;
 
     overlay->brake = waytator_pointer_brake_new(GTK_WIDGET(view),
                                                 waytator_capture_overlay_brake_moved,
@@ -506,6 +512,7 @@ waytator_capture_overlay_set_mode(WaytatorCaptureOverlay *overlay,
   const gboolean area = mode == WAYTATOR_CAPTURE_AREA;
 
   waytator_capture_overlay_stop_brake(overlay);
+  overlay->brake_waiting = FALSE;
   overlay->mode = mode;
   overlay->drag_view = NULL;
   overlay->updating = TRUE;
@@ -1230,11 +1237,20 @@ waytator_capture_view_pointer_moved(GtkEventControllerMotion *controller,
                                     double                    y,
                                     WaytatorCaptureView      *self)
 {
+  WaytatorCaptureOverlay *overlay = self->overlay;
+
   (void) controller;
 
-  //the magnifier is on whichever screen the pointer is, which for a drag can be another one
-  if (waytator_capture_view_pointer_seen(self, x, y) && self->overlay->magnifier)
-    waytator_capture_overlay_queue_draw(self->overlay);
+  if (!waytator_capture_view_pointer_seen(self, x, y))
+    return;
+
+  if (overlay->brake_waiting)
+    waytator_capture_overlay_start_brake(overlay);
+
+  //without a drag the pointer is on this screen, and the magnifier with it. a drag redraws every screen as the
+  //selection follows the pointer, which takes the magnifier along wherever it is
+  if (overlay->magnifier && overlay->drag_view == NULL)
+    gtk_widget_queue_draw(GTK_WIDGET(self));
 }
 
 static void
@@ -1871,8 +1887,10 @@ waytator_capture_overlay_key_released(GtkEventControllerKey  *controller,
   (void) keycode;
   (void) state;
 
-  if (keyval == GDK_KEY_Shift_L || keyval == GDK_KEY_Shift_R)
+  if (keyval == GDK_KEY_Shift_L || keyval == GDK_KEY_Shift_R) {
+    overlay->brake_waiting = FALSE;
     waytator_capture_overlay_stop_brake(overlay);
+  }
 }
 
 static gboolean
