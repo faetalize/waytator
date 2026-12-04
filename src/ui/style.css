@@ -120,7 +120,6 @@ window:drop(active) .drop-area {
   padding: 4px;
 }
 
-.tool-group > button.toggle.flat,
 .tool-group menubutton > button,
 .overlay-action-group button,
 .app-chrome-group button,
@@ -139,7 +138,7 @@ window:drop(active) .drop-area {
 
 /* a tool is 32 px wide, like the shapes button among them: its icon's 24 px and this either side. the dock has
    to fit a window 360 px wide, see WAYTATOR_CHROME_TOOL_GAP_TIGHT */
-.tool-group > button.toggle.flat {
+.tool-group > button.toggle {
   padding-left: 4px;
   padding-right: 4px;
 }
