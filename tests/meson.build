@@ -73,6 +73,16 @@ test_choice_list = executable(
 )
 test('choice-list', test_choice_list)
 
+#the key in a tool's corner, drawn whole inside the window's rounded corners, on a Broadway display of the test's own
+test_key_hint = executable(
+  'test-key-hint',
+  'test-key-hint.c',
+  files('../src/waytator-key-hint.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep, gtk_dep, m_dep],
+)
+test('key-hint', test_key_hint)
+
 #what a drop or Ctrl+V opens, read from a real clipboard on a Broadway display of the test's own
 test_incoming = executable(
   'test-incoming',

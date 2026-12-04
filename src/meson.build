@@ -41,6 +41,8 @@ waytator_sources = files(
   'waytator-file-name.c',
   'waytator-file-name.h',
   'waytator-incoming.c',
+  'waytator-key-hint.c',
+  'waytator-key-hint.h',
   'waytator-incoming.h',
   'waytator-instance.c',
   'waytator-instance.h',

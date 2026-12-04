@@ -228,11 +228,10 @@ button.toggle.overlay-button:checked:hover {
   -gtk-icon-size: 16px;
 }
 
-/* 9 px rather than 8: at 8 the letters' top strokes land between two rows of pixels and fade into the bar, a T
-   reads as an I */
+/* drawn by WaytatorKeyHint, see waytator-key-hint.c */
 .tool-shortcut-hint {
   margin: 0 -3px -4px 0;
-  font-size: 9px;
+  font-size: 8px;
   font-weight: 700;
   color: alpha(currentColor, 0.6);
 }
