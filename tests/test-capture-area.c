@@ -241,6 +241,27 @@ test_whole_ratio_doubles_pixels(void)
       g_assert_cmphex(waytator_test_pixel(&picture, x, y), ==, waytator_test_expected(1, 80 + x / 2, 10 + y / 2));
 }
 
+//the brake pushed against a screen's far edge stays on that screen, rather than taking in the first pixels of
+//the sharper one next to it and making the whole picture at its density
+static void
+test_brake_stays_on_its_screen(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  WaytatorCaptureArea area;
+  const double right = waytator_capture_keep_on_screen(150.0, 100.0);
+  const double bottom = waytator_capture_keep_on_screen(80.0, 50.0);
+
+  g_ptr_array_add(outputs, waytator_test_output(1, 0, 0, 100, 50, 100, 50));
+  g_ptr_array_add(outputs, waytator_test_output(2, 100, 0, 100, 50, 200, 100));
+  g_ptr_array_add(outputs, waytator_test_output(3, 0, 50, 100, 50, 200, 100));
+
+  g_assert_true(waytator_capture_area_from_corners(outputs, 50.0, 10.0, right, bottom, &area));
+  g_assert_cmpint(area.pixel_width, ==, 50);
+  g_assert_cmpint(area.pixel_height, ==, 40);
+  g_assert_cmpfloat_with_epsilon(area.x + area.width, 100.0, EPSILON);
+  g_assert_cmpfloat_with_epsilon(area.y + area.height, 50.0, EPSILON);
+}
+
 //screens of different heights leave a part of the desktop that is on neither
 static void
 test_no_screen_stays_transparent(void)
@@ -339,6 +360,7 @@ main(int   argc,
   g_test_add_func("/capture-area/shared-edge", test_shared_edge_belongs_to_the_next_screen);
   g_test_add_func("/capture-area/mixed-scales", test_mixed_scales_take_the_sharpest);
   g_test_add_func("/capture-area/whole-ratio", test_whole_ratio_doubles_pixels);
+  g_test_add_func("/capture-area/brake-stays-on-its-screen", test_brake_stays_on_its_screen);
   g_test_add_func("/capture-area/no-screen", test_no_screen_stays_transparent);
   g_test_add_func("/capture-area/gap-only", test_nothing_but_a_gap_is_no_area);
   g_test_add_func("/capture-area/bounds", test_bounds_take_in_every_screen);

@@ -18,6 +18,11 @@ typedef struct {
   int pixel_height;
 } WaytatorCaptureArea;
 
+//where on a screen of size a point moved by the Shift brake stays: on it, short of its far edge, which is the
+//first pixel of whatever is next to it
+double waytator_capture_keep_on_screen(double value,
+                                       double size);
+
 //the smallest rectangle around every screen, in logical pixels on the desktop
 void waytator_capture_outputs_get_bounds(GPtrArray    *outputs,
                                          GdkRectangle *bounds);

@@ -316,8 +316,10 @@ waytator_capture_overlay_brake_moved(double   dx,
 {
   WaytatorCaptureOverlay *overlay = user_data;
   WaytatorCaptureView *view = overlay->brake_view;
-  const double x = CLAMP(view->pointer_x + dx * overlay->brake_speed, 0.0, gtk_widget_get_width(GTK_WIDGET(view)));
-  const double y = CLAMP(view->pointer_y + dy * overlay->brake_speed, 0.0, gtk_widget_get_height(GTK_WIDGET(view)));
+  const double x = waytator_capture_keep_on_screen(view->pointer_x + dx * overlay->brake_speed,
+                                                   gtk_widget_get_width(GTK_WIDGET(view)));
+  const double y = waytator_capture_keep_on_screen(view->pointer_y + dy * overlay->brake_speed,
+                                                   gtk_widget_get_height(GTK_WIDGET(view)));
 
   view->detached = TRUE;
   if (overlay->drag_view == view) {

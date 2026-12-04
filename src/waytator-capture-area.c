@@ -5,6 +5,13 @@
 //how far off a whole number a product of a size and a scale may come out and still be that number
 #define WAYTATOR_CAPTURE_AREA_SLACK 1e-6
 
+double
+waytator_capture_keep_on_screen(double value,
+                                double size)
+{
+  return CLAMP(value, 0.0, nextafter(size, 0.0));
+}
+
 void
 waytator_capture_outputs_get_bounds(GPtrArray    *outputs,
                                     GdkRectangle *bounds)
