@@ -160,32 +160,30 @@ waytator_capture_area_paint_output(cairo_t                     *cr,
   const double ratio_y = scale_y / waytator_capture_output_scale_y(output);
   double offset_x = (output->x - area->x) * scale_x;
   double offset_y = (output->y - area->y) * scale_y;
-  //one at the picture's own density and on its grid is copied pixel for pixel
-  const gboolean exact = fabs(ratio_x - 1.0) < WAYTATOR_CAPTURE_AREA_SLACK
-                         && fabs(ratio_y - 1.0) < WAYTATOR_CAPTURE_AREA_SLACK
-                         && waytator_capture_area_is_whole(offset_x)
-                         && waytator_capture_area_is_whole(offset_y);
+  //one at the picture's density, or a whole number of times less, is copied pixel for pixel: each of its pixels
+  //becomes a block of the picture's, as it looked on its screen. a ratio in between has to be smoothed
+  const gboolean whole = waytator_capture_area_is_whole(ratio_x) && waytator_capture_area_is_whole(ratio_y);
   cairo_pattern_t *pattern;
 
   if (right <= 0.0 || bottom <= 0.0 || left >= area->pixel_width || top >= area->pixel_height)
     return;
 
-  if (exact) {
+  //on the grid give or take the slack is on it
+  if (waytator_capture_area_is_whole(offset_x))
     offset_x = round(offset_x);
+  if (waytator_capture_area_is_whole(offset_y))
     offset_y = round(offset_y);
-  }
 
   cairo_save(cr);
   cairo_rectangle(cr, left, top, right - left, bottom - top);
   cairo_clip(cr);
   cairo_translate(cr, offset_x, offset_y);
-  if (!exact)
-    cairo_scale(cr, ratio_x, ratio_y);
+  cairo_scale(cr, whole ? round(ratio_x) : ratio_x, whole ? round(ratio_y) : ratio_y);
   cairo_set_source_surface(cr, output->surface, 0.0, 0.0);
   pattern = cairo_get_source(cr);
   //past its edge a screen goes on as its last row of pixels, rather than fading into whatever is next to it
   cairo_pattern_set_extend(pattern, CAIRO_EXTEND_PAD);
-  cairo_pattern_set_filter(pattern, exact ? CAIRO_FILTER_NEAREST : CAIRO_FILTER_GOOD);
+  cairo_pattern_set_filter(pattern, whole ? CAIRO_FILTER_NEAREST : CAIRO_FILTER_GOOD);
   cairo_paint(cr);
   cairo_restore(cr);
 }

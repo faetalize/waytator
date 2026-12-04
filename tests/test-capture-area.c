@@ -223,6 +223,24 @@ test_mixed_scales_take_the_sharpest(void)
   }
 }
 
+//a screen at half the picture's density is doubled pixel for pixel, as it looked on screen, rather than smoothed
+static void
+test_whole_ratio_doubles_pixels(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  g_auto(WaytatorTestPicture) picture = { 0 };
+  WaytatorCaptureArea area;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, 0, 0, 100, 50, 100, 50));
+  g_ptr_array_add(outputs, waytator_test_output(2, 100, 0, 100, 50, 200, 100));
+
+  g_assert_true(waytator_capture_area_from_corners(outputs, 80.0, 10.0, 109.9, 29.9, &area));
+  picture = waytator_test_take(outputs, &area);
+  for (int y = 0; y < picture.height; y++)
+    for (int x = 0; x < 40; x++)
+      g_assert_cmphex(waytator_test_pixel(&picture, x, y), ==, waytator_test_expected(1, 80 + x / 2, 10 + y / 2));
+}
+
 //screens of different heights leave a part of the desktop that is on neither
 static void
 test_no_screen_stays_transparent(void)
@@ -320,6 +338,7 @@ main(int   argc,
   g_test_add_func("/capture-area/side-by-side", test_two_screens_side_by_side_are_joined);
   g_test_add_func("/capture-area/shared-edge", test_shared_edge_belongs_to_the_next_screen);
   g_test_add_func("/capture-area/mixed-scales", test_mixed_scales_take_the_sharpest);
+  g_test_add_func("/capture-area/whole-ratio", test_whole_ratio_doubles_pixels);
   g_test_add_func("/capture-area/no-screen", test_no_screen_stays_transparent);
   g_test_add_func("/capture-area/gap-only", test_nothing_but_a_gap_is_no_area);
   g_test_add_func("/capture-area/bounds", test_bounds_take_in_every_screen);

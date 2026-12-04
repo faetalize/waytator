@@ -32,8 +32,9 @@ gboolean waytator_capture_area_from_corners(GPtrArray           *outputs,
                                             double               end_y,
                                             WaytatorCaptureArea *area);
 
-//the screens' pixels under the area, at the sharpest one's density, with the others scaled to match. a part on
-//no screen, between screens of different sizes, stays transparent
+//the screens' pixels under the area, at the sharpest one's density, with the others scaled to match: in blocks of
+//their own pixels when it is a whole number of times theirs, smoothed otherwise. a part on no screen, between
+//screens of different sizes, stays transparent
 GdkTexture *waytator_capture_area_create_texture(GPtrArray                 *outputs,
                                                  const WaytatorCaptureArea *area);
 
