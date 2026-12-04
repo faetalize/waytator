@@ -46,6 +46,9 @@ gboolean waytator_video_editor_is_open(WaytatorVideoEditor *self);
 WaytatorVideoEdit *waytator_video_editor_get_edit(WaytatorVideoEditor *self);
 //NULL for a video that came through a pipe
 GFile *waytator_video_editor_get_file(WaytatorVideoEditor *self);
+//a recording that was not saved or copied: the opened file is removed when the video is closed, until it is kept
+void waytator_video_editor_set_discard_file(WaytatorVideoEditor *self, gboolean discard);
+gboolean waytator_video_editor_get_discard_file(WaytatorVideoEditor *self);
 const char *waytator_video_editor_get_display_name(WaytatorVideoEditor *self);
 gboolean waytator_video_editor_has_unsaved_changes(WaytatorVideoEditor *self);
 

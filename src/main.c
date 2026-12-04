@@ -409,8 +409,14 @@ app_edit_recording(GFile   *file,
   g_autoptr(GError) error = NULL;
 
   //once a newer version has taken over, it opens the recording, without the overrides
-  if (waytator_instance_open_in_newer(file))
+  if (waytator_instance_open_in_newer(file)) {
+    g_autofree char *path = g_file_get_path(file);
+
+    //once the newer version has it, and recording won't be deleted once previous version is closed
+    if (path != NULL)
+      waytator_recording_take_unsaved(path);
     return;
+  }
 
   window = waytator_window_for_new_image(GTK_APPLICATION(overrides->app));
   app_apply_overrides(window, overrides->close_on_copy, (const char *const *) overrides->shortcuts);
@@ -577,7 +583,7 @@ app_capture_opens_editor(gboolean recording)
   gboolean open_editor;
 
   waytator_settings_load(&settings);
-  open_editor = recording ? settings.recording_open_editor : settings.screenshot_open_editor;
+  open_editor = recording ? waytator_settings_recording_opens_editor(&settings) : settings.screenshot_open_editor;
   waytator_settings_clear(&settings);
 
   return open_editor;
@@ -1197,6 +1203,8 @@ main(int   argc,
     waytator_instance_finish();
   }
   g_free(stdin_argv);
+  //a recording that was never saved or copied goes with Waytator
+  waytator_recording_discard_unsaved();
 
   return status;
 }

@@ -1676,6 +1676,17 @@ waytator_window_screenshot_folder_clear_clicked(GtkButton    *button,
 }
 
 static void
+waytator_window_screenshot_autosave_changed(AdwSwitchRow   *row,
+                                            GParamSpec     *pspec,
+                                            WaytatorWindow *self)
+{
+  (void) pspec;
+
+  self->settings.screenshot_autosave = adw_switch_row_get_active(row);
+  waytator_window_save_preferences(self);
+}
+
+static void
 waytator_window_screenshot_copy_changed(AdwSwitchRow   *row,
                                         GParamSpec     *pspec,
                                         WaytatorWindow *self)
@@ -1772,6 +1783,17 @@ waytator_window_recording_folder_choose_clicked(GtkButton    *button,
                                 NULL,
                                 waytator_window_recording_folder_chosen,
                                 g_object_ref(row));
+}
+
+static void
+waytator_window_recording_autosave_changed(AdwSwitchRow   *row,
+                                           GParamSpec     *pspec,
+                                           WaytatorWindow *self)
+{
+  (void) pspec;
+
+  self->settings.recording_autosave = adw_switch_row_get_active(row);
+  waytator_window_save_preferences(self);
 }
 
 static void
@@ -2083,6 +2105,7 @@ waytator_window_new_recordings_page(WaytatorWindow *self)
   AdwPreferencesGroup *while_group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
   AdwPreferencesGroup *after_group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
   AdwActionRow *folder_row = ADW_ACTION_ROW(adw_action_row_new());
+  AdwSwitchRow *autosave_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwSwitchRow *copy_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwSwitchRow *editor_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwComboRow *microphone_row = ADW_COMBO_ROW(adw_combo_row_new());
@@ -2114,6 +2137,12 @@ waytator_window_new_recordings_page(WaytatorWindow *self)
   g_object_set_data(G_OBJECT(folder_row), "window", self);
   waytator_window_update_recording_folder_row(self, folder_row);
   g_signal_connect(choose_button, "clicked", G_CALLBACK(waytator_window_recording_folder_choose_clicked), folder_row);
+
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(autosave_row), "Save automatically");
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(autosave_row),
+                              "When off, a recording is only saved when you export it from the editor");
+  adw_switch_row_set_active(autosave_row, self->settings.recording_autosave);
+  g_signal_connect(autosave_row, "notify::active", G_CALLBACK(waytator_window_recording_autosave_changed), self);
 
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(copy_row), "Copy to clipboard");
   adw_switch_row_set_active(copy_row, self->settings.recording_copy);
@@ -2152,6 +2181,7 @@ waytator_window_new_recordings_page(WaytatorWindow *self)
   adw_preferences_group_add(while_group, GTK_WIDGET(rate_row));
   adw_preferences_group_add(while_group, GTK_WIDGET(pointer_row));
   adw_preferences_group_add(while_group, GTK_WIDGET(bar_row));
+  adw_preferences_group_add(after_group, GTK_WIDGET(autosave_row));
   adw_preferences_group_add(after_group, GTK_WIDGET(copy_row));
   adw_preferences_group_add(after_group, GTK_WIDGET(editor_row));
   adw_preferences_page_add(page, file_group);
@@ -2168,6 +2198,7 @@ waytator_window_new_screenshots_page(WaytatorWindow *self)
   AdwPreferencesGroup *while_group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
   AdwPreferencesGroup *after_group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
   AdwActionRow *folder_row = ADW_ACTION_ROW(adw_action_row_new());
+  AdwSwitchRow *autosave_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwSwitchRow *copy_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwSwitchRow *editor_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwSwitchRow *hide_row = ADW_SWITCH_ROW(adw_switch_row_new());
@@ -2186,6 +2217,7 @@ waytator_window_new_screenshots_page(WaytatorWindow *self)
                                           "On GNOME, screenshots are taken with GNOME's screenshot tool, "
                                           "which saves and copies them itself");
     gtk_widget_set_sensitive(GTK_WIDGET(folder_row), FALSE);
+    gtk_widget_set_sensitive(GTK_WIDGET(autosave_row), FALSE);
     gtk_widget_set_sensitive(GTK_WIDGET(copy_row), FALSE);
     gtk_widget_set_sensitive(GTK_WIDGET(brake_row), FALSE);
   } else {
@@ -2210,6 +2242,11 @@ waytator_window_new_screenshots_page(WaytatorWindow *self)
   waytator_window_update_screenshot_folder_row(self, folder_row);
   g_signal_connect(choose_button, "clicked", G_CALLBACK(waytator_window_screenshot_folder_choose_clicked), folder_row);
   g_signal_connect(clear_button, "clicked", G_CALLBACK(waytator_window_screenshot_folder_clear_clicked), folder_row);
+
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(autosave_row), "Save automatically");
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(autosave_row), "When off, a screenshot is saved when you manually save it");
+  adw_switch_row_set_active(autosave_row, self->settings.screenshot_autosave);
+  g_signal_connect(autosave_row, "notify::active", G_CALLBACK(waytator_window_screenshot_autosave_changed), self);
 
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(copy_row), "Copy to clipboard");
   adw_switch_row_set_active(copy_row, self->settings.screenshot_copy);
@@ -2244,6 +2281,7 @@ waytator_window_new_screenshots_page(WaytatorWindow *self)
                                      !waytator_capture_uses_gnome_ui());
   adw_preferences_group_add(while_group, GTK_WIDGET(hide_row));
   adw_preferences_group_add(while_group, GTK_WIDGET(brake_row));
+  adw_preferences_group_add(after_group, GTK_WIDGET(autosave_row));
   adw_preferences_group_add(after_group, GTK_WIDGET(copy_row));
   adw_preferences_group_add(after_group, GTK_WIDGET(editor_row));
   adw_preferences_page_add(page, group);
@@ -4784,7 +4822,7 @@ waytator_window_capture_stored(GFile      *file,
   g_free(store);
 }
 
-//every capture lands in the screenshot folder right away, saving afterwards updates that file
+//every capture lands in the screenshot folder right away (unless Save automatically is off, then the first save puts it there), saving afterwards updates that file
 static void
 waytator_window_store_capture(WaytatorWindow *self,
                               GdkTexture     *texture,
@@ -4792,14 +4830,14 @@ waytator_window_store_capture(WaytatorWindow *self,
 {
   WaytatorCaptureStore *store;
 
-  if (*self->settings.screenshot_save_dir == '\0' && !self->settings.screenshot_copy)
+  if (!waytator_settings_screenshot_autosaves(&self->settings) && !self->settings.screenshot_copy)
     return;
 
   store = g_new0(WaytatorCaptureStore, 1);
   store->window = g_object_ref(self);
   store->serial = self->image_serial;
   //a save now would race the one in the background for the name
-  self->capture_storing = *self->settings.screenshot_save_dir != '\0';
+  self->capture_storing = waytator_settings_screenshot_autosaves(&self->settings);
   waytator_window_reset_save_button(self);
   waytator_screenshot_store(texture, name, &self->settings, waytator_window_capture_stored, store);
 }
@@ -5010,7 +5048,7 @@ waytator_window_capture_quietly(WaytatorWindow *self,
 {
   WaytatorQuietCapture *capture;
 
-  if (file == NULL && *self->settings.screenshot_save_dir == '\0' && !self->settings.screenshot_copy)
+  if (file == NULL && !waytator_settings_screenshot_autosaves(&self->settings) && !self->settings.screenshot_copy)
     return FALSE;
 
   capture = g_new0(WaytatorQuietCapture, 1);
@@ -5386,7 +5424,7 @@ waytator_window_recording_done(GFile   *file,
   if (self == NULL || self->disposed)
     return;
 
-  toast = adw_toast_new("Recording saved");
+  toast = adw_toast_new(waytator_settings_recording_autosaves(&self->settings) ? "Recording saved" : "Recording finished");
   adw_toast_set_button_label(toast, "Edit");
   g_object_set_data_full(G_OBJECT(toast), "file", g_object_ref(file), g_object_unref);
   g_signal_connect(toast, "button-clicked", G_CALLBACK(waytator_window_recording_toast_edit), self);
@@ -5415,7 +5453,7 @@ waytator_window_record_action(GtkWidget  *widget,
   recording = g_new0(WaytatorWindowRecording, 1);
   recording->app = GTK_APPLICATION(g_object_ref(app));
   g_weak_ref_init(&recording->window, widget);
-  recording->open_editor = WAYTATOR_WINDOW(widget)->settings.recording_open_editor;
+  recording->open_editor = waytator_settings_recording_opens_editor(&WAYTATOR_WINDOW(widget)->settings);
   waytator_recording_toggle(app, &request, waytator_window_recording_done, recording, waytator_window_recording_free);
 }
 

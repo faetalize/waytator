@@ -8,6 +8,8 @@ G_BEGIN_DECLS
 typedef struct {
   //empty when saving is switched off
   char *screenshot_save_dir;
+  //off, a capture is not saved in the folder when it is taken, the first save in the editor does that
+  gboolean screenshot_autosave;
   gboolean screenshot_copy;
   //the name before .png in strftime codes, never empty
   char *screenshot_file_name;
@@ -22,6 +24,8 @@ typedef struct {
   gboolean record_microphone;
   //never empty, a recording is always saved to a file. it can only be changed
   char *recording_save_dir;
+  //off: a recording waits in waytator's recording directory until the editor exports it where you say
+  gboolean recording_autosave;
   gboolean recording_copy;
   //the name before .mp4 in strftime codes, never empty
   char *recording_file_name;
@@ -44,6 +48,12 @@ typedef struct {
   char *video_copy_profile;
 } WaytatorSettings;
 
+//whether a capture is written to the screenshot folder as soon as it is taken
+gboolean waytator_settings_screenshot_autosaves(const WaytatorSettings *settings);
+//a recording goes to the recordings folder as it is made, when it is on and there is a folder
+gboolean waytator_settings_recording_autosaves(const WaytatorSettings *settings);
+//whether a finished recording has to open in the editor: asked for, or nothing else would keep it, a recording that is neither saved nor copied
+gboolean waytator_settings_recording_opens_editor(const WaytatorSettings *settings);
 char *waytator_settings_path(void);
 void waytator_settings_init(WaytatorSettings *settings);
 void waytator_settings_clear(WaytatorSettings *settings);
