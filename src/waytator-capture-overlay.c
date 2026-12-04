@@ -58,6 +58,10 @@ struct _WaytatorCaptureView {
   //drag that began on it goes on over another screen
   double pointer_x;
   double pointer_y;
+  //the brake has let go, but the compositor hasn't yet put the real cursor where the drawn one is, so the real
+  //one stays hidden and the drawn one stays. the cursor the view gets back then
+  gboolean releasing;
+  const char *release_cursor;
   //where GDK last saw the pointer, and whether braking has since moved the cursor away from there
   double seen_x;
   double seen_y;
@@ -299,20 +303,41 @@ waytator_capture_view_contains(WaytatorCaptureView *self,
          && y < gtk_widget_get_height(GTK_WIDGET(self));
 }
 
+//the real cursor is back where the drawn one is, so it takes over. this can come after the overlay has closed
+static void
+waytator_capture_view_brake_gone(gpointer user_data)
+{
+  WaytatorCaptureView *view = user_data;
+
+  view->releasing = FALSE;
+  if (gtk_widget_get_root(GTK_WIDGET(view)) != NULL) {
+    gtk_widget_set_cursor_from_name(GTK_WIDGET(view), view->release_cursor);
+    gtk_widget_queue_draw(GTK_WIDGET(view));
+  }
+  g_object_unref(view);
+}
+
 //the compositor is asked to put the real cursor where the drawn one ended up
 static void
 waytator_capture_overlay_stop_brake(WaytatorCaptureOverlay *overlay)
 {
+  WaytatorPointerBrake *brake = overlay->brake;
   WaytatorCaptureView *view = overlay->brake_view;
 
-  if (overlay->brake == NULL)
+  if (brake == NULL)
     return;
 
-  waytator_pointer_brake_release(overlay->brake, view->pointer_x, view->pointer_y);
   overlay->brake = NULL;
   overlay->brake_view = NULL;
-  gtk_widget_set_cursor_from_name(GTK_WIDGET(view),
-                                  overlay->mode == WAYTATOR_CAPTURE_AREA ? "crosshair" : "default");
+  //the real cursor is still where braking began until the compositor moves it, which takes it a frame, and
+  //showing it before then flashed it there
+  view->releasing = TRUE;
+  view->release_cursor = overlay->mode == WAYTATOR_CAPTURE_AREA ? "crosshair" : "default";
+  waytator_pointer_brake_release(brake,
+                                 view->pointer_x,
+                                 view->pointer_y,
+                                 waytator_capture_view_brake_gone,
+                                 g_object_ref(view));
   gtk_widget_queue_draw(GTK_WIDGET(view));
 }
 
@@ -526,7 +551,9 @@ waytator_capture_overlay_set_mode(WaytatorCaptureOverlay *overlay,
                                  TRUE);
     gtk_widget_set_sensitive(GTK_WIDGET(view->magnifier_button), area);
     gtk_revealer_set_reveal_child(view->shift_hint, area);
-    gtk_widget_set_cursor_from_name(GTK_WIDGET(view), area ? "crosshair" : "default");
+    //one whose brake is still letting go keeps the real cursor hidden, and gets this one after
+    view->release_cursor = area ? "crosshair" : "default";
+    gtk_widget_set_cursor_from_name(GTK_WIDGET(view), view->releasing ? "none" : view->release_cursor);
     gtk_widget_queue_draw(GTK_WIDGET(view));
   }
 
@@ -962,7 +989,7 @@ waytator_capture_view_snapshot(GtkWidget   *widget,
     gtk_snapshot_append_color(snapshot, &dim, &bounds);
     if (magnifier)
       waytator_capture_view_snapshot_magnifier(self, snapshot, NULL, pointer_x, pointer_y, width, height);
-    if (overlay->brake_view == self)
+    if (overlay->brake_view == self || self->releasing)
       waytator_capture_view_snapshot_cursor(self, snapshot);
     return;
   }
@@ -1006,7 +1033,7 @@ waytator_capture_view_snapshot(GtkWidget   *widget,
 
   if (magnifier)
     waytator_capture_view_snapshot_magnifier(self, snapshot, &selection, pointer_x, pointer_y, width, height);
-  if (overlay->brake_view == self)
+  if (overlay->brake_view == self || self->releasing)
     waytator_capture_view_snapshot_cursor(self, snapshot);
 }
 
