@@ -349,6 +349,16 @@ test_select = executable(
 )
 test('select', test_select)
 
+#what a selection over the frozen screens takes in, on one screen and across several
+test_capture_area = executable(
+  'test-capture-area',
+  'test-capture-area.c',
+  files('../src/waytator-capture-area.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('capture-area', test_capture_area)
+
 #crops, turns and flips of an image with strokes on it, drawn offscreen and compared
 test_transform = executable(
   'test-transform',

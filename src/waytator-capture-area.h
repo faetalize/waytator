@@ -1,0 +1,40 @@
+#pragma once
+
+#include <gtk/gtk.h>
+
+#include "waytator-capture.h"
+
+G_BEGIN_DECLS
+
+//a selection on the frozen frames, which may run over several screens
+typedef struct {
+  //on the desktop, in logical pixels
+  double x;
+  double y;
+  double width;
+  double height;
+  //the size of the picture it makes
+  int pixel_width;
+  int pixel_height;
+} WaytatorCaptureArea;
+
+//the smallest rectangle around every screen, in logical pixels on the desktop
+void waytator_capture_outputs_get_bounds(GPtrArray    *outputs,
+                                         GdkRectangle *bounds);
+
+//the area between two corners on the desktop, each taking in the whole pixel under it. it is lined up with the
+//pixels of the sharpest screen it touches, so a selection on one screen takes exactly that screen's pixels.
+//FALSE when it touches no screen at all
+gboolean waytator_capture_area_from_corners(GPtrArray           *outputs,
+                                            double               start_x,
+                                            double               start_y,
+                                            double               end_x,
+                                            double               end_y,
+                                            WaytatorCaptureArea *area);
+
+//the screens' pixels under the area, at the sharpest one's density, with the others scaled to match. a part on
+//no screen, between screens of different sizes, stays transparent
+GdkTexture *waytator_capture_area_create_texture(GPtrArray                 *outputs,
+                                                 const WaytatorCaptureArea *area);
+
+G_END_DECLS

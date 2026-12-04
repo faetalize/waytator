@@ -22,6 +22,8 @@ waytator_sources = files(
   'waytator-chrome-layout.c',
   'waytator-capture.c',
   'waytator-capture.h',
+  'waytator-capture-area.c',
+  'waytator-capture-area.h',
   'waytator-capture-overlay.c',
   'waytator-capture-overlay.h',
   'waytator-clipboard.c',

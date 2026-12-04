@@ -1,0 +1,292 @@
+//what a selection over the frozen screens takes in, on one screen and across several
+#include <glib.h>
+#include <math.h>
+
+#include "waytator-capture-area.h"
+
+#define EPSILON 1e-6
+
+//a frozen screen whose every pixel says where it is and which screen it is on
+static WaytatorCaptureOutput *
+waytator_test_output(guint8 id,
+                     int    x,
+                     int    y,
+                     int    width,
+                     int    height,
+                     int    pixel_width,
+                     int    pixel_height)
+{
+  WaytatorCaptureOutput *output = g_new0(WaytatorCaptureOutput, 1);
+  guchar *data;
+  int stride;
+
+  output->x = x;
+  output->y = y;
+  output->width = width;
+  output->height = height;
+  output->surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, pixel_width, pixel_height);
+  data = cairo_image_surface_get_data(output->surface);
+  stride = cairo_image_surface_get_stride(output->surface);
+
+  for (int row = 0; row < pixel_height; row++) {
+    guint32 *line = (guint32 *) (data + (gsize) row * stride);
+
+    for (int column = 0; column < pixel_width; column++)
+      line[column] = ((guint32) (column & 0xff) << 16) | ((guint32) (row & 0xff) << 8) | id;
+  }
+
+  cairo_surface_mark_dirty(output->surface);
+  return output;
+}
+
+static void
+waytator_test_output_free(gpointer data)
+{
+  WaytatorCaptureOutput *output = data;
+
+  cairo_surface_destroy(output->surface);
+  g_free(output);
+}
+
+static GPtrArray *
+waytator_test_outputs(void)
+{
+  return g_ptr_array_new_with_free_func(waytator_test_output_free);
+}
+
+typedef struct {
+  int width;
+  int height;
+  guint32 *pixels;
+} WaytatorTestPicture;
+
+static void
+waytator_test_picture_clear(WaytatorTestPicture *picture)
+{
+  g_free(picture->pixels);
+}
+
+G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC(WaytatorTestPicture, waytator_test_picture_clear)
+
+static WaytatorTestPicture
+waytator_test_take(GPtrArray                 *outputs,
+                   const WaytatorCaptureArea *area)
+{
+  g_autoptr(GdkTexture) texture = waytator_capture_area_create_texture(outputs, area);
+  WaytatorTestPicture picture = {
+    gdk_texture_get_width(texture),
+    gdk_texture_get_height(texture),
+    NULL,
+  };
+
+  picture.pixels = g_new(guint32, (gsize) picture.width * picture.height);
+  gdk_texture_download(texture, (guchar *) picture.pixels, (gsize) picture.width * 4);
+  return picture;
+}
+
+static guint32
+waytator_test_pixel(const WaytatorTestPicture *picture,
+                    int                        x,
+                    int                        y)
+{
+  return picture->pixels[(gsize) y * picture->width + x];
+}
+
+//opaque, from the screen given, at that screen's own pixel
+static guint32
+waytator_test_expected(guint8 id,
+                       int    x,
+                       int    y)
+{
+  return 0xff000000u | ((guint32) (x & 0xff) << 16) | ((guint32) (y & 0xff) << 8) | id;
+}
+
+static void
+test_one_screen_takes_its_own_pixels(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  g_auto(WaytatorTestPicture) picture = { 0 };
+  WaytatorCaptureArea area;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, 0, 0, 200, 100, 200, 100));
+
+  //dragged up and to the left, both corners take in the pixel under them
+  g_assert_true(waytator_capture_area_from_corners(outputs, 30.0, 40.9, 10.5, 20.2, &area));
+  g_assert_cmpint(area.pixel_width, ==, 21);
+  g_assert_cmpint(area.pixel_height, ==, 21);
+  g_assert_cmpfloat_with_epsilon(area.x, 10.0, EPSILON);
+  g_assert_cmpfloat_with_epsilon(area.y, 20.0, EPSILON);
+  g_assert_cmpfloat_with_epsilon(area.width, 21.0, EPSILON);
+  g_assert_cmpfloat_with_epsilon(area.height, 21.0, EPSILON);
+
+  picture = waytator_test_take(outputs, &area);
+  g_assert_cmpint(picture.width, ==, 21);
+  g_assert_cmpint(picture.height, ==, 21);
+  for (int y = 0; y < picture.height; y++)
+    for (int x = 0; x < picture.width; x++)
+      g_assert_cmphex(waytator_test_pixel(&picture, x, y), ==, waytator_test_expected(1, 10 + x, 20 + y));
+}
+
+//a screen at 1.25 is 1536 logical pixels wide for its 1920 real ones
+static void
+test_fractional_screen_keeps_its_grid(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  g_auto(WaytatorTestPicture) picture = { 0 };
+  WaytatorCaptureArea area;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, 1536, 0, 1536, 864, 1920, 1080));
+
+  //to the bottom right corner and past it, which is the last pixel
+  g_assert_true(waytator_capture_area_from_corners(outputs, 1536.0 + 1000.0, 500.0, 5000.0, 2000.0, &area));
+  g_assert_cmpint(area.pixel_width, ==, 1920 - 1250);
+  g_assert_cmpint(area.pixel_height, ==, 1080 - 625);
+  g_assert_cmpfloat_with_epsilon(area.x + area.width, 1536.0 * 2, EPSILON);
+  g_assert_cmpfloat_with_epsilon(area.y + area.height, 864.0, EPSILON);
+
+  picture = waytator_test_take(outputs, &area);
+  g_assert_cmphex(waytator_test_pixel(&picture, 0, 0), ==, waytator_test_expected(1, 1250, 625));
+  g_assert_cmphex(waytator_test_pixel(&picture, picture.width - 1, picture.height - 1),
+                  ==,
+                  waytator_test_expected(1, 1919, 1079));
+}
+
+static void
+test_two_screens_side_by_side_are_joined(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  g_auto(WaytatorTestPicture) picture = { 0 };
+  WaytatorCaptureArea area;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, 0, 0, 100, 50, 100, 50));
+  g_ptr_array_add(outputs, waytator_test_output(2, 100, 0, 100, 50, 100, 50));
+
+  g_assert_true(waytator_capture_area_from_corners(outputs, 90.0, 10.0, 110.0, 20.0, &area));
+  g_assert_cmpint(area.pixel_width, ==, 21);
+  g_assert_cmpint(area.pixel_height, ==, 11);
+
+  picture = waytator_test_take(outputs, &area);
+  for (int y = 0; y < picture.height; y++) {
+    for (int x = 0; x < 10; x++)
+      g_assert_cmphex(waytator_test_pixel(&picture, x, y), ==, waytator_test_expected(1, 90 + x, 10 + y));
+    for (int x = 10; x < picture.width; x++)
+      g_assert_cmphex(waytator_test_pixel(&picture, x, y), ==, waytator_test_expected(2, x - 10, 10 + y));
+  }
+}
+
+//a corner just past a screen's right edge is on the first pixel of the one next to it
+static void
+test_shared_edge_belongs_to_the_next_screen(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  WaytatorCaptureArea area;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, 0, 0, 100, 50, 100, 50));
+  g_ptr_array_add(outputs, waytator_test_output(2, 100, 0, 100, 50, 100, 50));
+
+  g_assert_true(waytator_capture_area_from_corners(outputs, 50.0, 0.0, 100.0, 10.0, &area));
+  g_assert_cmpint(area.pixel_width, ==, 51);
+}
+
+//the sharper screen sets the density, the other one is scaled up to it
+static void
+test_mixed_scales_take_the_sharpest(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  g_auto(WaytatorTestPicture) picture = { 0 };
+  WaytatorCaptureArea area;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, 0, 0, 100, 50, 100, 50));
+  g_ptr_array_add(outputs, waytator_test_output(2, 100, 0, 100, 50, 200, 100));
+
+  g_assert_true(waytator_capture_area_from_corners(outputs, 90.0, 10.0, 109.9, 19.9, &area));
+  g_assert_cmpint(area.pixel_width, ==, 40);
+  g_assert_cmpint(area.pixel_height, ==, 20);
+  g_assert_cmpfloat_with_epsilon(area.x, 90.0, EPSILON);
+  g_assert_cmpfloat_with_epsilon(area.width, 20.0, EPSILON);
+
+  picture = waytator_test_take(outputs, &area);
+  g_assert_cmpint(picture.width, ==, 40);
+  g_assert_cmpint(picture.height, ==, 20);
+  //the sharp screen pixel for pixel
+  for (int y = 0; y < picture.height; y++)
+    for (int x = 20; x < picture.width; x++)
+      g_assert_cmphex(waytator_test_pixel(&picture, x, y), ==, waytator_test_expected(2, x - 20, 20 + y));
+  //the other one opaque and from itself
+  for (int y = 0; y < picture.height; y++) {
+    for (int x = 0; x < 20; x++) {
+      const guint32 pixel = waytator_test_pixel(&picture, x, y);
+
+      g_assert_cmphex(pixel >> 24, ==, 0xff);
+      g_assert_cmphex(pixel & 0xff, ==, 1);
+    }
+  }
+}
+
+//screens of different heights leave a part of the desktop that is on neither
+static void
+test_no_screen_stays_transparent(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  g_auto(WaytatorTestPicture) picture = { 0 };
+  WaytatorCaptureArea area;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, 0, 0, 100, 100, 100, 100));
+  g_ptr_array_add(outputs, waytator_test_output(2, 100, 0, 100, 50, 100, 50));
+
+  g_assert_true(waytator_capture_area_from_corners(outputs, 50.0, 40.0, 149.0, 59.0, &area));
+  g_assert_cmpint(area.pixel_width, ==, 100);
+  g_assert_cmpint(area.pixel_height, ==, 20);
+
+  picture = waytator_test_take(outputs, &area);
+  g_assert_cmphex(waytator_test_pixel(&picture, 0, 19), ==, waytator_test_expected(1, 50, 59));
+  g_assert_cmphex(waytator_test_pixel(&picture, 50, 9), ==, waytator_test_expected(2, 0, 49));
+  g_assert_cmphex(waytator_test_pixel(&picture, 50, 10), ==, 0);
+  g_assert_cmphex(waytator_test_pixel(&picture, 99, 19), ==, 0);
+}
+
+static void
+test_nothing_but_a_gap_is_no_area(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  WaytatorCaptureArea area;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, 0, 0, 100, 100, 100, 100));
+  g_ptr_array_add(outputs, waytator_test_output(2, 100, 0, 100, 50, 100, 50));
+
+  g_assert_false(waytator_capture_area_from_corners(outputs, 150.0, 70.0, 160.0, 80.0, &area));
+}
+
+static void
+test_bounds_take_in_every_screen(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  GdkRectangle bounds;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, -1920, 200, 1920, 1080, 1920, 1080));
+  g_ptr_array_add(outputs, waytator_test_output(2, 0, 0, 1280, 800, 2560, 1600));
+
+  waytator_capture_outputs_get_bounds(outputs, &bounds);
+  g_assert_cmpint(bounds.x, ==, -1920);
+  g_assert_cmpint(bounds.y, ==, 0);
+  g_assert_cmpint(bounds.width, ==, 1920 + 1280);
+  g_assert_cmpint(bounds.height, ==, 1280);
+}
+
+int
+main(int   argc,
+     char *argv[])
+{
+  g_test_init(&argc, &argv, NULL);
+
+  g_test_add_func("/capture-area/one-screen", test_one_screen_takes_its_own_pixels);
+  g_test_add_func("/capture-area/fractional-screen", test_fractional_screen_keeps_its_grid);
+  g_test_add_func("/capture-area/side-by-side", test_two_screens_side_by_side_are_joined);
+  g_test_add_func("/capture-area/shared-edge", test_shared_edge_belongs_to_the_next_screen);
+  g_test_add_func("/capture-area/mixed-scales", test_mixed_scales_take_the_sharpest);
+  g_test_add_func("/capture-area/no-screen", test_no_screen_stays_transparent);
+  g_test_add_func("/capture-area/gap-only", test_nothing_but_a_gap_is_no_area);
+  g_test_add_func("/capture-area/bounds", test_bounds_take_in_every_screen);
+
+  return g_test_run();
+}
