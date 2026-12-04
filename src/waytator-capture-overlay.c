@@ -39,6 +39,7 @@ struct _WaytatorCaptureView {
   GtkToggleButton *area_button;
   GtkToggleButton *screen_button;
   GtkToggleButton *window_button;
+  GtkToggleButton *all_button;
   GtkToggleButton *magnifier_button;
   GtkToggleButton *delay_button;
   GtkToggleButton *system_sound_button;
@@ -158,7 +159,7 @@ waytator_capture_output_create_texture(WaytatorCaptureOutput *output)
 }
 
 //the screen a capture is about when there is nothing to ask, NULL when the overlay has to
-WaytatorCaptureOutput *
+static WaytatorCaptureOutput *
 waytator_capture_pick_output(GPtrArray          *outputs,
                              WaytatorCaptureMode mode,
                              const char         *output_name,
@@ -179,6 +180,21 @@ waytator_capture_pick_output(GPtrArray          *outputs,
 
   g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "There is no screen named %s", output_name);
   return NULL;
+}
+
+GdkTexture *
+waytator_capture_pick_texture(GPtrArray          *outputs,
+                              WaytatorCaptureMode mode,
+                              const char         *output_name,
+                              GError            **error)
+{
+  WaytatorCaptureOutput *output;
+
+  if (mode == WAYTATOR_CAPTURE_ALL)
+    return waytator_capture_outputs_create_texture(outputs);
+
+  output = waytator_capture_pick_output(outputs, mode, output_name, error);
+  return output != NULL ? waytator_capture_output_create_texture(output) : NULL;
 }
 
 void
@@ -490,7 +506,10 @@ waytator_capture_overlay_set_mode(WaytatorCaptureOverlay *overlay,
   for (guint i = 0; i < overlay->views->len; i++) {
     WaytatorCaptureView *view = g_ptr_array_index(overlay->views, i);
 
-    gtk_toggle_button_set_active(area ? view->area_button : view->screen_button, TRUE);
+    gtk_toggle_button_set_active(mode == WAYTATOR_CAPTURE_ALL ? view->all_button
+                                 : area                   ? view->area_button
+                                                          : view->screen_button,
+                                 TRUE);
     gtk_widget_set_sensitive(GTK_WIDGET(view->magnifier_button), area);
     gtk_revealer_set_reveal_child(view->shift_hint, area);
     gtk_widget_set_cursor_from_name(GTK_WIDGET(view), area ? "crosshair" : "default");
@@ -908,6 +927,12 @@ waytator_capture_view_snapshot(GtkWidget   *widget,
 
   gtk_snapshot_append_texture(snapshot, self->texture, &bounds);
 
+  //all of them are taken, so all of them are marked
+  if (overlay->mode == WAYTATOR_CAPTURE_ALL) {
+    waytator_capture_view_snapshot_outline(snapshot, &bounds, 3.0f);
+    return;
+  }
+
   if (overlay->mode == WAYTATOR_CAPTURE_SCREEN) {
     if (self->hovered)
       waytator_capture_view_snapshot_outline(snapshot, &bounds, 3.0f);
@@ -1119,6 +1144,13 @@ waytator_capture_view_drag_end(GtkGestureDrag      *gesture,
     return;
   }
 
+  //a click on any of them takes the lot, the ones without a view are left out as nobody saw them
+  if (overlay->mode == WAYTATOR_CAPTURE_ALL) {
+    texture = waytator_capture_outputs_create_texture(overlay->shown);
+    waytator_capture_overlay_finish(overlay, texture);
+    return;
+  }
+
   if (overlay->drag_view != self)
     return;
 
@@ -1263,9 +1295,9 @@ waytator_capture_overlay_mode_toggled(GtkToggleButton     *button,
   }
 
   waytator_capture_overlay_set_mode(view->overlay,
-                                    button == view->area_button
-                                      ? WAYTATOR_CAPTURE_AREA
-                                      : WAYTATOR_CAPTURE_SCREEN);
+                                    button == view->area_button  ? WAYTATOR_CAPTURE_AREA
+                                    : button == view->all_button ? WAYTATOR_CAPTURE_ALL
+                                                                 : WAYTATOR_CAPTURE_SCREEN);
 }
 
 //the bar's buttons never take the keyboard, keys belong to the overlay
@@ -1706,6 +1738,11 @@ waytator_capture_overlay_build_pill(WaytatorCaptureView *view)
   if (view->overlay->record) {
     view->window_button = waytator_capture_overlay_new_mode_button(view, modes, "Window");
     gtk_toggle_button_set_group(view->window_button, view->area_button);
+  } else {
+    //only shown with more than one screen, see waytator_capture_overlay_present
+    view->all_button = waytator_capture_overlay_new_mode_button(view, modes, "All");
+    gtk_widget_set_tooltip_text(GTK_WIDGET(view->all_button), "All screens");
+    gtk_toggle_button_set_group(view->all_button, view->area_button);
   }
   gtk_box_append(GTK_BOX(view->pill), GTK_WIDGET(modes));
   waytator_capture_overlay_append_separator(view);
@@ -1927,6 +1964,16 @@ waytator_capture_overlay_present(WaytatorCaptureOverlay *overlay,
     waytator_capture_overlay_free(overlay);
     return FALSE;
   }
+
+  //all of one screen is that screen
+  for (guint i = 0; i < overlay->views->len; i++) {
+    WaytatorCaptureView *view = g_ptr_array_index(overlay->views, i);
+
+    if (view->all_button != NULL)
+      gtk_widget_set_visible(GTK_WIDGET(view->all_button), overlay->views->len > 1);
+  }
+  if (mode == WAYTATOR_CAPTURE_ALL && overlay->views->len < 2)
+    mode = WAYTATOR_CAPTURE_SCREEN;
 
   waytator_capture_overlay_set_mode(overlay, mode);
   if (overlay->record)

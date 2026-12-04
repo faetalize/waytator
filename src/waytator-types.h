@@ -51,6 +51,7 @@ typedef enum {
   WAYTATOR_SHORTCUT_SAVE_COPY_CLOSE,
   WAYTATOR_SHORTCUT_CAPTURE_AREA,
   WAYTATOR_SHORTCUT_CAPTURE_SCREEN,
+  WAYTATOR_SHORTCUT_CAPTURE_ALL,
   //one per WaytatorTool, in the same order
   WAYTATOR_SHORTCUT_TOOL_FIRST,
   WAYTATOR_SHORTCUT_TOOL_LAST = WAYTATOR_SHORTCUT_TOOL_FIRST + WAYTATOR_TOOL_BLUR,
@@ -66,6 +67,8 @@ typedef enum {
   WAYTATOR_CAPTURE_SCREEN,
   //only recordings offer it for now, the desktop has the window picked in its own list
   WAYTATOR_CAPTURE_WINDOW,
+  //every screen in one picture, only screenshots offer it: the portal records one screen per stream
+  WAYTATOR_CAPTURE_ALL,
 } WaytatorCaptureMode;
 
 typedef enum {

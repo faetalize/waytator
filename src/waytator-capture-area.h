@@ -37,4 +37,7 @@ gboolean waytator_capture_area_from_corners(GPtrArray           *outputs,
 GdkTexture *waytator_capture_area_create_texture(GPtrArray                 *outputs,
                                                  const WaytatorCaptureArea *area);
 
+//every screen in one picture, laid out as they are on the desktop. NULL when there are none
+GdkTexture *waytator_capture_outputs_create_texture(GPtrArray *outputs);
+
 G_END_DECLS

@@ -169,6 +169,7 @@ static const struct {
   [WAYTATOR_SHORTCUT_SAVE_COPY_CLOSE] = { "save_copy_close_shortcut", "save-copy-and-close", "Save, copy and close", "win.save-copy-and-close", "" },
   [WAYTATOR_SHORTCUT_CAPTURE_AREA] = { "capture_area_shortcut", "capture-area", "Screenshot area", "win.capture-area", "<Primary><Shift>a" },
   [WAYTATOR_SHORTCUT_CAPTURE_SCREEN] = { "capture_screen_shortcut", "capture-screen", "Screenshot screen", "win.capture-screen", "<Primary><Shift>s" },
+  [WAYTATOR_SHORTCUT_CAPTURE_ALL] = { "capture_all_shortcut", "capture-all", "Screenshot all screens", "win.capture-all", "" },
   [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_PAN)] = { "pan_tool_shortcut", NULL, "Pan", NULL, "p" },
   [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_SELECT)] = { "select_tool_shortcut", NULL, "Select", NULL, "v" },
   [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_CROP)] = { "crop_tool_shortcut", NULL, "Transform", NULL, "c" },
@@ -2331,6 +2332,7 @@ waytator_window_show_preferences(WaytatorWindow *self)
   AdwActionRow *save_copy_close_shortcut_row;
   AdwActionRow *capture_area_shortcut_row;
   AdwActionRow *capture_screen_shortcut_row;
+  AdwActionRow *capture_all_shortcut_row;
   AdwActionRow *default_primary_color_row;
   AdwActionRow *default_highlighter_color_row;
   AdwActionRow *default_fill_color_row;
@@ -2374,6 +2376,7 @@ waytator_window_show_preferences(WaytatorWindow *self)
   save_copy_close_shortcut_row = waytator_window_new_shortcut_row(self, WAYTATOR_SHORTCUT_SAVE_COPY_CLOSE);
   capture_area_shortcut_row = waytator_window_new_shortcut_row(self, WAYTATOR_SHORTCUT_CAPTURE_AREA);
   capture_screen_shortcut_row = waytator_window_new_shortcut_row(self, WAYTATOR_SHORTCUT_CAPTURE_SCREEN);
+  capture_all_shortcut_row = waytator_window_new_shortcut_row(self, WAYTATOR_SHORTCUT_CAPTURE_ALL);
   default_primary_color_row = ADW_ACTION_ROW(adw_action_row_new());
   default_highlighter_color_row = ADW_ACTION_ROW(adw_action_row_new());
   default_fill_color_row = ADW_ACTION_ROW(adw_action_row_new());
@@ -2517,6 +2520,7 @@ waytator_window_show_preferences(WaytatorWindow *self)
   adw_preferences_group_add(shortcuts_group, GTK_WIDGET(save_copy_close_shortcut_row));
   adw_preferences_group_add(shortcuts_group, GTK_WIDGET(capture_area_shortcut_row));
   adw_preferences_group_add(shortcuts_group, GTK_WIDGET(capture_screen_shortcut_row));
+  adw_preferences_group_add(shortcuts_group, GTK_WIDGET(capture_all_shortcut_row));
   adw_preferences_group_add(shortcuts_group, GTK_WIDGET(angle_snap_modifier_row));
   adw_preferences_page_add(page, group);
   waytator_window_add_pen_preferences(self, page);
@@ -5111,7 +5115,7 @@ waytator_window_capture_ready(GObject      *source_object,
   g_autoptr(WaytatorWindow) self = WAYTATOR_WINDOW(user_data);
   g_autoptr(GError) error = NULL;
   g_autoptr(GPtrArray) outputs = waytator_capture_outputs_finish(result, &error);
-  WaytatorCaptureOutput *output = NULL;
+  g_autoptr(GdkTexture) texture = NULL;
 
   (void) source_object;
 
@@ -5129,15 +5133,13 @@ waytator_window_capture_ready(GObject      *source_object,
 
   //a retake comes from the overlay, which should come back rather than turn into a capture
   if (!self->capture_retake)
-    output = waytator_capture_pick_output(outputs, self->capture_mode, self->capture_output_name, &error);
+    texture = waytator_capture_pick_texture(outputs, self->capture_mode, self->capture_output_name, &error);
   if (error != NULL) {
     waytator_window_finish_capture(self, NULL, NULL, error);
     return;
   }
 
-  if (output != NULL) {
-    g_autoptr(GdkTexture) texture = waytator_capture_output_create_texture(output);
-
+  if (texture != NULL) {
     waytator_window_finish_capture(self, texture, NULL, NULL);
     return;
   }
@@ -5314,9 +5316,9 @@ waytator_window_capture_action(GtkWidget  *widget,
 
   //a delay is picked in the capture overlay, or given with --delay
   waytator_window_begin_capture(WAYTATOR_WINDOW(widget),
-                                g_strcmp0(action_name, "win.capture-screen") == 0
-                                  ? WAYTATOR_CAPTURE_SCREEN
-                                  : WAYTATOR_CAPTURE_AREA,
+                                g_strcmp0(action_name, "win.capture-screen") == 0 ? WAYTATOR_CAPTURE_SCREEN
+                                : g_strcmp0(action_name, "win.capture-all") == 0  ? WAYTATOR_CAPTURE_ALL
+                                                                                  : WAYTATOR_CAPTURE_AREA,
                                 NULL,
                                 0,
                                 NULL);
@@ -5723,6 +5725,7 @@ waytator_window_install_actions(GtkWidgetClass *widget_class)
   gtk_widget_class_install_action(widget_class, "win.paste", NULL, waytator_window_paste_action);
   gtk_widget_class_install_action(widget_class, "win.capture-area", NULL, waytator_window_capture_action);
   gtk_widget_class_install_action(widget_class, "win.capture-screen", NULL, waytator_window_capture_action);
+  gtk_widget_class_install_action(widget_class, "win.capture-all", NULL, waytator_window_capture_action);
   gtk_widget_class_install_action(widget_class, "win.record-area", NULL, waytator_window_record_action);
   gtk_widget_class_install_action(widget_class, "win.open-current-file", NULL, waytator_window_open_current_file_action);
   gtk_widget_class_install_action(widget_class, "win.open-containing-folder", NULL, waytator_window_open_containing_folder_action);

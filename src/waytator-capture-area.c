@@ -224,3 +224,21 @@ waytator_capture_area_create_texture(GPtrArray                 *outputs,
                                 bytes,
                                 cairo_image_surface_get_stride(surface));
 }
+
+GdkTexture *
+waytator_capture_outputs_create_texture(GPtrArray *outputs)
+{
+  GdkRectangle bounds;
+  WaytatorCaptureArea area;
+
+  waytator_capture_outputs_get_bounds(outputs, &bounds);
+  if (!waytator_capture_area_from_corners(outputs,
+                                          bounds.x,
+                                          bounds.y,
+                                          bounds.x + bounds.width,
+                                          bounds.y + bounds.height,
+                                          &area))
+    return NULL;
+
+  return waytator_capture_area_create_texture(outputs, &area);
+}

@@ -269,8 +269,9 @@ app_open(GApplication  *app,
   "                                          without asking. PATH includes the file\n" \
   "                                          name, its extension picks the format,\n" \
   "                                          and a file already there is overwritten\n" \
-  "  --screenshot [area|screen]              Take a screenshot, of an area unless told\n" \
-  "                                          otherwise. Opens the editor unless that's\n" \
+  "  --screenshot [area|screen|all]          Take a screenshot, of an area unless told\n" \
+  "                                          otherwise. all takes every screen in one\n" \
+  "                                          picture. Opens the editor unless that's\n" \
   "                                          turned off in Preferences\n" \
   "  --record [area|screen|window]           Record the screen, an area unless told\n" \
   "                                          otherwise. Run it again while recording\n" \
@@ -296,6 +297,7 @@ app_open(GApplication  *app,
   "  --save-copy-and-close-shortcut SHORTCUT\n" \
   "  --screenshot-area-shortcut SHORTCUT\n" \
   "  --screenshot-screen-shortcut SHORTCUT\n" \
+  "  --screenshot-all-shortcut SHORTCUT\n" \
   "\n" \
   "SHORTCUT is a key, or modifiers and a key joined with \"+\", for example\n" \
   "\"s\", \"F5\", \"escape\", \"ctrl+s\" or \"ctrl+shift+s\". It can also be\n" \
@@ -315,6 +317,7 @@ static const struct {
   { "--save-copy-and-close-shortcut", "save-copy-and-close" },
   { "--screenshot-area-shortcut", "capture-area" },
   { "--screenshot-screen-shortcut", "capture-screen" },
+  { "--screenshot-all-shortcut", "capture-all" },
   //their old names, so commands that still use them keep working
   { "--capture-area-shortcut", "capture-area" },
   { "--capture-screen-shortcut", "capture-screen" },
@@ -725,10 +728,14 @@ app_command_line(GApplication            *app,
       } else if (i + 1 < argc && g_strcmp0(arguments[i + 1], "screen") == 0) {
         capture_mode = WAYTATOR_CAPTURE_SCREEN;
         i++;
+      } else if (i + 1 < argc && g_strcmp0(arguments[i + 1], "all") == 0) {
+        capture_mode = WAYTATOR_CAPTURE_ALL;
+        capture_mode_given = "all";
+        i++;
       } else if (i + 1 < argc && arguments[i + 1][0] != '-') {
         //an image cannot go with a capture anyway, so this is most likely a mistyped mode
         app_command_line_fail(app, command_line,
-                              "Unknown screenshot mode \"%s\", use area or screen",
+                              "Unknown screenshot mode \"%s\", use area, screen or all",
                               arguments[i + 1]);
         status = 1;
         goto done;

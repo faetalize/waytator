@@ -663,7 +663,7 @@ waytator_screenshot_outputs_ready(GObject      *source_object,
   WaytatorScreenshot *shot = user_data;
   g_autoptr(GError) error = NULL;
   g_autoptr(GPtrArray) outputs = waytator_capture_outputs_finish(result, &error);
-  WaytatorCaptureOutput *output = NULL;
+  g_autoptr(GdkTexture) texture = NULL;
 
   (void) source_object;
 
@@ -676,15 +676,13 @@ waytator_screenshot_outputs_ready(GObject      *source_object,
   }
 
   if (!shot->retake)
-    output = waytator_capture_pick_output(outputs, shot->mode, shot->output_name, &error);
+    texture = waytator_capture_pick_texture(outputs, shot->mode, shot->output_name, &error);
   if (error != NULL) {
     waytator_screenshot_failed(shot, error);
     return;
   }
 
-  if (output != NULL) {
-    g_autoptr(GdkTexture) texture = waytator_capture_output_create_texture(output);
-
+  if (texture != NULL) {
     waytator_screenshot_captured(shot, texture);
     return;
   }

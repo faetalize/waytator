@@ -257,6 +257,42 @@ test_nothing_but_a_gap_is_no_area(void)
   g_assert_false(waytator_capture_area_from_corners(outputs, 150.0, 70.0, 160.0, 80.0, &area));
 }
 
+//the whole desktop, from its top left corner, at the sharpest screen's density
+static void
+test_all_screens_make_one_picture(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  g_autoptr(GdkTexture) texture = NULL;
+  g_auto(WaytatorTestPicture) picture = { 0 };
+  WaytatorCaptureArea area;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, -100, 20, 100, 50, 100, 50));
+  g_ptr_array_add(outputs, waytator_test_output(2, 0, 0, 100, 50, 200, 100));
+
+  texture = waytator_capture_outputs_create_texture(outputs);
+  g_assert_nonnull(texture);
+  g_assert_cmpint(gdk_texture_get_width(texture), ==, 400);
+  g_assert_cmpint(gdk_texture_get_height(texture), ==, 140);
+
+  //the same picture as an area dragged over all of it
+  g_assert_true(waytator_capture_area_from_corners(outputs, -100.0, 0.0, 100.0, 70.0, &area));
+  picture = waytator_test_take(outputs, &area);
+  g_assert_cmpint(picture.width, ==, 400);
+  g_assert_cmpint(picture.height, ==, 140);
+  g_assert_cmphex(waytator_test_pixel(&picture, 200, 0), ==, waytator_test_expected(2, 0, 0));
+  g_assert_cmphex(waytator_test_pixel(&picture, 399, 99), ==, waytator_test_expected(2, 199, 99));
+  g_assert_cmphex(waytator_test_pixel(&picture, 0, 0), ==, 0);
+  g_assert_cmphex(waytator_test_pixel(&picture, 0, 40) & 0xff0000ffu, ==, 0xff000001u);
+}
+
+static void
+test_no_screens_make_no_picture(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+
+  g_assert_null(waytator_capture_outputs_create_texture(outputs));
+}
+
 static void
 test_bounds_take_in_every_screen(void)
 {
@@ -287,6 +323,8 @@ main(int   argc,
   g_test_add_func("/capture-area/no-screen", test_no_screen_stays_transparent);
   g_test_add_func("/capture-area/gap-only", test_nothing_but_a_gap_is_no_area);
   g_test_add_func("/capture-area/bounds", test_bounds_take_in_every_screen);
+  g_test_add_func("/capture-area/all-screens", test_all_screens_make_one_picture);
+  g_test_add_func("/capture-area/no-screens", test_no_screens_make_no_picture);
 
   return g_test_run();
 }
