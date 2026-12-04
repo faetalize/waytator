@@ -88,6 +88,14 @@ window:drop(active) .drop-area {
   background: alpha(white, 0.08);
 }
 
+button.toggle.overlay-button:checked {
+  background: @waytator_picked;
+}
+
+button.toggle.overlay-button:checked:hover {
+  background: @waytator_picked_hover;
+}
+
 .overlay-readout menubutton > button {
   padding: 0 14px;
   min-height: 32px;
@@ -312,8 +320,23 @@ window:drop(active) .drop-area {
   margin: 0;
 }
 
+/* the shapes in their popover. like a tool, there is room around the icon for the shortcut letter in the corner */
 .shape-choice {
-  padding: 0;
+  padding: 4px;
+}
+
+/* a popover has the theme's own colours, so what is picked there is filled with the text colour, as bright as
+   @waytator_picked is in the floating controls */
+popover button.toggle.flat.shape-choice:hover {
+  background: alpha(currentColor, 0.08);
+}
+
+popover button.toggle.flat.shape-choice:checked {
+  background: alpha(currentColor, 0.22);
+}
+
+popover button.toggle.flat.shape-choice:checked:hover {
+  background: alpha(currentColor, 0.28);
 }
 
 .save-popover button {
@@ -705,7 +728,11 @@ popover .zoom-row button:hover {
 }
 
 popover .zoom-row button.selected-tool {
-  background: alpha(currentColor, 0.14);
+  background: alpha(currentColor, 0.22);
+}
+
+popover .zoom-row button.selected-tool:hover {
+  background: alpha(currentColor, 0.28);
 }
 
 /* the zoom level over the image while zooming, when zoom has folded into the main menu */
@@ -722,8 +749,8 @@ videotimeline > accent {
   color: @accent_bg_color;
 }
 
-/* the video editor's controls, in the same pills as the image tools. kept to the video editor, the image
-   tools have their own look for the one that is picked */
+/* the video editor's controls, in the same pills as the image tools and picked the same way. kept to the video
+   editor, the image tools size their buttons themselves */
 .video-editor button.flat {
   min-width: 32px;
   min-height: 32px;
