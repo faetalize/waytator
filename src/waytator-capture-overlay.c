@@ -190,8 +190,13 @@ waytator_capture_pick_texture(GPtrArray          *outputs,
 {
   WaytatorCaptureOutput *output;
 
-  if (mode == WAYTATOR_CAPTURE_ALL)
-    return waytator_capture_outputs_create_texture(outputs);
+  if (mode == WAYTATOR_CAPTURE_ALL) {
+    GdkTexture *texture = waytator_capture_outputs_create_texture(outputs);
+
+    if (texture == NULL)
+      g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Not enough memory for a picture of all screens");
+    return texture;
+  }
 
   output = waytator_capture_pick_output(outputs, mode, output_name, error);
   return output != NULL ? waytator_capture_output_create_texture(output) : NULL;
@@ -1149,6 +1154,9 @@ waytator_capture_view_drag_end(GtkGestureDrag      *gesture,
   //a click on any of them takes the lot, the ones without a view are left out as nobody saw them
   if (overlay->mode == WAYTATOR_CAPTURE_ALL) {
     texture = waytator_capture_outputs_create_texture(overlay->shown);
+    //the overlay can only hand on a picture or none, so a missing one is said here
+    if (texture == NULL)
+      g_printerr("Could not take a screenshot: not enough memory for a picture of all screens\n");
     waytator_capture_overlay_finish(overlay, texture);
     return;
   }
@@ -1171,6 +1179,8 @@ waytator_capture_view_drag_end(GtkGestureDrag      *gesture,
   }
 
   texture = waytator_capture_area_create_texture(overlay->shown, &area);
+  if (texture == NULL)
+    g_printerr("Could not take a screenshot: not enough memory for a picture of the area\n");
   waytator_capture_overlay_finish(overlay, texture);
 }
 

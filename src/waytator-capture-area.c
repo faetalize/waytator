@@ -2,6 +2,9 @@
 
 #include <math.h>
 
+//the widest and tallest picture cairo makes
+#define WAYTATOR_CAPTURE_AREA_MAX_SIDE 32767
+
 //how far off a whole number a product of a size and a scale may come out and still be that number
 #define WAYTATOR_CAPTURE_AREA_SLACK 1e-6
 
@@ -199,11 +202,33 @@ GdkTexture *
 waytator_capture_area_create_texture(GPtrArray                 *outputs,
                                      const WaytatorCaptureArea *area)
 {
-  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, area->pixel_width, area->pixel_height);
-  const double scale_x = area->pixel_width / area->width;
-  const double scale_y = area->pixel_height / area->height;
+  //cairo makes no picture wider or taller than this, so a desktop too big for one at the sharpest screen's
+  //density comes out at the density that fits
+  const double fit = MIN(1.0,
+                         MIN(WAYTATOR_CAPTURE_AREA_MAX_SIDE / (double) area->pixel_width,
+                             WAYTATOR_CAPTURE_AREA_MAX_SIDE / (double) area->pixel_height));
+  WaytatorCaptureArea fitted = *area;
+  cairo_surface_t *surface;
   g_autoptr(GBytes) bytes = NULL;
-  cairo_t *cr = cairo_create(surface);
+  double scale_x;
+  double scale_y;
+  cairo_t *cr;
+
+  if (fit < 1.0) {
+    fitted.pixel_width = CLAMP((int) floor(area->pixel_width * fit), 1, WAYTATOR_CAPTURE_AREA_MAX_SIDE);
+    fitted.pixel_height = CLAMP((int) floor(area->pixel_height * fit), 1, WAYTATOR_CAPTURE_AREA_MAX_SIDE);
+  }
+
+  //out of memory, with a picture this big
+  surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, fitted.pixel_width, fitted.pixel_height);
+  if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(surface);
+    return NULL;
+  }
+
+  scale_x = fitted.pixel_width / fitted.width;
+  scale_y = fitted.pixel_height / fitted.height;
+  cr = cairo_create(surface);
 
   //the ones at the picture's density last, so where screens overlap the sharp one is what shows
   for (guint pass = 0; pass < 2; pass++) {
@@ -212,19 +237,19 @@ waytator_capture_area_create_texture(GPtrArray                 *outputs,
       const gboolean sharpest = waytator_capture_output_scale_x(output) >= scale_x - WAYTATOR_CAPTURE_AREA_SLACK;
 
       if (sharpest == (pass == 1))
-        waytator_capture_area_paint_output(cr, output, area, scale_x, scale_y);
+        waytator_capture_area_paint_output(cr, output, &fitted, scale_x, scale_y);
     }
   }
 
   cairo_destroy(cr);
   cairo_surface_flush(surface);
   bytes = g_bytes_new_with_free_func(cairo_image_surface_get_data(surface),
-                                     (gsize) cairo_image_surface_get_stride(surface) * area->pixel_height,
+                                     (gsize) cairo_image_surface_get_stride(surface) * fitted.pixel_height,
                                      (GDestroyNotify) cairo_surface_destroy,
                                      surface);
   //GDK_MEMORY_DEFAULT is laid out as cairo's ARGB32
-  return gdk_memory_texture_new(area->pixel_width,
-                                area->pixel_height,
+  return gdk_memory_texture_new(fitted.pixel_width,
+                                fitted.pixel_height,
                                 GDK_MEMORY_DEFAULT,
                                 bytes,
                                 cairo_image_surface_get_stride(surface));

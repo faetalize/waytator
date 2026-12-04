@@ -324,6 +324,31 @@ test_all_screens_make_one_picture(void)
   g_assert_cmphex(waytator_test_pixel(&picture, 0, 40) & 0xff0000ffu, ==, 0xff000001u);
 }
 
+//a desktop too wide for one picture at the sharpest screen's density, which cairo can't make past 32767 pixels a
+//side, comes out at the density that fits, whole
+static void
+test_too_wide_fits_in_one_picture(void)
+{
+  g_autoptr(GPtrArray) outputs = waytator_test_outputs();
+  g_autoptr(GdkTexture) texture = NULL;
+  g_auto(WaytatorTestPicture) picture = { 0 };
+  WaytatorCaptureArea area;
+
+  g_ptr_array_add(outputs, waytator_test_output(1, 0, 0, 30000, 1, 30000, 1));
+  g_ptr_array_add(outputs, waytator_test_output(2, 30000, 0, 10, 1, 20, 2));
+
+  texture = waytator_capture_outputs_create_texture(outputs);
+  g_assert_nonnull(texture);
+  g_assert_cmpint(gdk_texture_get_width(texture), <=, 32767);
+  g_assert_cmpint(gdk_texture_get_width(texture), >=, 32760);
+
+  g_assert_true(waytator_capture_area_from_corners(outputs, 0.0, 0.0, 30010.0, 1.0, &area));
+  picture = waytator_test_take(outputs, &area);
+  g_assert_cmpint(picture.width, ==, gdk_texture_get_width(texture));
+  g_assert_cmphex(waytator_test_pixel(&picture, 0, 0) & 0xff0000ffu, ==, 0xff000001u);
+  g_assert_cmphex(waytator_test_pixel(&picture, picture.width - 1, 0) & 0xff0000ffu, ==, 0xff000002u);
+}
+
 static void
 test_no_screens_make_no_picture(void)
 {
@@ -366,6 +391,7 @@ main(int   argc,
   g_test_add_func("/capture-area/bounds", test_bounds_take_in_every_screen);
   g_test_add_func("/capture-area/all-screens", test_all_screens_make_one_picture);
   g_test_add_func("/capture-area/no-screens", test_no_screens_make_no_picture);
+  g_test_add_func("/capture-area/too-wide", test_too_wide_fits_in_one_picture);
 
   return g_test_run();
 }
