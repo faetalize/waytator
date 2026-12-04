@@ -46,7 +46,7 @@ waytator_key_hint_measure(GtkWidget     *widget,
   (void) minimum_baseline;
   (void) natural_baseline;
 
-  //the room a label with the same text takes, so the hint sits where it always has
+  //the room a label with the same text would take, so the hint sits like one
   pango_layout_get_pixel_extents(layout, NULL, &logical);
   *minimum = *natural = orientation == GTK_ORIENTATION_HORIZONTAL ? logical.width : logical.height;
 }
