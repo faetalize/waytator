@@ -14,6 +14,8 @@ typedef void (*WaytatorPointerBrakeMoved)(double   dx,
                                           gpointer user_data);
 //the compositor let go of the pointer on its own, the brake still has to be released
 typedef void (*WaytatorPointerBrakeLost)(gpointer user_data);
+//a released brake is gone: the compositor has the real cursor where it was asked to put it, or won't
+typedef void (*WaytatorPointerBrakeGone)(gpointer user_data);
 
 //NULL when the compositor has no way to hold the pointer
 WaytatorPointerBrake *waytator_pointer_brake_new(GtkWidget                *widget,
@@ -21,10 +23,13 @@ WaytatorPointerBrake *waytator_pointer_brake_new(GtkWidget                *widge
                                                  WaytatorPointerBrakeLost  lost,
                                                  gpointer                  user_data);
 //x and y are where the widget's own cursor ended up, the compositor is asked to put the real one there. the
-//brake goes on its own once the compositor has that, and calls back no more from here on
-void waytator_pointer_brake_release(WaytatorPointerBrake *brake,
-                                    double                x,
-                                    double                y);
+//brake goes on its own once the compositor has that, and then calls gone, once, and nothing else from here on.
+//until then the real cursor is still where the brake began
+void waytator_pointer_brake_release(WaytatorPointerBrake    *brake,
+                                    double                   x,
+                                    double                   y,
+                                    WaytatorPointerBrakeGone gone,
+                                    gpointer                 gone_data);
 
 //how far the real pointer moves while it is over one of waytator's surfaces, however the surface under it moves,
 //which the pointer's position on a surface that is itself moving can't tell. it says so whatever the pointer is

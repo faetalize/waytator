@@ -1,4 +1,5 @@
 #include "waytator-capture-overlay.h"
+#include "waytator-capture-area.h"
 #include "waytator-pointer-brake.h"
 #include "waytator-settings.h"
 #include "waytator-window.h"
@@ -31,11 +32,14 @@ struct _WaytatorCaptureView {
 
   WaytatorCaptureOverlay *overlay;
   WaytatorCaptureOutput *output;
+  //the view's screen on its own, all a recording's area can be on
+  GPtrArray *alone;
   GdkTexture *texture;
   GtkWidget *pill;
   GtkToggleButton *area_button;
   GtkToggleButton *screen_button;
   GtkToggleButton *window_button;
+  GtkToggleButton *all_button;
   GtkToggleButton *magnifier_button;
   GtkToggleButton *delay_button;
   GtkToggleButton *system_sound_button;
@@ -50,22 +54,24 @@ struct _WaytatorCaptureView {
   double grab_x;
   double grab_y;
   gboolean hovered;
-  gboolean selecting;
-  //where the cursor is, or the one drawn in its place while braking
+  //where the cursor is, or the one drawn in its place while braking. it can be past the view's edges while a
+  //drag that began on it goes on over another screen
   double pointer_x;
   double pointer_y;
+  //the brake has let go, but the compositor hasn't yet put the real cursor where the drawn one is, so the real
+  //one stays hidden and the drawn one stays. the cursor the view gets back then
+  gboolean releasing;
+  const char *release_cursor;
   //where GDK last saw the pointer, and whether braking has since moved the cursor away from there
   double seen_x;
   double seen_y;
   gboolean detached;
-  double start_x;
-  double start_y;
-  double end_x;
-  double end_y;
 };
 
 struct _WaytatorCaptureOverlay {
   GPtrArray *outputs;
+  //the ones with a view, which are all an area can be on
+  GPtrArray *shown;
   GPtrArray *windows;
   GPtrArray *views;
   GtkCssProvider *pill_style;
@@ -74,6 +80,13 @@ struct _WaytatorCaptureOverlay {
   gboolean closed;
   gboolean offer_hide;
   gboolean hide_waytator;
+  //the view the selection is being dragged on, NULL when there is none. the corners are on the desktop, in
+  //logical pixels, so the selection can run on over the other screens
+  WaytatorCaptureView *drag_view;
+  double start_x;
+  double start_y;
+  double end_x;
+  double end_y;
   gboolean magnifier;
   //a recording: the bar has what to record and the countdown, and the callback gets the choice
   gboolean record;
@@ -84,6 +97,8 @@ struct _WaytatorCaptureOverlay {
   //held while shift is, on the view the pointer was over when it went down
   WaytatorPointerBrake *brake;
   WaytatorCaptureView *brake_view;
+  //shift is held but the brake couldn't start, the pointer being on another screen, and starts once it is back
+  gboolean brake_waiting;
   WaytatorCaptureOverlayRetakeCallback retake;
   WaytatorCaptureOverlayCallback callback;
   WaytatorCaptureOverlayRecordCallback record_callback;
@@ -150,7 +165,7 @@ waytator_capture_output_create_texture(WaytatorCaptureOutput *output)
 }
 
 //the screen a capture is about when there is nothing to ask, NULL when the overlay has to
-WaytatorCaptureOutput *
+static WaytatorCaptureOutput *
 waytator_capture_pick_output(GPtrArray          *outputs,
                              WaytatorCaptureMode mode,
                              const char         *output_name,
@@ -171,6 +186,26 @@ waytator_capture_pick_output(GPtrArray          *outputs,
 
   g_set_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "There is no screen named %s", output_name);
   return NULL;
+}
+
+GdkTexture *
+waytator_capture_pick_texture(GPtrArray          *outputs,
+                              WaytatorCaptureMode mode,
+                              const char         *output_name,
+                              GError            **error)
+{
+  WaytatorCaptureOutput *output;
+
+  if (mode == WAYTATOR_CAPTURE_ALL) {
+    GdkTexture *texture = waytator_capture_outputs_create_texture(outputs);
+
+    if (texture == NULL)
+      g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Not enough memory for a picture of all screens");
+    return texture;
+  }
+
+  output = waytator_capture_pick_output(outputs, mode, output_name, error);
+  return output != NULL ? waytator_capture_output_create_texture(output) : NULL;
 }
 
 void
@@ -234,6 +269,7 @@ waytator_capture_overlay_free(gpointer user_data)
 {
   WaytatorCaptureOverlay *overlay = user_data;
 
+  g_ptr_array_unref(overlay->shown);
   g_ptr_array_unref(overlay->outputs);
   g_ptr_array_unref(overlay->windows);
   g_ptr_array_unref(overlay->views);
@@ -249,20 +285,59 @@ waytator_capture_view_set_selection_end(WaytatorCaptureView *self,
                                         double               x,
                                         double               y);
 
+static void
+waytator_capture_overlay_queue_draw(WaytatorCaptureOverlay *overlay)
+{
+  for (guint i = 0; i < overlay->views->len; i++)
+    gtk_widget_queue_draw(g_ptr_array_index(overlay->views, i));
+}
+
+static gboolean
+waytator_capture_view_contains(WaytatorCaptureView *self,
+                               double               x,
+                               double               y)
+{
+  return x >= 0.0
+         && y >= 0.0
+         && x < gtk_widget_get_width(GTK_WIDGET(self))
+         && y < gtk_widget_get_height(GTK_WIDGET(self));
+}
+
+//the real cursor is back where the drawn one is, so it takes over. this can come after the overlay has closed
+static void
+waytator_capture_view_brake_gone(gpointer user_data)
+{
+  WaytatorCaptureView *view = user_data;
+
+  view->releasing = FALSE;
+  if (gtk_widget_get_root(GTK_WIDGET(view)) != NULL) {
+    gtk_widget_set_cursor_from_name(GTK_WIDGET(view), view->release_cursor);
+    gtk_widget_queue_draw(GTK_WIDGET(view));
+  }
+  g_object_unref(view);
+}
+
 //the compositor is asked to put the real cursor where the drawn one ended up
 static void
 waytator_capture_overlay_stop_brake(WaytatorCaptureOverlay *overlay)
 {
+  WaytatorPointerBrake *brake = overlay->brake;
   WaytatorCaptureView *view = overlay->brake_view;
 
-  if (overlay->brake == NULL)
+  if (brake == NULL)
     return;
 
-  waytator_pointer_brake_release(overlay->brake, view->pointer_x, view->pointer_y);
   overlay->brake = NULL;
   overlay->brake_view = NULL;
-  gtk_widget_set_cursor_from_name(GTK_WIDGET(view),
-                                  overlay->mode == WAYTATOR_CAPTURE_AREA ? "crosshair" : "default");
+  //the real cursor is still where braking began until the compositor moves it, which takes it a frame, and
+  //showing it before then flashed it there
+  view->releasing = TRUE;
+  view->release_cursor = overlay->mode == WAYTATOR_CAPTURE_AREA ? "crosshair" : "default";
+  waytator_pointer_brake_release(brake,
+                                 view->pointer_x,
+                                 view->pointer_y,
+                                 waytator_capture_view_brake_gone,
+                                 g_object_ref(view));
   gtk_widget_queue_draw(GTK_WIDGET(view));
 }
 
@@ -273,11 +348,13 @@ waytator_capture_overlay_brake_moved(double   dx,
 {
   WaytatorCaptureOverlay *overlay = user_data;
   WaytatorCaptureView *view = overlay->brake_view;
-  const double x = CLAMP(view->pointer_x + dx * overlay->brake_speed, 0.0, gtk_widget_get_width(GTK_WIDGET(view)));
-  const double y = CLAMP(view->pointer_y + dy * overlay->brake_speed, 0.0, gtk_widget_get_height(GTK_WIDGET(view)));
+  const double x = waytator_capture_keep_on_screen(view->pointer_x + dx * overlay->brake_speed,
+                                                   gtk_widget_get_width(GTK_WIDGET(view)));
+  const double y = waytator_capture_keep_on_screen(view->pointer_y + dy * overlay->brake_speed,
+                                                   gtk_widget_get_height(GTK_WIDGET(view)));
 
   view->detached = TRUE;
-  if (view->selecting) {
+  if (overlay->drag_view == view) {
     waytator_capture_view_set_selection_end(view, x, y);
     return;
   }
@@ -305,6 +382,15 @@ waytator_capture_overlay_start_brake(WaytatorCaptureOverlay *overlay)
 
     if (!view->hovered)
       continue;
+
+    //the compositor only holds the pointer still on the surface it is on, which for a drag that went on over
+    //another screen is still the one it began on
+    if (!waytator_capture_view_contains(view, view->pointer_x, view->pointer_y)) {
+      overlay->brake_waiting = TRUE;
+      return;
+    }
+
+    overlay->brake_waiting = FALSE;
 
     overlay->brake = waytator_pointer_brake_new(GTK_WIDGET(view),
                                                 waytator_capture_overlay_brake_moved,
@@ -451,17 +537,23 @@ waytator_capture_overlay_set_mode(WaytatorCaptureOverlay *overlay,
   const gboolean area = mode == WAYTATOR_CAPTURE_AREA;
 
   waytator_capture_overlay_stop_brake(overlay);
+  overlay->brake_waiting = FALSE;
   overlay->mode = mode;
+  overlay->drag_view = NULL;
   overlay->updating = TRUE;
 
   for (guint i = 0; i < overlay->views->len; i++) {
     WaytatorCaptureView *view = g_ptr_array_index(overlay->views, i);
 
-    gtk_toggle_button_set_active(area ? view->area_button : view->screen_button, TRUE);
+    gtk_toggle_button_set_active(mode == WAYTATOR_CAPTURE_ALL ? view->all_button
+                                 : area                   ? view->area_button
+                                                          : view->screen_button,
+                                 TRUE);
     gtk_widget_set_sensitive(GTK_WIDGET(view->magnifier_button), area);
     gtk_revealer_set_reveal_child(view->shift_hint, area);
-    gtk_widget_set_cursor_from_name(GTK_WIDGET(view), area ? "crosshair" : "default");
-    view->selecting = FALSE;
+    //one whose brake is still letting go keeps the real cursor hidden, and gets this one after
+    view->release_cursor = area ? "crosshair" : "default";
+    gtk_widget_set_cursor_from_name(GTK_WIDGET(view), view->releasing ? "none" : view->release_cursor);
     gtk_widget_queue_draw(GTK_WIDGET(view));
   }
 
@@ -502,50 +594,96 @@ waytator_capture_view_pixel_at(WaytatorCaptureView *self,
   *pixel_y = CLAMP((int) floor(y * scale_y), 0, surface_height - 1);
 }
 
-//both corners take in the whole pixel under them, so the one the magnifier points at is the one that gets captured
-static gboolean
-waytator_capture_view_get_selection_pixels(WaytatorCaptureView *self,
-                                           int                 *x,
-                                           int                 *y,
-                                           int                 *width,
-                                           int                 *height)
+//the screens a selection begun on a view can be on: all of them, but a recording is of one screen
+static GPtrArray *
+waytator_capture_overlay_get_selectable(WaytatorCaptureOverlay *overlay,
+                                        WaytatorCaptureView    *view)
 {
-  int start_x;
-  int start_y;
-  int end_x;
-  int end_y;
+  return overlay->record ? view->alone : overlay->shown;
+}
 
-  if (!self->selecting)
+static gboolean
+waytator_capture_overlay_get_area(WaytatorCaptureOverlay *overlay,
+                                  WaytatorCaptureArea    *area)
+{
+  if (overlay->drag_view == NULL)
     return FALSE;
 
-  waytator_capture_view_pixel_at(self, self->start_x, self->start_y, &start_x, &start_y);
-  waytator_capture_view_pixel_at(self, self->end_x, self->end_y, &end_x, &end_y);
-  *x = MIN(start_x, end_x);
-  *y = MIN(start_y, end_y);
-  *width = ABS(end_x - start_x) + 1;
-  *height = ABS(end_y - start_y) + 1;
+  return waytator_capture_area_from_corners(waytator_capture_overlay_get_selectable(overlay, overlay->drag_view),
+                                            overlay->start_x,
+                                            overlay->start_y,
+                                            overlay->end_x,
+                                            overlay->end_y,
+                                            area);
+}
+
+//the selection on the view, lined up with the pixels it takes in. it may run past the view's edges or miss the
+//view altogether, when it is on other screens
+static gboolean
+waytator_capture_view_get_selection(WaytatorCaptureView *self,
+                                    WaytatorCaptureArea *area,
+                                    graphene_rect_t     *selection)
+{
+  if (!waytator_capture_overlay_get_area(self->overlay, area))
+    return FALSE;
+
+  graphene_rect_init(selection,
+                     area->x - self->output->x,
+                     area->y - self->output->y,
+                     area->width,
+                     area->height);
   return TRUE;
 }
 
-//the selection as drawn, lined up with the pixels it takes in
-static gboolean
-waytator_capture_view_get_selection(WaytatorCaptureView *self,
-                                    graphene_rect_t     *selection)
+//a point on the view, on the desktop and kept on the screens its selection can be on, short of their far edges
+//which belong to nothing
+static void
+waytator_capture_view_to_desktop(WaytatorCaptureView *self,
+                                 double               x,
+                                 double               y,
+                                 double              *desktop_x,
+                                 double              *desktop_y)
 {
-  const double scale_x = gtk_widget_get_width(GTK_WIDGET(self))
-                         / (double) cairo_image_surface_get_width(self->output->surface);
-  const double scale_y = gtk_widget_get_height(GTK_WIDGET(self))
-                         / (double) cairo_image_surface_get_height(self->output->surface);
-  int x;
-  int y;
-  int width;
-  int height;
+  GdkRectangle bounds;
 
-  if (!waytator_capture_view_get_selection_pixels(self, &x, &y, &width, &height))
+  waytator_capture_outputs_get_bounds(waytator_capture_overlay_get_selectable(self->overlay, self), &bounds);
+  *desktop_x = CLAMP(self->output->x + x, bounds.x, nextafter(bounds.x + bounds.width, bounds.x));
+  *desktop_y = CLAMP(self->output->y + y, bounds.y, nextafter(bounds.y + bounds.height, bounds.y));
+}
+
+//the view whose events say where the pointer is: the one the brake or a drag holds it on, or the one it is over
+static WaytatorCaptureView *
+waytator_capture_overlay_get_pointer_view(WaytatorCaptureOverlay *overlay)
+{
+  if (overlay->brake_view != NULL)
+    return overlay->brake_view;
+  if (overlay->drag_view != NULL)
+    return overlay->drag_view;
+
+  for (guint i = 0; i < overlay->views->len; i++) {
+    WaytatorCaptureView *view = g_ptr_array_index(overlay->views, i);
+
+    if (view->hovered)
+      return view;
+  }
+
+  return NULL;
+}
+
+//where the pointer, or the drawn one standing in for it, is on this view. FALSE when it is on another screen
+static gboolean
+waytator_capture_view_get_pointer(WaytatorCaptureView *self,
+                                  double              *x,
+                                  double              *y)
+{
+  WaytatorCaptureView *source = waytator_capture_overlay_get_pointer_view(self->overlay);
+
+  if (source == NULL)
     return FALSE;
 
-  graphene_rect_init(selection, x * scale_x, y * scale_y, width * scale_x, height * scale_y);
-  return TRUE;
+  *x = source->output->x + source->pointer_x - self->output->x;
+  *y = source->output->y + source->pointer_y - self->output->y;
+  return waytator_capture_view_contains(self, *x, *y);
 }
 
 static void
@@ -574,26 +712,23 @@ waytator_capture_view_snapshot_label(GtkSnapshot *snapshot,
   gtk_snapshot_restore(snapshot);
 }
 
+//under the part of the selection on the view
 static void
-waytator_capture_view_snapshot_size_label(WaytatorCaptureView   *self,
-                                          GtkSnapshot           *snapshot,
-                                          const graphene_rect_t *selection,
-                                          float                  view_width,
-                                          float                  view_height)
+waytator_capture_view_snapshot_size_label(WaytatorCaptureView       *self,
+                                          GtkSnapshot               *snapshot,
+                                          const WaytatorCaptureArea *area,
+                                          const graphene_rect_t     *selection,
+                                          float                      view_width,
+                                          float                      view_height)
 {
   g_autoptr(PangoLayout) layout = NULL;
   g_autofree char *text = NULL;
-  int x;
-  int y;
-  int width;
-  int height;
   int text_width;
   int text_height;
   float box_x;
   float box_y;
 
-  waytator_capture_view_get_selection_pixels(self, &x, &y, &width, &height);
-  text = g_strdup_printf("%d × %d", width, height);
+  text = g_strdup_printf("%d × %d", area->pixel_width, area->pixel_height);
   layout = gtk_widget_create_pango_layout(GTK_WIDGET(self), text);
   pango_layout_get_pixel_size(layout, &text_width, &text_height);
 
@@ -638,16 +773,17 @@ waytator_capture_view_snapshot_ring(GtkSnapshot          *snapshot,
 static void
 waytator_capture_view_place_magnifier(WaytatorCaptureView   *self,
                                       const graphene_rect_t *selection,
+                                      float                  x,
+                                      float                  y,
                                       float                  width,
                                       float                  height,
                                       float                  view_width,
                                       float                  view_height,
                                       graphene_point_t      *origin)
 {
-  const float x = self->pointer_x;
-  const float y = self->pointer_y;
-  const gboolean prefer_left = self->selecting && self->end_x < self->start_x;
-  const gboolean prefer_up = self->selecting && self->end_y < self->start_y;
+  const WaytatorCaptureOverlay *overlay = self->overlay;
+  const gboolean prefer_left = overlay->drag_view != NULL && overlay->end_x < overlay->start_x;
+  const gboolean prefer_up = overlay->drag_view != NULL && overlay->end_y < overlay->start_y;
   graphene_rect_t avoid;
   gboolean found_fallback = FALSE;
   graphene_point_t fallback = { 0.0f, 0.0f };
@@ -696,6 +832,8 @@ static void
 waytator_capture_view_snapshot_magnifier(WaytatorCaptureView   *self,
                                          GtkSnapshot           *snapshot,
                                          const graphene_rect_t *selection,
+                                         double                 pointer_x,
+                                         double                 pointer_y,
                                          float                  view_width,
                                          float                  view_height)
 {
@@ -730,7 +868,7 @@ waytator_capture_view_snapshot_magnifier(WaytatorCaptureView   *self,
   float x;
   float y;
 
-  waytator_capture_view_pixel_at(self, self->pointer_x, self->pointer_y, &pixel_x, &pixel_y);
+  waytator_capture_view_pixel_at(self, pointer_x, pointer_y, &pixel_x, &pixel_y);
   text = g_strdup_printf("X: %d  Y: %d", pixel_x, pixel_y);
   layout = gtk_widget_create_pango_layout(GTK_WIDGET(self), text);
   pango_layout_get_pixel_size(layout, &text_width, &text_height);
@@ -738,6 +876,8 @@ waytator_capture_view_snapshot_magnifier(WaytatorCaptureView   *self,
   block_width = MAX(size, text_width + 12.0f);
   waytator_capture_view_place_magnifier(self,
                                         selection,
+                                        pointer_x,
+                                        pointer_y,
                                         block_width,
                                         size + 6.0f + text_height + 6.0f,
                                         view_width,
@@ -813,15 +953,29 @@ waytator_capture_view_snapshot(GtkWidget   *widget,
                                GtkSnapshot *snapshot)
 {
   WaytatorCaptureView *self = WAYTATOR_CAPTURE_VIEW(widget);
+  WaytatorCaptureOverlay *overlay = self->overlay;
   const GdkRGBA dim = { 0.0, 0.0, 0.0, 0.45 };
   const float width = gtk_widget_get_width(widget);
   const float height = gtk_widget_get_height(widget);
   const graphene_rect_t bounds = GRAPHENE_RECT_INIT(0.0f, 0.0f, width, height);
+  WaytatorCaptureArea area;
   graphene_rect_t selection;
+  graphene_rect_t visible;
+  double pointer_x;
+  double pointer_y;
+  gboolean magnifier;
+  gboolean on_view;
+  int label;
 
   gtk_snapshot_append_texture(snapshot, self->texture, &bounds);
 
-  if (self->overlay->mode == WAYTATOR_CAPTURE_SCREEN) {
+  //all of them are taken, so all of them are marked
+  if (overlay->mode == WAYTATOR_CAPTURE_ALL) {
+    waytator_capture_view_snapshot_outline(snapshot, &bounds, 3.0f);
+    return;
+  }
+
+  if (overlay->mode == WAYTATOR_CAPTURE_SCREEN) {
     if (self->hovered)
       waytator_capture_view_snapshot_outline(snapshot, &bounds, 3.0f);
     else
@@ -829,47 +983,57 @@ waytator_capture_view_snapshot(GtkWidget   *widget,
     return;
   }
 
-  if (!waytator_capture_view_get_selection(self, &selection)) {
+  magnifier = overlay->magnifier && waytator_capture_view_get_pointer(self, &pointer_x, &pointer_y);
+
+  if (!waytator_capture_view_get_selection(self, &area, &selection)) {
     gtk_snapshot_append_color(snapshot, &dim, &bounds);
-    if (self->overlay->magnifier && self->hovered)
-      waytator_capture_view_snapshot_magnifier(self, snapshot, NULL, width, height);
-    if (self->overlay->brake_view == self)
+    if (magnifier)
+      waytator_capture_view_snapshot_magnifier(self, snapshot, NULL, pointer_x, pointer_y, width, height);
+    if (overlay->brake_view == self || self->releasing)
       waytator_capture_view_snapshot_cursor(self, snapshot);
     return;
   }
 
-  //everything but the selection
-  gtk_snapshot_append_color(snapshot,
-                            &dim,
-                            &GRAPHENE_RECT_INIT(0.0f, 0.0f, width, selection.origin.y));
-  gtk_snapshot_append_color(snapshot,
-                            &dim,
-                            &GRAPHENE_RECT_INIT(0.0f,
-                                                selection.origin.y + selection.size.height,
-                                                width,
-                                                height - selection.origin.y - selection.size.height));
-  gtk_snapshot_append_color(snapshot,
-                            &dim,
-                            &GRAPHENE_RECT_INIT(0.0f, selection.origin.y, selection.origin.x, selection.size.height));
-  gtk_snapshot_append_color(snapshot,
-                            &dim,
-                            &GRAPHENE_RECT_INIT(selection.origin.x + selection.size.width,
-                                                selection.origin.y,
-                                                width - selection.origin.x - selection.size.width,
-                                                selection.size.height));
+  //everything but the selection, all of the view when the selection is on other screens
+  on_view = graphene_rect_intersection(&selection, &bounds, &visible);
+  if (!on_view) {
+    gtk_snapshot_append_color(snapshot, &dim, &bounds);
+  } else {
+    gtk_snapshot_append_color(snapshot,
+                              &dim,
+                              &GRAPHENE_RECT_INIT(0.0f, 0.0f, width, visible.origin.y));
+    gtk_snapshot_append_color(snapshot,
+                              &dim,
+                              &GRAPHENE_RECT_INIT(0.0f,
+                                                  visible.origin.y + visible.size.height,
+                                                  width,
+                                                  height - visible.origin.y - visible.size.height));
+    gtk_snapshot_append_color(snapshot,
+                              &dim,
+                              &GRAPHENE_RECT_INIT(0.0f, visible.origin.y, visible.origin.x, visible.size.height));
+    gtk_snapshot_append_color(snapshot,
+                              &dim,
+                              &GRAPHENE_RECT_INIT(visible.origin.x + visible.size.width,
+                                                  visible.origin.y,
+                                                  width - visible.origin.x - visible.size.width,
+                                                  visible.size.height));
+  }
 
-  //drawn just outside, so the line never covers what is being captured
+  //drawn just outside, so the line never covers what is being captured. the screens it runs over each draw
+  //their own part of it
   waytator_capture_view_snapshot_outline(snapshot,
                                          &GRAPHENE_RECT_INIT(selection.origin.x - 1.0f,
                                                              selection.origin.y - 1.0f,
                                                              selection.size.width + 2.0f,
                                                              selection.size.height + 2.0f),
                                          1.0f);
-  waytator_capture_view_snapshot_size_label(self, snapshot, &selection, width, height);
+  label = waytator_capture_area_label_output(overlay->shown, &area, overlay->end_x, overlay->end_y);
+  if (on_view && label >= 0 && g_ptr_array_index(overlay->shown, label) == self->output)
+    waytator_capture_view_snapshot_size_label(self, snapshot, &area, &visible, width, height);
 
-  if (self->overlay->magnifier && self->hovered)
-    waytator_capture_view_snapshot_magnifier(self, snapshot, &selection, width, height);
-  if (self->overlay->brake_view == self)
+  if (magnifier)
+    waytator_capture_view_snapshot_magnifier(self, snapshot, &selection, pointer_x, pointer_y, width, height);
+  if (overlay->brake_view == self || self->releasing)
     waytator_capture_view_snapshot_cursor(self, snapshot);
 }
 
@@ -905,12 +1069,22 @@ waytator_capture_view_set_selection_end(WaytatorCaptureView *self,
                                         double               x,
                                         double               y)
 {
-  self->end_x = CLAMP(x, 0.0, gtk_widget_get_width(GTK_WIDGET(self)));
-  self->end_y = CLAMP(y, 0.0, gtk_widget_get_height(GTK_WIDGET(self)));
+  WaytatorCaptureOverlay *overlay = self->overlay;
+
+  waytator_capture_view_to_desktop(self, x, y, &overlay->end_x, &overlay->end_y);
   //a touch drag moves no pointer, the magnifier follows the selection instead
-  self->pointer_x = self->end_x;
-  self->pointer_y = self->end_y;
-  gtk_widget_queue_draw(GTK_WIDGET(self));
+  self->pointer_x = overlay->end_x - self->output->x;
+  self->pointer_y = overlay->end_y - self->output->y;
+  waytator_capture_overlay_queue_draw(overlay);
+}
+
+//the selection was let go of without taking anything, too small or cancelled
+static void
+waytator_capture_overlay_drop_selection(WaytatorCaptureOverlay *overlay)
+{
+  overlay->drag_view = NULL;
+  waytator_capture_overlay_set_pills_visible(overlay, TRUE);
+  waytator_capture_overlay_queue_draw(overlay);
 }
 
 static void
@@ -919,9 +1093,12 @@ waytator_capture_view_drag_begin(GtkGestureDrag      *gesture,
                                  double               y,
                                  WaytatorCaptureView *self)
 {
+  WaytatorCaptureOverlay *overlay = self->overlay;
+
   (void) gesture;
 
-  if (self->overlay->mode != WAYTATOR_CAPTURE_AREA)
+  //one selection at a time, a finger on another screen while one is dragged is left out of it
+  if (overlay->mode != WAYTATOR_CAPTURE_AREA || overlay->drag_view != NULL)
     return;
 
   //the press comes with where braking began, it belongs to the drawn cursor
@@ -930,14 +1107,15 @@ waytator_capture_view_drag_begin(GtkGestureDrag      *gesture,
     y = self->pointer_y;
   }
 
-  self->selecting = TRUE;
-  self->start_x = CLAMP(x, 0.0, gtk_widget_get_width(GTK_WIDGET(self)));
-  self->start_y = CLAMP(y, 0.0, gtk_widget_get_height(GTK_WIDGET(self)));
+  overlay->drag_view = self;
+  waytator_capture_view_to_desktop(self, x, y, &overlay->start_x, &overlay->start_y);
   waytator_capture_view_set_selection_end(self, x, y);
   //the pill would otherwise sit on top of what is being selected
-  waytator_capture_overlay_set_pills_visible(self->overlay, FALSE);
+  waytator_capture_overlay_set_pills_visible(overlay, FALSE);
 }
 
+//the compositor keeps sending a drag to the screen it began on wherever the pointer goes, so the selection
+//follows it over the other screens from here
 static void
 waytator_capture_view_drag_update(GtkGestureDrag      *gesture,
                                   double               offset_x,
@@ -948,7 +1126,7 @@ waytator_capture_view_drag_update(GtkGestureDrag      *gesture,
   double start_y;
 
   //while braking the selection follows the drawn cursor, and until the pointer moves again after that
-  if (!self->selecting
+  if (self->overlay->drag_view != self
       || !gtk_gesture_drag_get_start_point(gesture, &start_x, &start_y)
       || waytator_capture_view_is_stale(self, start_x + offset_x, start_y + offset_y))
     return;
@@ -963,6 +1141,7 @@ waytator_capture_view_new_choice(WaytatorCaptureView *self,
                                  WaytatorCaptureMode  mode)
 {
   WaytatorRecordChoice *choice = g_new0(WaytatorRecordChoice, 1);
+  WaytatorCaptureArea area;
   graphene_rect_t selection;
 
   choice->mode = mode;
@@ -975,7 +1154,7 @@ waytator_capture_view_new_choice(WaytatorCaptureView *self,
   if (mode == WAYTATOR_CAPTURE_SCREEN) {
     choice->width = self->output->width;
     choice->height = self->output->height;
-  } else if (mode == WAYTATOR_CAPTURE_AREA && waytator_capture_view_get_selection(self, &selection)) {
+  } else if (mode == WAYTATOR_CAPTURE_AREA && waytator_capture_view_get_selection(self, &area, &selection)) {
     const int right = MIN((int) ceil(selection.origin.x + selection.size.width), self->output->width);
     const int bottom = MIN((int) ceil(selection.origin.y + selection.size.height), self->output->height);
 
@@ -994,59 +1173,61 @@ waytator_capture_view_drag_end(GtkGestureDrag      *gesture,
                                double               offset_y,
                                WaytatorCaptureView *self)
 {
+  WaytatorCaptureOverlay *overlay = self->overlay;
   g_autoptr(GdkTexture) texture = NULL;
-  int x;
-  int y;
-  int width;
-  int height;
+  WaytatorCaptureArea area;
 
-  if (self->overlay->mode == WAYTATOR_CAPTURE_SCREEN) {
-    if (self->overlay->record)
-      waytator_capture_overlay_finish_record(self->overlay,
-                                             waytator_capture_view_new_choice(self, WAYTATOR_CAPTURE_SCREEN));
+  if (overlay->mode == WAYTATOR_CAPTURE_SCREEN) {
+    if (overlay->record)
+      waytator_capture_overlay_finish_record(overlay, waytator_capture_view_new_choice(self, WAYTATOR_CAPTURE_SCREEN));
     else
-      waytator_capture_overlay_finish(self->overlay, self->texture);
+      waytator_capture_overlay_finish(overlay, self->texture);
     return;
   }
 
-  if (!self->selecting)
+  //a click on any of them takes the lot, the ones without a view are left out as nobody saw them
+  if (overlay->mode == WAYTATOR_CAPTURE_ALL) {
+    texture = waytator_capture_outputs_create_texture(overlay->shown);
+    //the overlay can only hand on a picture or none, so a missing one is said here
+    if (texture == NULL)
+      g_printerr("Could not take a screenshot: not enough memory for a picture of all screens\n");
+    waytator_capture_overlay_finish(overlay, texture);
+    return;
+  }
+
+  if (overlay->drag_view != self)
     return;
 
   waytator_capture_view_drag_update(gesture, offset_x, offset_y, self);
-  waytator_capture_view_get_selection_pixels(self, &x, &y, &width, &height);
 
-  if (fabs(self->end_x - self->start_x) < WAYTATOR_CAPTURE_MIN_SELECTION
-      || fabs(self->end_y - self->start_y) < WAYTATOR_CAPTURE_MIN_SELECTION) {
-    self->selecting = FALSE;
-    waytator_capture_overlay_set_pills_visible(self->overlay, TRUE);
-    gtk_widget_queue_draw(GTK_WIDGET(self));
+  if (fabs(overlay->end_x - overlay->start_x) < WAYTATOR_CAPTURE_MIN_SELECTION
+      || fabs(overlay->end_y - overlay->start_y) < WAYTATOR_CAPTURE_MIN_SELECTION
+      || !waytator_capture_overlay_get_area(overlay, &area)) {
+    waytator_capture_overlay_drop_selection(overlay);
     return;
   }
 
-  if (self->overlay->record) {
-    waytator_capture_overlay_finish_record(self->overlay,
-                                           waytator_capture_view_new_choice(self, WAYTATOR_CAPTURE_AREA));
+  if (overlay->record) {
+    waytator_capture_overlay_finish_record(overlay, waytator_capture_view_new_choice(self, WAYTATOR_CAPTURE_AREA));
     return;
   }
 
-  texture = waytator_capture_texture_new(self->output->surface, x, y, width, height);
-  waytator_capture_overlay_finish(self->overlay, texture);
+  texture = waytator_capture_area_create_texture(overlay->shown, &area);
+  if (texture == NULL)
+    g_printerr("Could not take a screenshot: not enough memory for a picture of the area\n");
+  waytator_capture_overlay_finish(overlay, texture);
 }
 
 static void
-waytator_capture_view_drag_cancelled(GtkGesture          *gesture,
+waytator_capture_view_drag_cancelled(GtkGestureDrag      *gesture,
                                      GdkEventSequence    *sequence,
                                      WaytatorCaptureView *self)
 {
   (void) gesture;
   (void) sequence;
 
-  if (!self->selecting)
-    return;
-
-  self->selecting = FALSE;
-  waytator_capture_overlay_set_pills_visible(self->overlay, TRUE);
-  gtk_widget_queue_draw(GTK_WIDGET(self));
+  if (self->overlay->drag_view == self)
+    waytator_capture_overlay_drop_selection(self->overlay);
 }
 
 static void
@@ -1083,9 +1264,19 @@ waytator_capture_view_pointer_moved(GtkEventControllerMotion *controller,
                                     double                    y,
                                     WaytatorCaptureView      *self)
 {
+  WaytatorCaptureOverlay *overlay = self->overlay;
+
   (void) controller;
 
-  if (waytator_capture_view_pointer_seen(self, x, y) && self->overlay->magnifier)
+  if (!waytator_capture_view_pointer_seen(self, x, y))
+    return;
+
+  if (overlay->brake_waiting)
+    waytator_capture_overlay_start_brake(overlay);
+
+  //without a drag the pointer is on this screen, and the magnifier with it. a drag redraws every screen as the
+  //selection follows the pointer, which takes the magnifier along wherever it is
+  if (overlay->magnifier && overlay->drag_view == NULL)
     gtk_widget_queue_draw(GTK_WIDGET(self));
 }
 
@@ -1105,6 +1296,7 @@ waytator_capture_view_dispose(GObject *object)
   WaytatorCaptureView *self = WAYTATOR_CAPTURE_VIEW(object);
 
   g_clear_object(&self->texture);
+  g_clear_pointer(&self->alone, g_ptr_array_unref);
 
   G_OBJECT_CLASS(waytator_capture_view_parent_class)->dispose(object);
 }
@@ -1158,9 +1350,9 @@ waytator_capture_overlay_mode_toggled(GtkToggleButton     *button,
   }
 
   waytator_capture_overlay_set_mode(view->overlay,
-                                    button == view->area_button
-                                      ? WAYTATOR_CAPTURE_AREA
-                                      : WAYTATOR_CAPTURE_SCREEN);
+                                    button == view->area_button  ? WAYTATOR_CAPTURE_AREA
+                                    : button == view->all_button ? WAYTATOR_CAPTURE_ALL
+                                                                 : WAYTATOR_CAPTURE_SCREEN);
 }
 
 //the bar's buttons never take the keyboard, keys belong to the overlay
@@ -1370,6 +1562,36 @@ waytator_capture_overlay_append_toggle(WaytatorCaptureView *view,
   waytator_capture_overlay_init_pill_button(button, tooltip);
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button), active);
   gtk_box_append(GTK_BOX(view->pill), button);
+  return button;
+}
+
+static void
+waytator_capture_overlay_switch_toggled(GtkToggleButton *button)
+{
+  const gboolean active = gtk_toggle_button_get_active(button);
+
+  gtk_button_set_icon_name(GTK_BUTTON(button), g_object_get_data(G_OBJECT(button), active ? "icon-on" : "icon-off"));
+}
+
+//a toggle for something the capture does or doesn't do, filled in when it does. off_icon, when there is one,
+//says it is off in the icon too, for one like the microphone whose plain icon reads as on either way
+static GtkWidget *
+waytator_capture_overlay_append_switch(WaytatorCaptureView *view,
+                                       const char          *icon_name,
+                                       const char          *off_icon_name,
+                                       const char          *tooltip,
+                                       gboolean             active)
+{
+  GtkWidget *button = waytator_capture_overlay_append_toggle(view, icon_name, tooltip, active);
+
+  gtk_widget_add_css_class(button, "capture-switch");
+  if (off_icon_name == NULL)
+    return button;
+
+  g_object_set_data(G_OBJECT(button), "icon-on", (gpointer) icon_name);
+  g_object_set_data(G_OBJECT(button), "icon-off", (gpointer) off_icon_name);
+  g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_switch_toggled), NULL);
+  waytator_capture_overlay_switch_toggled(GTK_TOGGLE_BUTTON(button));
   return button;
 }
 
@@ -1601,20 +1823,28 @@ waytator_capture_overlay_build_pill(WaytatorCaptureView *view)
   if (view->overlay->record) {
     view->window_button = waytator_capture_overlay_new_mode_button(view, modes, "Window");
     gtk_toggle_button_set_group(view->window_button, view->area_button);
+  } else {
+    //only shown with more than one screen, see waytator_capture_overlay_present
+    view->all_button = waytator_capture_overlay_new_mode_button(view, modes, "All");
+    gtk_widget_set_tooltip_text(GTK_WIDGET(view->all_button), "All screens");
+    gtk_toggle_button_set_group(view->all_button, view->area_button);
   }
   gtk_box_append(GTK_BOX(view->pill), GTK_WIDGET(modes));
   waytator_capture_overlay_append_separator(view);
 
-  button = waytator_capture_overlay_append_toggle(view,
+  button = waytator_capture_overlay_append_switch(view,
                                                   "waytator-magnifier-symbolic",
+                                                  NULL,
                                                   "Magnifier",
                                                   view->overlay->magnifier);
   g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_magnifier_toggled), view);
   view->magnifier_button = GTK_TOGGLE_BUTTON(button);
 
   if (view->overlay->offer_hide) {
-    button = waytator_capture_overlay_append_toggle(view,
+    //off, waytator is in the picture, which the open eye says
+    button = waytator_capture_overlay_append_switch(view,
                                                     "view-conceal-symbolic",
+                                                    "view-reveal-symbolic",
                                                     "Hide waytator",
                                                     view->overlay->hide_waytator);
     g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_hide_toggled), view->overlay);
@@ -1624,15 +1854,17 @@ waytator_capture_overlay_build_pill(WaytatorCaptureView *view)
   waytator_capture_overlay_append_separator(view);
 
   if (view->overlay->record) {
-    button = waytator_capture_overlay_append_toggle(view,
+    button = waytator_capture_overlay_append_switch(view,
                                                     "audio-volume-high-symbolic",
+                                                    "audio-volume-muted-symbolic",
                                                     "System sound",
                                                     view->overlay->system_sound);
     g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_sound_toggled), view);
     view->system_sound_button = GTK_TOGGLE_BUTTON(button);
 
-    button = waytator_capture_overlay_append_toggle(view,
+    button = waytator_capture_overlay_append_switch(view,
                                                     "audio-input-microphone-symbolic",
+                                                    "microphone-disabled-symbolic",
                                                     "Microphone",
                                                     view->overlay->microphone);
     g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_sound_toggled), view);
@@ -1682,8 +1914,10 @@ waytator_capture_overlay_key_released(GtkEventControllerKey  *controller,
   (void) keycode;
   (void) state;
 
-  if (keyval == GDK_KEY_Shift_L || keyval == GDK_KEY_Shift_R)
+  if (keyval == GDK_KEY_Shift_L || keyval == GDK_KEY_Shift_R) {
+    overlay->brake_waiting = FALSE;
     waytator_capture_overlay_stop_brake(overlay);
+  }
 }
 
 static gboolean
@@ -1738,6 +1972,8 @@ waytator_capture_overlay_add_window(WaytatorCaptureOverlay *overlay,
 
   view->overlay = overlay;
   view->output = output;
+  view->alone = g_ptr_array_new();
+  g_ptr_array_add(view->alone, output);
   view->texture = waytator_capture_output_create_texture(output);
   waytator_capture_overlay_build_pill(view);
 
@@ -1770,6 +2006,7 @@ waytator_capture_overlay_add_window(WaytatorCaptureOverlay *overlay,
 
   g_ptr_array_add(overlay->windows, window);
   g_ptr_array_add(overlay->views, view);
+  g_ptr_array_add(overlay->shown, output);
 }
 
 static WaytatorCaptureOverlay *
@@ -1786,6 +2023,7 @@ waytator_capture_overlay_new(GPtrArray                           *outputs,
   waytator_settings_load(&settings);
 
   overlay->outputs = outputs;
+  overlay->shown = g_ptr_array_new();
   overlay->windows = g_ptr_array_new();
   overlay->views = g_ptr_array_new();
   overlay->pill_style = waytator_capture_overlay_new_pill_style(&settings);
@@ -1818,6 +2056,16 @@ waytator_capture_overlay_present(WaytatorCaptureOverlay *overlay,
     waytator_capture_overlay_free(overlay);
     return FALSE;
   }
+
+  //all of one screen is that screen
+  for (guint i = 0; i < overlay->views->len; i++) {
+    WaytatorCaptureView *view = g_ptr_array_index(overlay->views, i);
+
+    if (view->all_button != NULL)
+      gtk_widget_set_visible(GTK_WIDGET(view->all_button), overlay->views->len > 1);
+  }
+  if (mode == WAYTATOR_CAPTURE_ALL && overlay->views->len < 2)
+    mode = WAYTATOR_CAPTURE_SCREEN;
 
   waytator_capture_overlay_set_mode(overlay, mode);
   if (overlay->record)

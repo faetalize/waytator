@@ -1,3 +1,8 @@
+/* what is picked or switched on in the floating controls: a tool, a size, Fit, a capture bar switch. one fill
+   everywhere, so on reads the same wherever it is */
+@define-color waytator_picked alpha(white, 0.26);
+@define-color waytator_picked_hover alpha(white, 0.32);
+
 .canvas-surface,
 .canvas-surface > picture,
 .canvas-surface > drawingarea,
@@ -83,6 +88,14 @@ window:drop(active) .drop-area {
   background: alpha(white, 0.08);
 }
 
+button.toggle.overlay-button:checked {
+  background: @waytator_picked;
+}
+
+button.toggle.overlay-button:checked:hover {
+  background: @waytator_picked_hover;
+}
+
 .overlay-readout menubutton > button {
   padding: 0 14px;
   min-height: 32px;
@@ -115,7 +128,6 @@ window:drop(active) .drop-area {
   padding: 4px;
 }
 
-.tool-group togglebutton.flat,
 .tool-group menubutton > button,
 .overlay-action-group button,
 .app-chrome-group button,
@@ -155,7 +167,7 @@ window:drop(active) .drop-area {
   margin: 0;
 }
 
-.tool-group togglebutton.flat:hover,
+.tool-group > button.toggle.flat:hover,
 .tool-group menubutton > button:hover,
 .overlay-action-group button:hover,
 .app-chrome-group button:hover,
@@ -165,14 +177,14 @@ window:drop(active) .drop-area {
 }
 
 .zoom-group button.selected-tool {
-  background: alpha(white, 0.16);
-  background-color: alpha(white, 0.16);
+  background: @waytator_picked;
+  background-color: @waytator_picked;
   background-image: none;
 }
 
 .zoom-group button.selected-tool:hover {
-  background: alpha(white, 0.16);
-  background-color: alpha(white, 0.16);
+  background: @waytator_picked_hover;
+  background-color: @waytator_picked_hover;
   background-image: none;
 }
 
@@ -195,27 +207,17 @@ window:drop(active) .drop-area {
   animation: icon-spin 0.8s linear infinite;
 }
 
-.tool-group togglebutton.flat:checked {
-  background: alpha(white, 0.16);
-  background-color: alpha(white, 0.16);
-  background-image: none;
-}
-
-.tool-group togglebutton.flat:checked:hover {
-  background: alpha(white, 0.16);
-  background-color: alpha(white, 0.16);
-  background-image: none;
-}
-
+.tool-group > button.toggle.flat:checked,
 .tool-group menubutton.selected-tool > button {
-  background: alpha(white, 0.16);
-  background-color: alpha(white, 0.16);
+  background: @waytator_picked;
+  background-color: @waytator_picked;
   background-image: none;
 }
 
+.tool-group > button.toggle.flat:checked:hover,
 .tool-group menubutton.selected-tool > button:hover {
-  background: alpha(white, 0.16);
-  background-color: alpha(white, 0.16);
+  background: @waytator_picked_hover;
+  background-color: @waytator_picked_hover;
   background-image: none;
 }
 
@@ -226,6 +228,7 @@ window:drop(active) .drop-area {
   -gtk-icon-size: 16px;
 }
 
+/* drawn by WaytatorKeyHint, see waytator-key-hint.c */
 .tool-shortcut-hint {
   margin: 0 -3px -4px 0;
   font-size: 8px;
@@ -273,7 +276,12 @@ window:drop(active) .drop-area {
 .size-presets button.selected-size,
 .size-readout > button:checked {
   color: white;
-  background: alpha(white, 0.16);
+  background: @waytator_picked;
+}
+
+.size-presets button.selected-size:hover,
+.size-readout > button:checked:hover {
+  background: @waytator_picked_hover;
 }
 
 .size-value {
@@ -313,8 +321,23 @@ window:drop(active) .drop-area {
   margin: 0;
 }
 
+/* the shapes in their popover. like a tool, there is room around the icon for the shortcut letter in the corner */
 .shape-choice {
-  padding: 0;
+  padding: 4px;
+}
+
+/* a popover has the theme's own colours, so what is picked there is filled with the text colour, as bright as
+   @waytator_picked is in the floating controls */
+popover button.toggle.flat.shape-choice:hover {
+  background: alpha(currentColor, 0.08);
+}
+
+popover button.toggle.flat.shape-choice:checked {
+  background: alpha(currentColor, 0.22);
+}
+
+popover button.toggle.flat.shape-choice:checked:hover {
+  background: alpha(currentColor, 0.28);
 }
 
 .save-popover button {
@@ -443,7 +466,7 @@ window:drop(active) .drop-area {
   box-shadow: 0 10px 32px alpha(black, 0.18);
 }
 
-.capture-pill togglebutton.flat {
+.capture-pill button.toggle.flat {
   min-height: 32px;
   padding: 0 12px;
   border-radius: 10px;
@@ -454,15 +477,19 @@ window:drop(active) .drop-area {
   box-shadow: none;
 }
 
-.capture-pill togglebutton.flat:hover {
+.capture-pill button.toggle.flat:hover {
   background: alpha(white, 0.08);
 }
 
-.capture-pill togglebutton.flat:checked,
-.capture-pill togglebutton.flat:checked:hover {
-  background: alpha(white, 0.16);
-  background-color: alpha(white, 0.16);
+.capture-pill button.toggle.flat:checked {
+  background: @waytator_picked;
+  background-color: @waytator_picked;
   background-image: none;
+}
+
+.capture-pill button.toggle.flat:checked:hover {
+  background: @waytator_picked_hover;
+  background-color: @waytator_picked_hover;
 }
 
 .capture-pill button.capture-delay-choice {
@@ -481,9 +508,30 @@ window:drop(active) .drop-area {
   background: alpha(white, 0.08);
 }
 
+/* a switch that is on is filled like anything picked and one that is off is dimmed, so either reads at a glance
+   over whatever screen is behind the bar. the picked delay is the same kind of choice */
+.capture-pill button.toggle.flat.capture-switch,
+.capture-pill button.capture-delay-choice {
+  color: alpha(white, 0.6);
+}
+
+.capture-pill button.toggle.flat.capture-switch:hover,
+.capture-pill button.capture-delay-choice:hover {
+  color: white;
+}
+
+.capture-pill button.toggle.flat.capture-switch:checked,
 .capture-pill button.capture-delay-choice.capture-delay-picked {
-  background: alpha(white, 0.16);
-  background-color: alpha(white, 0.16);
+  color: white;
+  background: @waytator_picked;
+  background-color: @waytator_picked;
+  background-image: none;
+}
+
+.capture-pill button.toggle.flat.capture-switch:checked:hover,
+.capture-pill button.capture-delay-choice.capture-delay-picked:hover {
+  background: @waytator_picked_hover;
+  background-color: @waytator_picked_hover;
 }
 
 /* the delay button of a recording says which delay it has */
@@ -517,7 +565,7 @@ window:drop(active) .drop-area {
   background: alpha(white, 0.08);
 }
 
-.capture-pill togglebutton.flat.image-button {
+.capture-pill button.toggle.flat.image-button {
   min-width: 32px;
   padding: 0;
 }
@@ -541,15 +589,15 @@ window:drop(active) .drop-area {
 }
 
 /* the highlight of the picked one is drawn by the switch itself, so it can slide across */
-.capture-pill .capture-modes togglebutton.flat {
+.capture-pill .capture-modes button.toggle.flat {
   min-height: 28px;
   border-radius: 9px;
   color: alpha(white, 0.65);
   transition: color 200ms ease-out;
 }
 
-.capture-pill .capture-modes togglebutton.flat:checked,
-.capture-pill .capture-modes togglebutton.flat:checked:hover {
+.capture-pill .capture-modes button.toggle.flat:checked,
+.capture-pill .capture-modes button.toggle.flat:checked:hover {
   color: white;
   background: transparent;
   background-color: transparent;
@@ -594,7 +642,7 @@ window:drop(active) .drop-area {
   background: alpha(#e5484d, 0.18);
 }
 
-.capture-pill togglebutton.flat.recording-mute:checked {
+.capture-pill button.toggle.flat.recording-mute:checked {
   color: #ff8a8e;
 }
 
@@ -653,7 +701,7 @@ window:drop(active) .drop-area {
 
 .zoom-group button.zoom-drawer-toggle:checked {
   color: white;
-  background: alpha(white, 0.16);
+  background: @waytator_picked;
 }
 
 .zoom-row {
@@ -681,7 +729,11 @@ popover .zoom-row button:hover {
 }
 
 popover .zoom-row button.selected-tool {
-  background: alpha(currentColor, 0.14);
+  background: alpha(currentColor, 0.22);
+}
+
+popover .zoom-row button.selected-tool:hover {
+  background: alpha(currentColor, 0.28);
 }
 
 /* the zoom level over the image while zooming, when zoom has folded into the main menu */
@@ -698,8 +750,8 @@ videotimeline > accent {
   color: @accent_bg_color;
 }
 
-/* the video editor's controls, in the same pills as the image tools. kept to the video editor, the image
-   tools have their own look for the one that is picked */
+/* the video editor's controls, in the same pills as the image tools and picked the same way. kept to the video
+   editor, the image tools size their buttons themselves */
 .video-editor button.flat {
   min-width: 32px;
   min-height: 32px;
@@ -714,9 +766,12 @@ videotimeline > accent {
   background: alpha(white, 0.08);
 }
 
-.video-editor button.flat:checked,
+.video-editor button.flat:checked {
+  background: @waytator_picked;
+}
+
 .video-editor button.flat:checked:hover {
-  background: alpha(white, 0.16);
+  background: @waytator_picked_hover;
 }
 
 .video-editor button.flat:disabled,

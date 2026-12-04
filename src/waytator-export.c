@@ -378,3 +378,43 @@ waytator_export_run_task(GTask        *task,
 
   g_task_return_boolean(task, TRUE);
 }
+
+GBytes *
+waytator_export_encode_png(GdkTexture *texture)
+{
+  g_autoptr(GdkTextureDownloader) downloader = gdk_texture_downloader_new(texture);
+  g_autoptr(GdkPixbuf) pixbuf = NULL;
+  g_autoptr(GBytes) bytes = NULL;
+  const int width = gdk_texture_get_width(texture);
+  const int height = gdk_texture_get_height(texture);
+  const gsize n_pixels = (gsize) width * height;
+  guchar *pixels = g_malloc(n_pixels * 4);
+  gboolean opaque = TRUE;
+  char *buffer = NULL;
+  gsize length = 0;
+
+  //straight alpha, which is what png keeps
+  gdk_texture_downloader_set_format(downloader, GDK_MEMORY_R8G8B8A8);
+  gdk_texture_downloader_download_into(downloader, pixels, (gsize) width * 4);
+
+  for (gsize i = 0; i < n_pixels && opaque; i++)
+    opaque = pixels[i * 4 + 3] == 0xff;
+
+  //a capture is opaque except where screens of different sizes leave a gap, and an alpha channel it has no use
+  //for only makes the file bigger. the pixels are packed down in place, each one moves to before where it was
+  if (opaque) {
+    for (gsize i = 0; i < n_pixels; i++) {
+      pixels[i * 3] = pixels[i * 4];
+      pixels[i * 3 + 1] = pixels[i * 4 + 1];
+      pixels[i * 3 + 2] = pixels[i * 4 + 2];
+    }
+  }
+
+  bytes = g_bytes_new_take(pixels, n_pixels * (opaque ? 3 : 4));
+  pixbuf = gdk_pixbuf_new_from_bytes(bytes, GDK_COLORSPACE_RGB, !opaque, 8, width, height, width * (opaque ? 3 : 4));
+
+  if (!gdk_pixbuf_save_to_buffer(pixbuf, &buffer, &length, "png", NULL, "compression", WAYTATOR_PNG_COMPRESSION, NULL))
+    return gdk_texture_save_to_png_bytes(texture);
+
+  return g_bytes_new_take(buffer, length);
+}

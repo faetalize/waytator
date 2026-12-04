@@ -73,6 +73,16 @@ test_choice_list = executable(
 )
 test('choice-list', test_choice_list)
 
+#the key in a tool's corner, drawn whole inside the window's rounded corners, on a Broadway display of the test's own
+test_key_hint = executable(
+  'test-key-hint',
+  'test-key-hint.c',
+  files('../src/waytator-key-hint.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep, gtk_dep, m_dep],
+)
+test('key-hint', test_key_hint)
+
 #what a drop or Ctrl+V opens, read from a real clipboard on a Broadway display of the test's own
 test_incoming = executable(
   'test-incoming',
@@ -348,6 +358,16 @@ test_select = executable(
   dependencies: [gtk_dep, adw_dep, m_dep],
 )
 test('select', test_select)
+
+#what a selection over the frozen screens takes in, on one screen and across several
+test_capture_area = executable(
+  'test-capture-area',
+  'test-capture-area.c',
+  files('../src/waytator-capture-area.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('capture-area', test_capture_area)
 
 #crops, turns and flips of an image with strokes on it, drawn offscreen and compared
 test_transform = executable(

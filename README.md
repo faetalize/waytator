@@ -234,10 +234,11 @@ waytator can take the screenshot itself and open it for annotating straight away
 ```bash
 waytator --screenshot               # select an area of the screen
 waytator --screenshot screen        # screenshot a whole screen
+waytator --screenshot all           # screenshot every screen in one picture
 waytator --screenshot --notify      # show a notification that lets you edit the screenshot, optionally copying/saving it
 ```
 
-While you pick what to screenshot, the bar on screen switches between area and screen, waits a few seconds first, and turns on a magnifier for pixel-exact selections. Hold `Shift` to slow the cursor down. `Esc` or a right click cancels. The app itself has the same Screenshot and Record buttons.
+While you pick what to screenshot, the bar on screen switches between area, screen and, with more than one screen, all of them. It also waits a few seconds first and turns on a magnifier for pixel-exact selections. An area can run across screens. Hold `Shift` to slow the cursor down. `Esc` or a right click cancels. The app itself has the same Screenshot and Record buttons.
 
 Screenshots are saved to your Screenshots folder and copied to the clipboard. Both can be changed in Preferences.
 

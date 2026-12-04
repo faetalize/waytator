@@ -2,6 +2,7 @@
 
 #include <math.h>
 
+#include "waytator-key-hint.h"
 #include "waytator-stroke.h"
 #include "waytator-window-test-report.h"
 
@@ -634,7 +635,7 @@ waytator_window_update_tool_shortcut_hints(WaytatorWindow *self)
 
     //the corner only has room for a bare key
     if (label != NULL && g_utf8_strlen(label, -1) <= 2)
-      gtk_label_set_text(GTK_LABEL(self->tool_shortcut_hints[tool]), label);
+      waytator_key_hint_set_text(self->tool_shortcut_hints[tool], label);
     gtk_widget_set_visible(self->tool_shortcut_hints[tool],
                            label != NULL && g_utf8_strlen(label, -1) <= 2);
     gtk_widget_set_tooltip_text(GTK_WIDGET(waytator_window_tool_button(self, tool)),
@@ -649,14 +650,13 @@ waytator_window_setup_tool_shortcut_hints(WaytatorWindow *self)
     GtkButton *button = GTK_BUTTON(waytator_window_tool_button(self, tool));
     GtkWidget *overlay = gtk_overlay_new();
     GtkWidget *icon = gtk_button_get_child(button);
-    GtkWidget *hint = gtk_label_new(NULL);
+    GtkWidget *hint = waytator_key_hint_new();
 
     //move the icon under the overlay so the key can sit on top of it
     g_object_ref(icon);
     gtk_button_set_child(button, NULL);
     gtk_overlay_set_child(GTK_OVERLAY(overlay), icon);
     g_object_unref(icon);
-    gtk_widget_add_css_class(hint, "tool-shortcut-hint");
     gtk_widget_set_halign(hint, GTK_ALIGN_END);
     gtk_widget_set_valign(hint, GTK_ALIGN_END);
     gtk_widget_set_can_target(hint, FALSE);
