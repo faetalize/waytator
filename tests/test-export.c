@@ -140,6 +140,57 @@ test_path_known_extension(void)
   g_assert_null(jpeg);
 }
 
+//two pixels in cairo's premultiplied layout, opaque red and then the one given
+static GdkTexture *
+waytator_test_capture(guint32 second)
+{
+  const guint32 pixels[2] = { 0xffff0000u, second };
+  g_autoptr(GBytes) bytes = g_bytes_new(pixels, sizeof pixels);
+
+  return gdk_memory_texture_new(2, 1, GDK_MEMORY_DEFAULT, bytes, sizeof pixels);
+}
+
+static GdkPixbuf *
+waytator_test_decode_png(GBytes *png)
+{
+  g_autoptr(GdkPixbufLoader) loader = gdk_pixbuf_loader_new_with_type("png", NULL);
+  g_autoptr(GError) error = NULL;
+
+  g_assert_true(gdk_pixbuf_loader_write_bytes(loader, png, &error));
+  g_assert_true(gdk_pixbuf_loader_close(loader, &error));
+  g_assert_no_error(error);
+  return g_object_ref(gdk_pixbuf_loader_get_pixbuf(loader));
+}
+
+//screens of different sizes stitched together leave a part on no screen, which stays see-through
+static void
+test_capture_png_keeps_transparency(void)
+{
+  g_autoptr(GdkTexture) texture = waytator_test_capture(0x00000000u);
+  g_autoptr(GBytes) png = waytator_export_encode_png(texture);
+  g_autoptr(GdkPixbuf) pixbuf = waytator_test_decode_png(png);
+  const guchar *pixels = gdk_pixbuf_read_pixels(pixbuf);
+
+  g_assert_true(gdk_pixbuf_get_has_alpha(pixbuf));
+  g_assert_cmpuint(pixels[0], ==, 0xff);
+  g_assert_cmpuint(pixels[3], ==, 0xff);
+  g_assert_cmpuint(pixels[7], ==, 0x00);
+}
+
+//one that is opaque all over leaves the alpha channel out, which only makes the file bigger
+static void
+test_capture_png_opaque_has_no_alpha(void)
+{
+  g_autoptr(GdkTexture) texture = waytator_test_capture(0xff00ff00u);
+  g_autoptr(GBytes) png = waytator_export_encode_png(texture);
+  g_autoptr(GdkPixbuf) pixbuf = waytator_test_decode_png(png);
+  const guchar *pixels = gdk_pixbuf_read_pixels(pixbuf);
+
+  g_assert_false(gdk_pixbuf_get_has_alpha(pixbuf));
+  g_assert_cmpuint(pixels[0], ==, 0xff);
+  g_assert_cmpuint(pixels[4], ==, 0xff);
+}
+
 int
 main(int   argc,
      char *argv[])
@@ -150,5 +201,7 @@ main(int   argc,
   g_test_add_func("/export/path-unknown-extension", test_path_unknown_extension);
   g_test_add_func("/export/path-without-extension", test_path_without_extension);
   g_test_add_func("/export/path-known-extension", test_path_known_extension);
+  g_test_add_func("/export/capture-png-keeps-transparency", test_capture_png_keeps_transparency);
+  g_test_add_func("/export/capture-png-opaque-has-no-alpha", test_capture_png_opaque_has_no_alpha);
   return g_test_run();
 }

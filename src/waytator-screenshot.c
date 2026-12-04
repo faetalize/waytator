@@ -265,34 +265,6 @@ waytator_screenshot_write_file(const char *save_dir,
   return g_steal_pointer(&file);
 }
 
-//encoding a whole screen takes long enough to notice, so this runs off the main thread
-static GBytes *
-waytator_screenshot_encode_png(GdkTexture *texture)
-{
-  g_autoptr(GdkTextureDownloader) downloader = gdk_texture_downloader_new(texture);
-  g_autoptr(GBytes) pixels = NULL;
-  g_autoptr(GdkPixbuf) pixbuf = NULL;
-  char *buffer = NULL;
-  gsize length = 0;
-  gsize stride = 0;
-
-  //a screenshot is opaque, so there is no alpha to keep
-  gdk_texture_downloader_set_format(downloader, GDK_MEMORY_R8G8B8);
-  pixels = gdk_texture_downloader_download_bytes(downloader, &stride);
-  pixbuf = gdk_pixbuf_new_from_bytes(pixels,
-                                     GDK_COLORSPACE_RGB,
-                                     FALSE,
-                                     8,
-                                     gdk_texture_get_width(texture),
-                                     gdk_texture_get_height(texture),
-                                     stride);
-
-  if (!gdk_pixbuf_save_to_buffer(pixbuf, &buffer, &length, "png", NULL, "compression", WAYTATOR_PNG_COMPRESSION, NULL))
-    return gdk_texture_save_to_png_bytes(texture);
-
-  return g_bytes_new_take(buffer, length);
-}
-
 //a capture on its way to the folder and the clipboard
 typedef struct {
   GdkTexture *texture;
@@ -340,7 +312,7 @@ waytator_screenshot_store_thread(GTask        *task,
   (void) source_object;
   (void) cancellable;
 
-  store->png = waytator_screenshot_encode_png(store->texture);
+  store->png = waytator_export_encode_png(store->texture);
   if (*store->save_dir != '\0') {
     store->file = waytator_screenshot_write_file(store->save_dir, store->name, store->png, &error);
     if (store->file == NULL)
