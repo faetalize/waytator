@@ -1,7 +1,8 @@
-//the key in the corner of a tool's button, drawn whole inside the window's rounded corners. GTK cuts small text
-//inside a rounded clip down to the glyphs' measured bounds, which at 8 px is two rows short of what it draws, so
-//a T lost its bar. shown on a Broadway display of the test's own, so nothing appears on anyone's screen. skips
-//where gtk4-broadwayd isn't installed, and fails where it is but doesn't come up
+//the key in the corner of a tool's button, drawn whole inside the window's rounded corners. GTK's cairo renderer
+//cuts small text inside a rounded clip down to the glyphs' measured bounds, which at 8 px is two rows short of
+//what it draws, so a T lost its bar. the GL and Vulkan renderers draw that bar faint instead, which this can't
+//check without a GPU. shown on a Broadway display of the test's own, so nothing appears on anyone's screen.
+//skips where gtk4-broadwayd isn't installed, and fails where it is but doesn't come up
 #include <gio/gunixsocketaddress.h>
 #include <glib/gstdio.h>
 #include <signal.h>

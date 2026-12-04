@@ -2,9 +2,9 @@
 
 #include <math.h>
 
-//drawn into a picture of its own rather than as text: GTK cuts small text inside a rounded clip, the window's
-//corners, down to the glyphs' measured bounds, and at the hint's size the glyphs come out taller than that, so
-//a T lost its bar. a picture is drawn exactly as big as it is
+//drawn into a picture of its own rather than as text, as GTK loses the top strokes of text this small: its GL
+//and Vulkan renderers draw them faint, and its cairo one cuts them off inside a rounded clip such as the window's
+//corners, so a T read as an I. Pango draws the picture whole, and GTK draws a picture as it is
 G_DECLARE_FINAL_TYPE(WaytatorKeyHint, waytator_key_hint, WAYTATOR, KEY_HINT, GtkWidget)
 
 struct _WaytatorKeyHint {
