@@ -102,6 +102,8 @@ typedef struct {
   struct spa_hook stream_listener;
   struct spa_source *timer;
   GArray *modifiers;
+  //the layouts the stream offered when it left the pick to this side, under mutex
+  GArray *offered;
   int width;
   int height;
   int square_x;

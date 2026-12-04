@@ -131,26 +131,14 @@ waytator_record_stream_shared_unref(WaytatorRecordStreamShared *shared)
 }
 
 //a layout with more than one plane for one picture keeps compression or a clear colour next to the pixels.
-//the importer the encoder goes through only reads the pixels, so those come out wrong with no error to say so,
-//as the green of Intel's compressed layouts. what the driver can't be asked about is left on offer
+//the import the encoder goes through reads only the pixels, so those come out garbled with no error to say
+//so, as Intel's compressed layouts do. a layout gbm can't say anything about stays on offer
 static gboolean
 waytator_record_stream_layout_is_plain(struct gbm_device *gbm,
                                        guint32            fourcc,
                                        guint64            modifier)
 {
-  struct gbm_bo *bo;
-  int planes;
-
-  if (gbm == NULL || modifier == DRM_FORMAT_MOD_LINEAR)
-    return TRUE;
-
-  bo = gbm_bo_create_with_modifiers(gbm, 256, 256, fourcc, &modifier, 1);
-  if (bo == NULL)
-    return TRUE;
-
-  planes = gbm_bo_get_plane_count(bo);
-  gbm_bo_destroy(bo);
-  return planes <= 1;
+  return gbm == NULL || gbm_device_get_format_modifier_plane_count(gbm, fourcc, modifier) <= 1;
 }
 
 static void
