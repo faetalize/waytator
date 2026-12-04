@@ -1511,6 +1511,36 @@ waytator_capture_overlay_append_toggle(WaytatorCaptureView *view,
 }
 
 static void
+waytator_capture_overlay_switch_toggled(GtkToggleButton *button)
+{
+  const gboolean active = gtk_toggle_button_get_active(button);
+
+  gtk_button_set_icon_name(GTK_BUTTON(button), g_object_get_data(G_OBJECT(button), active ? "icon-on" : "icon-off"));
+}
+
+//a toggle for something the capture does or doesn't do, filled in when it does. off_icon, when there is one,
+//says it is off in the icon too, for one like the microphone whose plain icon reads as on either way
+static GtkWidget *
+waytator_capture_overlay_append_switch(WaytatorCaptureView *view,
+                                       const char          *icon_name,
+                                       const char          *off_icon_name,
+                                       const char          *tooltip,
+                                       gboolean             active)
+{
+  GtkWidget *button = waytator_capture_overlay_append_toggle(view, icon_name, tooltip, active);
+
+  gtk_widget_add_css_class(button, "capture-switch");
+  if (off_icon_name == NULL)
+    return button;
+
+  g_object_set_data(G_OBJECT(button), "icon-on", (gpointer) icon_name);
+  g_object_set_data(G_OBJECT(button), "icon-off", (gpointer) off_icon_name);
+  g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_switch_toggled), NULL);
+  waytator_capture_overlay_switch_toggled(GTK_TOGGLE_BUTTON(button));
+  return button;
+}
+
+static void
 waytator_capture_overlay_append_separator(WaytatorCaptureView *view)
 {
   GtkWidget *separator = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
@@ -1747,16 +1777,19 @@ waytator_capture_overlay_build_pill(WaytatorCaptureView *view)
   gtk_box_append(GTK_BOX(view->pill), GTK_WIDGET(modes));
   waytator_capture_overlay_append_separator(view);
 
-  button = waytator_capture_overlay_append_toggle(view,
+  button = waytator_capture_overlay_append_switch(view,
                                                   "waytator-magnifier-symbolic",
+                                                  NULL,
                                                   "Magnifier",
                                                   view->overlay->magnifier);
   g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_magnifier_toggled), view);
   view->magnifier_button = GTK_TOGGLE_BUTTON(button);
 
   if (view->overlay->offer_hide) {
-    button = waytator_capture_overlay_append_toggle(view,
+    //off, waytator is in the picture, which the open eye says
+    button = waytator_capture_overlay_append_switch(view,
                                                     "view-conceal-symbolic",
+                                                    "view-reveal-symbolic",
                                                     "Hide waytator",
                                                     view->overlay->hide_waytator);
     g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_hide_toggled), view->overlay);
@@ -1766,15 +1799,17 @@ waytator_capture_overlay_build_pill(WaytatorCaptureView *view)
   waytator_capture_overlay_append_separator(view);
 
   if (view->overlay->record) {
-    button = waytator_capture_overlay_append_toggle(view,
+    button = waytator_capture_overlay_append_switch(view,
                                                     "audio-volume-high-symbolic",
+                                                    "audio-volume-muted-symbolic",
                                                     "System sound",
                                                     view->overlay->system_sound);
     g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_sound_toggled), view);
     view->system_sound_button = GTK_TOGGLE_BUTTON(button);
 
-    button = waytator_capture_overlay_append_toggle(view,
+    button = waytator_capture_overlay_append_switch(view,
                                                     "audio-input-microphone-symbolic",
+                                                    "microphone-disabled-symbolic",
                                                     "Microphone",
                                                     view->overlay->microphone);
     g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_sound_toggled), view);

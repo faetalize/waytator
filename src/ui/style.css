@@ -443,7 +443,7 @@ window:drop(active) .drop-area {
   box-shadow: 0 10px 32px alpha(black, 0.18);
 }
 
-.capture-pill togglebutton.flat {
+.capture-pill button.toggle.flat {
   min-height: 32px;
   padding: 0 12px;
   border-radius: 10px;
@@ -454,12 +454,12 @@ window:drop(active) .drop-area {
   box-shadow: none;
 }
 
-.capture-pill togglebutton.flat:hover {
+.capture-pill button.toggle.flat:hover {
   background: alpha(white, 0.08);
 }
 
-.capture-pill togglebutton.flat:checked,
-.capture-pill togglebutton.flat:checked:hover {
+.capture-pill button.toggle.flat:checked,
+.capture-pill button.toggle.flat:checked:hover {
   background: alpha(white, 0.16);
   background-color: alpha(white, 0.16);
   background-image: none;
@@ -481,9 +481,31 @@ window:drop(active) .drop-area {
   background: alpha(white, 0.08);
 }
 
+/* a switch that is on is filled with the accent colour and one that is off is dimmed, so either reads at a
+   glance over whatever screen is behind the bar. the picked delay is the same kind of choice */
+.capture-pill button.toggle.flat.capture-switch,
+.capture-pill button.capture-delay-choice {
+  color: alpha(white, 0.6);
+}
+
+.capture-pill button.toggle.flat.capture-switch:hover,
+.capture-pill button.capture-delay-choice:hover {
+  color: white;
+}
+
+.capture-pill button.toggle.flat.capture-switch:checked,
 .capture-pill button.capture-delay-choice.capture-delay-picked {
-  background: alpha(white, 0.16);
-  background-color: alpha(white, 0.16);
+  color: var(--accent-fg-color);
+  background: var(--accent-bg-color);
+  background-color: var(--accent-bg-color);
+  background-image: none;
+}
+
+.capture-pill button.toggle.flat.capture-switch:checked:hover,
+.capture-pill button.capture-delay-choice.capture-delay-picked:hover {
+  color: var(--accent-fg-color);
+  background: color-mix(in srgb, var(--accent-bg-color) 88%, white);
+  background-color: color-mix(in srgb, var(--accent-bg-color) 88%, white);
 }
 
 /* the delay button of a recording says which delay it has */
@@ -517,7 +539,7 @@ window:drop(active) .drop-area {
   background: alpha(white, 0.08);
 }
 
-.capture-pill togglebutton.flat.image-button {
+.capture-pill button.toggle.flat.image-button {
   min-width: 32px;
   padding: 0;
 }
@@ -541,15 +563,15 @@ window:drop(active) .drop-area {
 }
 
 /* the highlight of the picked one is drawn by the switch itself, so it can slide across */
-.capture-pill .capture-modes togglebutton.flat {
+.capture-pill .capture-modes button.toggle.flat {
   min-height: 28px;
   border-radius: 9px;
   color: alpha(white, 0.65);
   transition: color 200ms ease-out;
 }
 
-.capture-pill .capture-modes togglebutton.flat:checked,
-.capture-pill .capture-modes togglebutton.flat:checked:hover {
+.capture-pill .capture-modes button.toggle.flat:checked,
+.capture-pill .capture-modes button.toggle.flat:checked:hover {
   color: white;
   background: transparent;
   background-color: transparent;
@@ -594,7 +616,7 @@ window:drop(active) .drop-area {
   background: alpha(#e5484d, 0.18);
 }
 
-.capture-pill togglebutton.flat.recording-mute:checked {
+.capture-pill button.toggle.flat.recording-mute:checked {
   color: #ff8a8e;
 }
 
