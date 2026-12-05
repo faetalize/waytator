@@ -63,6 +63,7 @@ waytator_window_sync_video_state(WaytatorWindow *self)
   gtk_widget_set_visible(self->bottom_bar, FALSE);
   gtk_widget_set_visible(self->history_actions, TRUE);
   gtk_widget_set_visible(self->document_actions, TRUE);
+  gtk_widget_set_visible(GTK_WIDGET(self->delete_button), FALSE);
   gtk_label_set_text(self->file_label, name != NULL ? name : "");
   gtk_widget_set_sensitive(GTK_WIDGET(self->file_button), file != NULL);
   gtk_widget_action_set_enabled(GTK_WIDGET(self), "win.open-current-file", file != NULL);

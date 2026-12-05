@@ -4301,6 +4301,25 @@ waytator_window_clear_image(WaytatorWindow *self)
 }
 
 static void
+waytator_window_delete_clicked(GtkButton *button,
+                               gpointer   user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+
+  (void) button;
+
+  if (self->texture == NULL || waytator_window_is_video(self))
+    return;
+
+  if (self->current_file != NULL)
+    g_file_delete(self->current_file, NULL, NULL);
+  if (self->adopt_file != NULL)
+    g_file_delete(self->adopt_file, NULL, NULL);
+  waytator_window_clear_image(self);
+  gtk_window_close(GTK_WINDOW(self));
+}
+
+static void
 waytator_window_set_image(WaytatorWindow *self,
                           GdkTexture     *texture,
                           GFile          *file,
@@ -5691,6 +5710,7 @@ waytator_window_bind_template_children(GtkWidgetClass *widget_class)
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, save_working_icon);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, save_success_icon);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, copy_button);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, delete_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, copy_keep_open_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, app_menu_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, end_window_controls);
@@ -6279,6 +6299,7 @@ waytator_window_init(WaytatorWindow *self)
   waytator_window_setup_signals(self);
   waytator_window_setup_chrome_layout(self);
   g_signal_connect(self->copy_button, "clicked", G_CALLBACK(waytator_window_copy_clicked), self);
+  g_signal_connect(self->delete_button, "clicked", G_CALLBACK(waytator_window_delete_clicked), self);
   g_signal_connect(self->save_as_button, "clicked", G_CALLBACK(waytator_window_save_as_clicked), self);
   g_signal_connect(self->copy_keep_open_button, "clicked", G_CALLBACK(waytator_window_copy_keep_open_clicked), self);
   waytator_window_update_copy_controls(self);

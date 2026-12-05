@@ -62,6 +62,49 @@ test_tool_change_calls_off_the_stroke(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//Delete removes the file the window is showing and the picture it holds, then closes, edits or not
+static void
+test_delete_removes_file_and_closes(void)
+{
+  g_autoptr(GBytes) pixels = g_bytes_new_take(g_malloc0(16 * 16 * 4), 16 * 16 * 4);
+  g_autoptr(GdkTexture) texture = gdk_memory_texture_new(16, 16, GDK_MEMORY_DEFAULT, pixels, 16 * 4);
+  g_autofree char *folder = g_dir_make_tmp("waytator-delete-XXXXXX", NULL);
+  g_autofree char *path = g_build_filename(folder, "shot.png", NULL);
+  g_autofree char *other_path = g_build_filename(folder, "other.png", NULL);
+  g_autoptr(GFile) file = g_file_new_for_path(path);
+  g_autoptr(GError) error = NULL;
+  WaytatorWindow *window;
+  const GdkRGBA red = { 1.0, 0.0, 0.0, 1.0 };
+  WaytatorStroke *stroke;
+
+  g_assert_nonnull(folder);
+  g_assert_true(gdk_texture_save_to_png(texture, path));
+  g_assert_true(gdk_texture_save_to_png(texture, other_path));
+  window = waytator_window_new(test_app);
+  g_assert_true(waytator_window_open_file(window, file, &error));
+  g_assert_no_error(error);
+  g_assert_true(gtk_widget_get_sensitive(GTK_WIDGET(window->delete_button)));
+  g_assert_cmpstr(gtk_button_get_icon_name(window->delete_button), ==, "user-trash-symbolic");
+  g_assert_true(gtk_widget_get_next_sibling(GTK_WIDGET(window->copy_button)) == GTK_WIDGET(window->delete_button));
+
+  stroke = waytator_stroke_new(WAYTATOR_TOOL_BRUSH, 4.0, &red, &red, 0);
+  waytator_stroke_add_point(stroke, 1.0, 1.0);
+  g_ptr_array_add(waytator_window_strokes(window), stroke);
+
+  gtk_window_present(GTK_WINDOW(window));
+  while (!gtk_widget_get_mapped(GTK_WIDGET(window)))
+    g_main_context_iteration(NULL, TRUE);
+  g_object_add_weak_pointer(G_OBJECT(window), (gpointer *) &window);
+  g_signal_emit_by_name(window->delete_button, "clicked");
+  for (int i = 0; window != NULL && i < 20; i++)
+    g_main_context_iteration(NULL, FALSE);
+  g_assert_null(window);
+  g_assert_false(g_file_query_exists(file, NULL));
+  g_assert_true(g_file_test(other_path, G_FILE_TEST_EXISTS));
+  g_remove(other_path);
+  g_rmdir(folder);
+}
+
 static void
 test_die_with_us(gpointer user_data)
 {
@@ -167,6 +210,7 @@ main(int   argc,
     g_application_set_resource_base_path(G_APPLICATION(test_app), "/dev/faetalize/waytator");
     g_assert_true(g_application_register(G_APPLICATION(test_app), NULL, NULL));
     g_test_add_func("/window-tool/tool-change-calls-off-the-stroke", test_tool_change_calls_off_the_stroke);
+    g_test_add_func("/window-tool/delete-removes-file-and-closes", test_delete_removes_file_and_closes);
     result = g_test_run();
     g_clear_object(&test_app);
   }
