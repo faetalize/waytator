@@ -151,6 +151,7 @@ struct _WaytatorWindow {
   GtkImage *save_working_icon;
   GtkImage *save_success_icon;
   GtkButton *copy_button;
+  GtkButton *delete_button;
   GtkButton *copy_keep_open_button;
   GtkMenuButton *app_menu_button;
   GtkWindowControls *end_window_controls;
