@@ -12,6 +12,29 @@ waytator_command_line_captures_in_background(gboolean screenshot,
   return screenshot && (notify || !screenshot_opens_editor);
 }
 
+//--record starts and stops, so one key does both, and while a recording runs it stops it whatever else the line says.
+//--stop-recording only stops, so a key of its own never starts one, and takes nothing else so it can't be misread
+WaytatorRecordingCommand
+waytator_command_line_recording_command(const char *const *arguments,
+                                        int                argc,
+                                        gboolean           recording)
+{
+  gboolean record = FALSE;
+
+  for (int i = 1; i < argc; i++) {
+    if (g_strcmp0(arguments[i], "--stop-recording") == 0) {
+      if (argc != 2)
+        return WAYTATOR_RECORDING_COMMAND_INVALID;
+      return recording ? WAYTATOR_RECORDING_COMMAND_STOP : WAYTATOR_RECORDING_COMMAND_NOTHING_TO_STOP;
+    }
+
+    if (g_strcmp0(arguments[i], "--record") == 0)
+      record = TRUE;
+  }
+
+  return record && recording ? WAYTATOR_RECORDING_COMMAND_STOP : WAYTATOR_RECORDING_COMMAND_NONE;
+}
+
 //arg as it would be typed into a shell, quoted only when it has to be. a leading ~/ stays outside the quotes, where the
 //shell still expands it
 static char *

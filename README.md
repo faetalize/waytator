@@ -264,9 +264,10 @@ waytator --record               # record an area of the screen
 waytator --record screen        # record a whole screen
 waytator --record window        # record a window
 waytator --record --notify      # save without opening the editor, but show a notification that lets you edit it. optionally also copies to clipboard
+waytator --stop-recording       # stop the recording, never start one
 ```
 
-Run the same command again to stop. Recordings are saved to your Screencasts folder, copied to the clipboard and opened in the editor. Copying and opening the editor can be turned off in Preferences → Recordings, and the folder changed there.
+Run the same command again to stop, or bind `--stop-recording` to a key of its own. Recordings are saved to your Screencasts folder, copied to the clipboard and opened in the editor. Copying and opening the editor can be turned off in Preferences → Recordings, and the folder changed there.
 
 ### Running in background
 

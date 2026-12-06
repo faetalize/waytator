@@ -35,6 +35,55 @@ test_screenshot_editor_on(void)
   g_assert_false(waytator_command_line_captures_in_background(TRUE, FALSE, TRUE));
 }
 
+static WaytatorRecordingCommand
+recording_command(const char *const *arguments,
+                  gboolean           recording)
+{
+  return waytator_command_line_recording_command(arguments, (int) g_strv_length((char **) arguments), recording);
+}
+
+//a key of its own stops the recording under way
+static void
+test_stop_recording_stops(void)
+{
+  const char *const stop[] = { "waytator", "--stop-recording", NULL };
+
+  g_assert_cmpint(recording_command(stop, TRUE), ==, WAYTATOR_RECORDING_COMMAND_STOP);
+}
+
+//with nothing under way it never starts one, and says so with its exit status
+static void
+test_stop_recording_never_starts(void)
+{
+  const char *const stop[] = { "waytator", "--stop-recording", NULL };
+
+  g_assert_cmpint(recording_command(stop, FALSE), ==, WAYTATOR_RECORDING_COMMAND_NOTHING_TO_STOP);
+}
+
+//it takes nothing else, --record next to it would leave it unclear whether to start one
+static void
+test_stop_recording_alone(void)
+{
+  const char *const with_record[] = { "waytator", "--record", "--stop-recording", NULL };
+  const char *const with_notify[] = { "waytator", "--stop-recording", "--notify", NULL };
+
+  g_assert_cmpint(recording_command(with_record, TRUE), ==, WAYTATOR_RECORDING_COMMAND_INVALID);
+  g_assert_cmpint(recording_command(with_record, FALSE), ==, WAYTATOR_RECORDING_COMMAND_INVALID);
+  g_assert_cmpint(recording_command(with_notify, TRUE), ==, WAYTATOR_RECORDING_COMMAND_INVALID);
+}
+
+//--record still starts one, and run again stops it, whatever else the line says
+static void
+test_record_toggles(void)
+{
+  const char *const record[] = { "waytator", "--record", "--notify", NULL };
+  const char *const screenshot[] = { "waytator", "--screenshot", NULL };
+
+  g_assert_cmpint(recording_command(record, FALSE), ==, WAYTATOR_RECORDING_COMMAND_NONE);
+  g_assert_cmpint(recording_command(record, TRUE), ==, WAYTATOR_RECORDING_COMMAND_STOP);
+  g_assert_cmpint(recording_command(screenshot, TRUE), ==, WAYTATOR_RECORDING_COMMAND_NONE);
+}
+
 static char *
 problem(WaytatorSavePathUse use,
         gboolean           *read_stdin)
@@ -192,6 +241,10 @@ main(int   argc,
   g_test_add_func("/command-line/screenshot-editor-off", test_screenshot_editor_off);
   g_test_add_func("/command-line/screenshot-notify", test_screenshot_notify);
   g_test_add_func("/command-line/screenshot-editor-on", test_screenshot_editor_on);
+  g_test_add_func("/command-line/stop-recording-stops", test_stop_recording_stops);
+  g_test_add_func("/command-line/stop-recording-never-starts", test_stop_recording_never_starts);
+  g_test_add_func("/command-line/stop-recording-alone", test_stop_recording_alone);
+  g_test_add_func("/command-line/record-toggles", test_record_toggles);
   g_test_add_func("/command-line/save-path-piped", test_save_path_piped);
   g_test_add_func("/command-line/save-path-nothing-piped", test_save_path_nothing_piped);
   g_test_add_func("/command-line/save-path-with-name", test_save_path_with_name);

@@ -8,6 +8,23 @@ gboolean waytator_command_line_captures_in_background(gboolean screenshot,
                                                       gboolean notify,
                                                       gboolean screenshot_opens_editor);
 
+//what a command line does to the recording, decided before anything else in it is read
+typedef enum {
+  //nothing, the command line is read as usual, which is how --record starts one
+  WAYTATOR_RECORDING_COMMAND_NONE,
+  //ends the one under way
+  WAYTATOR_RECORDING_COMMAND_STOP,
+  //--stop-recording with no recording under way, which exits with 1
+  WAYTATOR_RECORDING_COMMAND_NOTHING_TO_STOP,
+  //--stop-recording with something else on the line
+  WAYTATOR_RECORDING_COMMAND_INVALID,
+} WaytatorRecordingCommand;
+
+//arguments as the command line gives them, the program's name first
+WaytatorRecordingCommand waytator_command_line_recording_command(const char *const *arguments,
+                                                                 int                argc,
+                                                                 gboolean           recording);
+
 //the rest of a command that has --save-path, to tell whether it fits
 typedef struct {
   gboolean name;
