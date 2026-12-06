@@ -277,6 +277,8 @@ app_open(GApplication  *app,
   "                                          otherwise. Run it again while recording\n" \
   "                                          to stop. Opens the editor unless that's\n" \
   "                                          turned off in Preferences\n" \
+  "  --stop-recording                        Stop the recording under way, never start\n" \
+  "                                          one. Exits with 1 if none is\n" \
   "  --screen NAME                           With --screenshot or --record: use this\n" \
   "                                          screen, e.g. DP-1. Doesn't support GNOME\n" \
   "  --notify                                Use with --screenshot or --record. Shows\n" \
@@ -670,16 +672,23 @@ app_command_line(GApplication            *app,
 
   arguments = g_application_command_line_get_arguments(command_line, &argc);
 
-  //one key starts and stops, so while a recording runs this is the stop, whatever else it says
-  if (waytator_recording_is_active()) {
-    for (int i = 1; i < argc; i++) {
-      if (g_strcmp0(arguments[i], "--record") == 0) {
-        const WaytatorRecordingRequest stop = { .mode = WAYTATOR_CAPTURE_AREA };
-
-        waytator_recording_toggle(app, &stop, NULL, NULL, NULL);
-        goto done;
-      }
-    }
+  switch (waytator_command_line_recording_command((const char *const *) arguments,
+                                                  argc,
+                                                  waytator_recording_is_active())) {
+  case WAYTATOR_RECORDING_COMMAND_NONE:
+    break;
+  case WAYTATOR_RECORDING_COMMAND_STOP:
+    waytator_recording_end();
+    goto done;
+  //a script can tell from the status, and a key pressed once too often shows nothing on screen
+  case WAYTATOR_RECORDING_COMMAND_NOTHING_TO_STOP:
+    g_application_command_line_printerr(command_line, "No recording to stop\n");
+    status = 1;
+    goto done;
+  case WAYTATOR_RECORDING_COMMAND_INVALID:
+    app_command_line_fail(app, command_line, "--stop-recording can't be combined with other options");
+    status = 1;
+    goto done;
   }
 
   for (int i = 1; i < argc; i++) {
@@ -706,6 +715,10 @@ app_command_line(GApplication            *app,
       shortcuts[shortcut_option] = arguments[++i];
       continue;
     }
+
+    //only reaches here next to --help, which wins
+    if (g_strcmp0(arguments[i], "--stop-recording") == 0)
+      continue;
 
     if (g_strcmp0(arguments[i], "--close-on-copy") == 0) {
       close_on_copy = 1;

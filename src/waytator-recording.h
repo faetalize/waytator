@@ -30,6 +30,9 @@ void waytator_recording_toggle(GApplication                   *app,
                                WaytatorRecordingEditFunc       edit,
                                gpointer                        user_data,
                                GDestroyNotify                  user_data_free);
+//ends the one under way the way its bar's stop does: saved once something is recorded, called off before that.
+//nothing happens while it is being picked or saved. main thread
+void waytator_recording_end(void);
 //whether a recording is being picked, waited for, counted down, recorded or saved
 gboolean waytator_recording_is_active(void);
 //whether a recording is being picked, waited for or counted down, with nothing recorded yet
