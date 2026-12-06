@@ -72,6 +72,17 @@ test_stop_recording_alone(void)
   g_assert_cmpint(recording_command(with_notify, TRUE), ==, WAYTATOR_RECORDING_COMMAND_INVALID);
 }
 
+//asking for help gets the help, and stops nothing
+static void
+test_stop_recording_help(void)
+{
+  const char *const help[] = { "waytator", "--stop-recording", "--help", NULL };
+  const char *const h[] = { "waytator", "-h", "--stop-recording", NULL };
+
+  g_assert_cmpint(recording_command(help, TRUE), ==, WAYTATOR_RECORDING_COMMAND_NONE);
+  g_assert_cmpint(recording_command(h, FALSE), ==, WAYTATOR_RECORDING_COMMAND_NONE);
+}
+
 //--record still starts one, and run again stops it, whatever else the line says
 static void
 test_record_toggles(void)
@@ -244,6 +255,7 @@ main(int   argc,
   g_test_add_func("/command-line/stop-recording-stops", test_stop_recording_stops);
   g_test_add_func("/command-line/stop-recording-never-starts", test_stop_recording_never_starts);
   g_test_add_func("/command-line/stop-recording-alone", test_stop_recording_alone);
+  g_test_add_func("/command-line/stop-recording-help", test_stop_recording_help);
   g_test_add_func("/command-line/record-toggles", test_record_toggles);
   g_test_add_func("/command-line/save-path-piped", test_save_path_piped);
   g_test_add_func("/command-line/save-path-nothing-piped", test_save_path_nothing_piped);

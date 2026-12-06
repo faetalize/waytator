@@ -279,7 +279,7 @@ app_open(GApplication  *app,
   "                                          turned off in Preferences\n" \
   "  --stop-recording                        Stop the recording under way, never start\n" \
   "                                          one. Exits with 1 if none is\n" \
-  "  --screen NAME                          With --screenshot or --record: use this\n" \
+  "  --screen NAME                           With --screenshot or --record: use this\n" \
   "                                          screen, e.g. DP-1. Doesn't support GNOME\n" \
   "  --notify                                Use with --screenshot or --record. Shows\n" \
   "                                          a notification after the capture that\n" \
@@ -715,6 +715,10 @@ app_command_line(GApplication            *app,
       shortcuts[shortcut_option] = arguments[++i];
       continue;
     }
+
+    //only reaches here next to --help, which wins
+    if (g_strcmp0(arguments[i], "--stop-recording") == 0)
+      continue;
 
     if (g_strcmp0(arguments[i], "--close-on-copy") == 0) {
       close_on_copy = 1;
