@@ -470,6 +470,14 @@
                             </child>
 
                             <child>
+                              <object class="GtkButton" id="delete_button">
+                                <property name="tooltip-text">Delete</property>
+                                <property name="icon-name">user-trash-symbolic</property>
+                                <property name="sensitive">False</property>
+                              </object>
+                            </child>
+
+                            <child>
                               <object class="GtkButton" id="copy_keep_open_button">
                                 <property name="tooltip-text">Copy without closing</property>
                                 <property name="sensitive">False</property>
