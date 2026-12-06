@@ -785,6 +785,11 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
     return TRUE;
   }
 
+  //the keys of the actions in actions.ini come last, so they never take over one of the above
+  if ((focus == NULL || gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL)
+      && waytator_window_actions_handle_key(self, keyval, state))
+    return TRUE;
+
   return FALSE;
 }
 
