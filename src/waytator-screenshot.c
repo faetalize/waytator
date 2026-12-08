@@ -426,7 +426,7 @@ waytator_screenshot_out_thread(GTask        *task,
                                GCancellable *cancellable)
 {
   WaytatorScreenshotOut *out = task_data;
-  g_autoptr(GBytes) png = waytator_screenshot_encode_png(out->texture);
+  g_autoptr(GBytes) png = waytator_export_encode_png(out->texture);
   const guchar *data = g_bytes_get_data(png, NULL);
   gsize left = g_bytes_get_size(png);
 
