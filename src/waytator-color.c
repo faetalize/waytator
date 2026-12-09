@@ -17,6 +17,21 @@
 #define WAYTATOR_COLOR_GPU_STEPS 1
 #endif
 
+//the most entries GSK's GL and Vulkan renderers take in a discrete table. a bigger one is dropped with "tables too
+//big in component transfer" and the image comes out wrong, while the cairo renderer the tests draw with takes any
+#define WAYTATOR_COLOR_GPU_TABLE_MAX 10
+G_STATIC_ASSERT(WAYTATOR_COLOR_LEVELS_MAX <= WAYTATOR_COLOR_GPU_TABLE_MAX);
+
+//black and white as a straight line steep enough to be a step: lightness from the cut up is white, and anything
+//more than 1/2000 below it black. that is far finer than the 1/255 between two shades, and needs no table
+#define WAYTATOR_COLOR_THRESHOLD_SLOPE 2000.0f
+
+static inline float
+waytator_color_threshold_offset(int threshold)
+{
+  return 1.0f - WAYTATOR_COLOR_THRESHOLD_SLOPE * (float) threshold / 100.0f;
+}
+
 static const double waytator_color_grayscale[3][3] = {
   { WAYTATOR_LUMA_R, WAYTATOR_LUMA_G, WAYTATOR_LUMA_B },
   { WAYTATOR_LUMA_R, WAYTATOR_LUMA_G, WAYTATOR_LUMA_B },
@@ -375,7 +390,8 @@ waytator_color_edit_stage(const WaytatorColorEdit   *edit,
 }
 
 //the steps after the matrix on one pixel, each channel from 0 to 1. the same as the component transfers the preview
-//hands to GSK: a discrete table looks up floor(value × entries), the last entry for 1
+//hands to GSK: a discrete table looks up floor(value × entries), the last entry for 1, and a linear one is held to
+//0 to 1
 static inline void
 waytator_color_after_matrix(const WaytatorColorStage *stage,
                             float                     value[3])
@@ -390,11 +406,10 @@ waytator_color_after_matrix(const WaytatorColorStage *stage,
 
   if (stage->threshold > 0) {
     float grey = (float) WAYTATOR_LUMA_R * value[0] + (float) WAYTATOR_LUMA_G * value[1] + (float) WAYTATOR_LUMA_B * value[2];
-    int step;
 
     grey = CLAMP(grey, 0.0f, 1.0f);
-    step = MIN((int) floorf(grey * 100.0f), 99);
-    value[0] = value[1] = value[2] = step < stage->threshold ? 0.0f : 1.0f;
+    grey = WAYTATOR_COLOR_THRESHOLD_SLOPE * grey + waytator_color_threshold_offset(stage->threshold);
+    value[0] = value[1] = value[2] = CLAMP(grey, 0.0f, 1.0f);
   }
 
   if (stage->invert) {
@@ -519,16 +534,15 @@ waytator_color_preview_push_matrix(GtkSnapshot               *snapshot,
 }
 
 #ifdef WAYTATOR_COLOR_GPU_STEPS
-//a discrete table of the given entries, the same three times over and alpha left alone
+//the same transfer three times over, alpha left alone. takes the transfer
 static void
-waytator_color_preview_push_table(GtkSnapshot *snapshot,
-                                  guint        n,
-                                  float       *values)
+waytator_color_preview_push_transfer(GtkSnapshot          *snapshot,
+                                     GskComponentTransfer *channel)
 {
-  g_autoptr(GskComponentTransfer) channel = gsk_component_transfer_new_discrete(n, values);
   g_autoptr(GskComponentTransfer) alpha = gsk_component_transfer_new_identity();
 
   gtk_snapshot_push_component_transfer(snapshot, channel, channel, channel, alpha);
+  gsk_component_transfer_free(channel);
 }
 
 //the stage as GSK nodes around the texture: the innermost is done first, so they are pushed last step first
@@ -551,11 +565,10 @@ waytator_color_preview_snapshot_stage(WaytatorColorPreview *self,
 
   if (stage->threshold > 0) {
     WaytatorColorMatrix grey;
-    float table[100];
 
-    for (int i = 0; i < 100; i++)
-      table[i] = i < stage->threshold ? 0.0f : 1.0f;
-    waytator_color_preview_push_table(snapshot, G_N_ELEMENTS(table), table);
+    waytator_color_preview_push_transfer(snapshot,
+                                         gsk_component_transfer_new_linear(WAYTATOR_COLOR_THRESHOLD_SLOPE,
+                                                                           waytator_color_threshold_offset(stage->threshold)));
     waytator_color_matrix_rows(&grey, waytator_color_grayscale);
     waytator_color_preview_push_matrix(snapshot, &grey);
     pushed += 2;
@@ -566,7 +579,7 @@ waytator_color_preview_snapshot_stage(WaytatorColorPreview *self,
 
     for (int i = 0; i < stage->levels; i++)
       table[i] = (float) i / (float) (stage->levels - 1);
-    waytator_color_preview_push_table(snapshot, stage->levels, table);
+    waytator_color_preview_push_transfer(snapshot, gsk_component_transfer_new_discrete(stage->levels, table));
     pushed++;
   }
 
