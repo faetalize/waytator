@@ -860,52 +860,197 @@ videotimeline > accent {
   color: alpha(white, 0.8);
 }
 
-/* the Color tool's sliders, above its buttons in the options pill */
-.color-sliders {
-  padding: 6px 8px 2px 10px;
+/* the Color tool's options: tabs and icon buttons, a ruler that slides in, and the tab's row */
+.color-panel {
+  padding: 2px;
 }
 
-.color-sliders scale {
-  min-width: 140px;
-  padding-top: 6px;
-  padding-bottom: 6px;
+.color-header {
+  min-height: 36px;
+  padding: 0 2px;
 }
 
-.color-slider-label {
-  color: alpha(white, 0.75);
-}
-
-.color-value {
-  color: white;
-  font-weight: 600;
-  font-feature-settings: "tnum";
-}
-
-.color-actions > button,
-.color-actions > menubutton > button {
-  min-height: 32px;
-  padding: 0 10px;
+.color-tabs {
+  padding: 2px;
   border-radius: 10px;
-  color: white;
+  background: alpha(white, 0.06);
 }
 
-.color-actions > button.flat:hover,
-.color-actions > menubutton > button:hover {
-  background: alpha(white, 0.08);
+.color-tabs > button {
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  color: alpha(white, 0.7);
+  font-weight: 600;
+  background: transparent;
+  box-shadow: none;
 }
 
-.color-actions > button.color-apply {
+.color-tabs > button:hover {
+  background: alpha(white, 0.06);
+}
+
+.color-tabs > button:checked {
   color: white;
   background: @waytator_picked;
 }
 
-.color-actions > button.color-apply:hover {
-  background: @waytator_picked_hover;
+.color-header > button {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 10px;
+  color: white;
 }
 
-.color-actions > button.color-apply:disabled {
-  color: alpha(white, 0.4);
+.color-header > button.flat:hover {
+  background: alpha(white, 0.08);
+}
+
+.color-header > button:disabled {
+  opacity: 0.3;
+}
+
+/* Apply stands out once there is something to apply */
+.color-header > button.color-apply {
+  color: #1d1d1f;
+  background: white;
+  box-shadow: none;
+}
+
+.color-header > button.color-apply:hover {
+  background: alpha(white, 0.88);
+}
+
+.color-header > button.color-apply:disabled {
+  color: white;
+  background: alpha(white, 0.12);
+  opacity: 0.5;
+}
+
+colorruler:focus-visible {
+  outline: 2px solid alpha(white, 0.25);
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+
+.color-dials {
+  padding: 2px 2px 4px;
+}
+
+.color-dials > separator {
+  min-width: 1px;
+  margin: 11px 6px;
+  background: alpha(white, 0.14);
+}
+
+colordial {
+  min-width: 48px;
+  min-height: 48px;
+}
+
+.settings-group.tight colordial {
+  min-width: 42px;
+  min-height: 42px;
+}
+
+colordial > image {
+  color: alpha(white, 0.8);
+}
+
+colordial.selected > image,
+colordial.lit > image {
+  color: #1d1d1f;
+}
+
+.color-looks {
+  padding: 4px 4px 6px;
+}
+
+.color-looks > button.color-look {
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  color: alpha(white, 0.7);
+  font-size: 11px;
+  font-weight: 600;
+  background: transparent;
+  box-shadow: none;
+}
+
+.color-looks > button.color-look colorthumb {
+  border-radius: 9px;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+.color-looks > button.color-look:hover colorthumb {
+  outline-color: alpha(white, 0.25);
+}
+
+.color-looks > button.color-look.selected {
+  color: white;
+}
+
+.color-looks > button.color-look.selected colorthumb {
+  outline-color: white;
+}
+
+/* round arrows at the ends of the looks while there are more that way */
+button.color-looks-edge {
+  min-width: 22px;
+  min-height: 22px;
+  margin: 13px 2px 0;
+  padding: 0;
+  border-radius: 11px;
+  color: white;
+  background: rgba(70, 70, 74, 0.95);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+button.color-looks-edge:hover {
+  background: rgba(96, 96, 100, 0.95);
+}
+
+button.color-looks-edge image {
+  -gtk-icon-size: 12px;
+}
+
+.color-effects {
+  padding: 2px 2px 4px;
+}
+
+.color-effects > button.color-effect {
+  min-height: 56px;
+  padding: 0 4px;
+  border-radius: 12px;
+  color: alpha(white, 0.8);
+  font-size: 11px;
+  font-weight: 600;
   background: alpha(white, 0.06);
+  box-shadow: none;
+}
+
+.settings-group.tight .color-effects > button.color-effect {
+  font-size: 10px;
+}
+
+.color-effects > button.color-effect:hover {
+  background: alpha(white, 0.1);
+}
+
+.color-effects > button.color-effect.on {
+  color: #1d1d1f;
+  background: white;
+}
+
+/* the effect on the ruler, when two that have a setting are on */
+.color-effects > button.color-effect.on.ruled {
+  box-shadow: inset 0 0 0 2px #ffd25e;
+}
+
+.color-effects > button.color-effect image {
+  -gtk-icon-size: 18px;
 }
 
 /* in the tightest layout the tools give up some padding, so eleven of them fit a window 360 px wide */

@@ -11,6 +11,18 @@
 //how much of a channel Auto lets go dark or light at either end, so a few stray pixels don't hold it back
 #define WAYTATOR_AUTO_CLIP 0.005
 
+//GSK draws posterize and black and white itself from GTK 4.20. before that the preview works them out on the CPU,
+//the tests build both ways
+#if GTK_CHECK_VERSION(4, 20, 0) && !defined(WAYTATOR_COLOR_CPU_PREVIEW)
+#define WAYTATOR_COLOR_GPU_STEPS 1
+#endif
+
+static const double waytator_color_grayscale[3][3] = {
+  { WAYTATOR_LUMA_R, WAYTATOR_LUMA_G, WAYTATOR_LUMA_B },
+  { WAYTATOR_LUMA_R, WAYTATOR_LUMA_G, WAYTATOR_LUMA_B },
+  { WAYTATOR_LUMA_R, WAYTATOR_LUMA_G, WAYTATOR_LUMA_B },
+};
+
 static void
 waytator_color_matrix_identity(WaytatorColorMatrix *matrix)
 {
@@ -47,6 +59,52 @@ waytator_color_matrix_rows(WaytatorColorMatrix *matrix,
   memcpy(matrix->matrix, rows, sizeof matrix->matrix);
 }
 
+static void
+waytator_color_matrix_invert(WaytatorColorMatrix *matrix)
+{
+  waytator_color_matrix_identity(matrix);
+  for (int i = 0; i < 3; i++) {
+    matrix->matrix[i][i] = -1.0;
+    matrix->offset[i] = 1.0;
+  }
+}
+
+//the matrix only part of the way from leaving the image alone, fraction from 0 to 1
+static void
+waytator_color_matrix_mix(WaytatorColorMatrix *matrix,
+                          double               fraction)
+{
+  for (int i = 0; i < 3; i++) {
+    matrix->offset[i] *= fraction;
+    for (int j = 0; j < 3; j++)
+      matrix->matrix[i][j] = (i == j ? 1.0 - fraction : 0.0) + matrix->matrix[i][j] * fraction;
+  }
+}
+
+void
+waytator_color_edit_init(WaytatorColorEdit *edit)
+{
+  memset(edit, 0, sizeof *edit);
+  edit->look = WAYTATOR_COLOR_LOOK_ORIGINAL;
+  edit->strength = 100;
+  edit->threshold = WAYTATOR_COLOR_THRESHOLD_DEFAULT;
+  edit->levels = WAYTATOR_COLOR_LEVELS_DEFAULT;
+}
+
+gboolean
+waytator_color_edit_is_default(const WaytatorColorEdit *edit)
+{
+  if (edit->automatic || edit->look != WAYTATOR_COLOR_LOOK_ORIGINAL || !waytator_color_adjust_is_identity(&edit->adjust))
+    return FALSE;
+
+  for (int i = 0; i < WAYTATOR_COLOR_N_EFFECTS; i++) {
+    if (edit->effects[i])
+      return FALSE;
+  }
+
+  return TRUE;
+}
+
 gboolean
 waytator_color_adjust_is_identity(const WaytatorColorAdjust *adjust)
 {
@@ -61,19 +119,25 @@ waytator_color_adjust_is_identity(const WaytatorColorAdjust *adjust)
 gboolean
 waytator_color_matrix_is_identity(const WaytatorColorMatrix *matrix)
 {
-  WaytatorColorMatrix identity;
-
-  waytator_color_matrix_identity(&identity);
   for (int i = 0; i < 3; i++) {
     if (fabs(matrix->offset[i]) > 1e-9)
       return FALSE;
     for (int j = 0; j < 3; j++) {
-      if (fabs(matrix->matrix[i][j] - identity.matrix[i][j]) > 1e-9)
+      if (fabs(matrix->matrix[i][j] - (i == j ? 1.0 : 0.0)) > 1e-9)
         return FALSE;
     }
   }
 
   return TRUE;
+}
+
+gboolean
+waytator_color_stage_is_identity(const WaytatorColorStage *stage)
+{
+  return stage->levels == 0
+      && stage->threshold == 0
+      && !stage->invert
+      && waytator_color_matrix_is_identity(&stage->matrix);
 }
 
 void
@@ -83,7 +147,7 @@ waytator_color_adjust_matrix(const WaytatorColorAdjust *adjust,
   const double temperature = CLAMP(adjust->temperature, -100.0, 100.0) / 100.0;
   const double tint = CLAMP(adjust->tint, -100.0, 100.0) / 100.0;
   const double brightness = CLAMP(adjust->brightness, -100.0, 100.0) / 100.0;
-  //a quarter to four times the spread either side of the middle, so each end of the slider goes as far
+  //a quarter to four times the spread either side of the middle, so each end of the dial goes as far
   const double contrast = pow(4.0, CLAMP(adjust->contrast, -100.0, 100.0) / 100.0);
   const double saturation = 1.0 + CLAMP(adjust->saturation, -100.0, 100.0) / 100.0;
   const double hue = CLAMP(adjust->hue, -180.0, 180.0) * G_PI / 180.0;
@@ -138,6 +202,55 @@ waytator_color_adjust_matrix(const WaytatorColorAdjust *adjust,
   }
 }
 
+void
+waytator_color_look_matrix(WaytatorColorLook    look,
+                           WaytatorColorMatrix *matrix)
+{
+  //the usual one, from Microsoft's old sepia filter
+  static const double sepia[3][3] = {
+    { 0.393, 0.769, 0.189 },
+    { 0.349, 0.686, 0.168 },
+    { 0.272, 0.534, 0.131 },
+  };
+  WaytatorColorAdjust adjust = { 0 };
+  WaytatorColorMatrix step;
+
+  switch (look) {
+  case WAYTATOR_COLOR_LOOK_ORIGINAL:
+  case WAYTATOR_COLOR_N_LOOKS:
+    waytator_color_matrix_identity(matrix);
+    return;
+  case WAYTATOR_COLOR_LOOK_VIVID:
+    adjust.saturation = 35.0;
+    adjust.contrast = 15.0;
+    break;
+  case WAYTATOR_COLOR_LOOK_WARM:
+    adjust.temperature = 40.0;
+    adjust.saturation = 6.0;
+    break;
+  case WAYTATOR_COLOR_LOOK_COOL:
+    adjust.temperature = -40.0;
+    break;
+  case WAYTATOR_COLOR_LOOK_FADE:
+    adjust.contrast = -35.0;
+    adjust.brightness = 8.0;
+    adjust.saturation = -25.0;
+    break;
+  case WAYTATOR_COLOR_LOOK_NOIR:
+    waytator_color_matrix_rows(matrix, waytator_color_grayscale);
+    adjust.contrast = 45.0;
+    adjust.brightness = -6.0;
+    waytator_color_adjust_matrix(&adjust, &step);
+    waytator_color_matrix_then(matrix, &step);
+    return;
+  case WAYTATOR_COLOR_LOOK_SEPIA:
+    waytator_color_matrix_rows(matrix, sepia);
+    return;
+  }
+
+  waytator_color_adjust_matrix(&adjust, matrix);
+}
+
 //each channel's value with alpha taken out, counted over every pixel that isn't wholly see-through
 static void
 waytator_color_histogram(cairo_surface_t *source,
@@ -176,7 +289,7 @@ waytator_color_histogram(cairo_surface_t *source,
   }
 }
 
-static void
+void
 waytator_color_auto_matrix(cairo_surface_t     *source,
                            WaytatorColorMatrix *matrix)
 {
@@ -185,6 +298,9 @@ waytator_color_auto_matrix(cairo_surface_t     *source,
   guint64 clip;
 
   waytator_color_matrix_identity(matrix);
+  if (source == NULL)
+    return;
+
   waytator_color_histogram(source, counts, &total);
   if (total == 0)
     return;
@@ -218,51 +334,83 @@ waytator_color_auto_matrix(cairo_surface_t     *source,
 }
 
 void
-waytator_color_look_matrix(WaytatorColorLook    look,
-                           cairo_surface_t     *source,
-                           WaytatorColorMatrix *matrix)
+waytator_color_edit_stage(const WaytatorColorEdit   *edit,
+                          const WaytatorColorMatrix *auto_matrix,
+                          WaytatorColorStage        *stage)
 {
-  static const double grayscale[3][3] = {
-    { WAYTATOR_LUMA_R, WAYTATOR_LUMA_G, WAYTATOR_LUMA_B },
-    { WAYTATOR_LUMA_R, WAYTATOR_LUMA_G, WAYTATOR_LUMA_B },
-    { WAYTATOR_LUMA_R, WAYTATOR_LUMA_G, WAYTATOR_LUMA_B },
-  };
-  //the usual one, from Microsoft's old sepia filter
-  static const double sepia[3][3] = {
-    { 0.393, 0.769, 0.189 },
-    { 0.349, 0.686, 0.168 },
-    { 0.272, 0.534, 0.131 },
-  };
+  WaytatorColorMatrix step;
 
-  switch (look) {
-  case WAYTATOR_COLOR_LOOK_AUTO:
-    waytator_color_auto_matrix(source, matrix);
-    return;
-  case WAYTATOR_COLOR_LOOK_GRAYSCALE:
-    waytator_color_matrix_rows(matrix, grayscale);
-    return;
-  case WAYTATOR_COLOR_LOOK_SEPIA:
-    waytator_color_matrix_rows(matrix, sepia);
-    return;
-  case WAYTATOR_COLOR_LOOK_INVERT:
-    waytator_color_matrix_identity(matrix);
-    for (int i = 0; i < 3; i++) {
-      matrix->matrix[i][i] = -1.0;
-      matrix->offset[i] = 1.0;
-    }
-    return;
+  memset(stage, 0, sizeof *stage);
+  if (edit->automatic && auto_matrix != NULL)
+    stage->matrix = *auto_matrix;
+  else
+    waytator_color_matrix_identity(&stage->matrix);
+
+  waytator_color_adjust_matrix(&edit->adjust, &step);
+  waytator_color_matrix_then(&stage->matrix, &step);
+
+  waytator_color_look_matrix(edit->look, &step);
+  waytator_color_matrix_mix(&step, CLAMP(edit->strength, 0, 100) / 100.0);
+  waytator_color_matrix_then(&stage->matrix, &step);
+
+  if (edit->effects[WAYTATOR_COLOR_EFFECT_GRAYSCALE]) {
+    waytator_color_matrix_rows(&step, waytator_color_grayscale);
+    waytator_color_matrix_then(&stage->matrix, &step);
   }
 
-  g_return_if_reached();
+  if (edit->effects[WAYTATOR_COLOR_EFFECT_POSTERIZE])
+    stage->levels = CLAMP(edit->levels, WAYTATOR_COLOR_LEVELS_MIN, WAYTATOR_COLOR_LEVELS_MAX);
+  if (edit->effects[WAYTATOR_COLOR_EFFECT_BLACK_WHITE])
+    stage->threshold = CLAMP(edit->threshold, WAYTATOR_COLOR_THRESHOLD_MIN, WAYTATOR_COLOR_THRESHOLD_MAX);
+
+  //nothing that isn't a straight line comes between, so invert is one more matrix
+  if (edit->effects[WAYTATOR_COLOR_EFFECT_INVERT]) {
+    if (stage->levels == 0 && stage->threshold == 0) {
+      waytator_color_matrix_invert(&step);
+      waytator_color_matrix_then(&stage->matrix, &step);
+    } else {
+      stage->invert = TRUE;
+    }
+  }
+}
+
+//the steps after the matrix on one pixel, each channel from 0 to 1. the same as the component transfers the preview
+//hands to GSK: a discrete table looks up floor(value × entries), the last entry for 1
+static inline void
+waytator_color_after_matrix(const WaytatorColorStage *stage,
+                            float                     value[3])
+{
+  if (stage->levels > 0) {
+    for (int i = 0; i < 3; i++) {
+      const int step = MIN((int) floorf(value[i] * stage->levels), stage->levels - 1);
+
+      value[i] = (float) step / (float) (stage->levels - 1);
+    }
+  }
+
+  if (stage->threshold > 0) {
+    float grey = (float) WAYTATOR_LUMA_R * value[0] + (float) WAYTATOR_LUMA_G * value[1] + (float) WAYTATOR_LUMA_B * value[2];
+    int step;
+
+    grey = CLAMP(grey, 0.0f, 1.0f);
+    step = MIN((int) floorf(grey * 100.0f), 99);
+    value[0] = value[1] = value[2] = step < stage->threshold ? 0.0f : 1.0f;
+  }
+
+  if (stage->invert) {
+    for (int i = 0; i < 3; i++)
+      value[i] = 1.0f - value[i];
+  }
 }
 
 cairo_surface_t *
-waytator_color_apply(cairo_surface_t           *source,
-                     const WaytatorColorMatrix *matrix)
+waytator_color_apply(cairo_surface_t          *source,
+                     const WaytatorColorStage *stage)
 {
   const int width = cairo_image_surface_get_width(source);
   const int height = cairo_image_surface_get_height(source);
   const int source_stride = cairo_image_surface_get_stride(source);
+  const gboolean has_steps = stage->levels > 0 || stage->threshold > 0 || stage->invert;
   cairo_surface_t *result = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
   const int result_stride = cairo_image_surface_get_stride(result);
   const guchar *source_data;
@@ -271,9 +419,9 @@ waytator_color_apply(cairo_surface_t           *source,
   float offset[3];
 
   for (int i = 0; i < 3; i++) {
-    offset[i] = (float) matrix->offset[i];
+    offset[i] = (float) stage->matrix.offset[i];
     for (int j = 0; j < 3; j++)
-      m[i][j] = (float) matrix->matrix[i][j];
+      m[i][j] = (float) stage->matrix.matrix[i][j];
   }
 
   cairo_surface_flush(source);
@@ -290,6 +438,7 @@ waytator_color_apply(cairo_surface_t           *source,
       const guint32 pixel = from[x];
       const guint alpha = pixel >> 24;
       float in[3];
+      float value[3];
       guint32 out = (guint32) alpha << 24;
 
       //see-through stays see-through, whatever an offset would have added
@@ -302,11 +451,15 @@ waytator_color_apply(cairo_surface_t           *source,
         in[i] = (float) ((pixel >> (16 - 8 * i)) & 0xff) / (float) alpha;
 
       for (int i = 0; i < 3; i++) {
-        float value = m[i][0] * in[0] + m[i][1] * in[1] + m[i][2] * in[2] + offset[i];
-
-        value = CLAMP(value, 0.0f, 1.0f);
-        out |= (guint32) lrintf(value * (float) alpha) << (16 - 8 * i);
+        value[i] = m[i][0] * in[0] + m[i][1] * in[1] + m[i][2] * in[2] + offset[i];
+        value[i] = CLAMP(value[i], 0.0f, 1.0f);
       }
+
+      if (has_steps)
+        waytator_color_after_matrix(stage, value);
+
+      for (int i = 0; i < 3; i++)
+        out |= (guint32) lrintf(value[i] * (float) alpha) << (16 - 8 * i);
       to[x] = out;
     }
   }
@@ -341,7 +494,12 @@ struct _WaytatorColorPreview {
   GObject parent_instance;
 
   GdkTexture *texture;
-  WaytatorColorMatrix matrix;
+  WaytatorColorStage stage;
+  gboolean bypass;
+#ifndef WAYTATOR_COLOR_GPU_STEPS
+  //the stage worked out on the CPU, for the steps GSK can't draw before 4.20. made when first drawn
+  GdkTexture *steps_texture;
+#endif
 };
 
 static void waytator_color_preview_paintable_init(GdkPaintableInterface *iface);
@@ -350,26 +508,135 @@ G_DEFINE_FINAL_TYPE_WITH_CODE(WaytatorColorPreview, waytator_color_preview, G_TY
                               G_IMPLEMENT_INTERFACE(GDK_TYPE_PAINTABLE, waytator_color_preview_paintable_init))
 
 static void
+waytator_color_preview_push_matrix(GtkSnapshot               *snapshot,
+                                   const WaytatorColorMatrix *matrix)
+{
+  graphene_matrix_t color_matrix;
+  graphene_vec4_t color_offset;
+
+  waytator_color_matrix_to_graphene(matrix, &color_matrix, &color_offset);
+  gtk_snapshot_push_color_matrix(snapshot, &color_matrix, &color_offset);
+}
+
+#ifdef WAYTATOR_COLOR_GPU_STEPS
+//a discrete table of the given entries, the same three times over and alpha left alone
+static void
+waytator_color_preview_push_table(GtkSnapshot *snapshot,
+                                  guint        n,
+                                  float       *values)
+{
+  g_autoptr(GskComponentTransfer) channel = gsk_component_transfer_new_discrete(n, values);
+  g_autoptr(GskComponentTransfer) alpha = gsk_component_transfer_new_identity();
+
+  gtk_snapshot_push_component_transfer(snapshot, channel, channel, channel, alpha);
+}
+
+//the stage as GSK nodes around the texture: the innermost is done first, so they are pushed last step first
+static void
+waytator_color_preview_snapshot_stage(WaytatorColorPreview *self,
+                                      GtkSnapshot          *snapshot,
+                                      double                width,
+                                      double                height)
+{
+  const WaytatorColorStage *stage = &self->stage;
+  guint pushed = 0;
+
+  if (stage->invert) {
+    WaytatorColorMatrix invert;
+
+    waytator_color_matrix_invert(&invert);
+    waytator_color_preview_push_matrix(snapshot, &invert);
+    pushed++;
+  }
+
+  if (stage->threshold > 0) {
+    WaytatorColorMatrix grey;
+    float table[100];
+
+    for (int i = 0; i < 100; i++)
+      table[i] = i < stage->threshold ? 0.0f : 1.0f;
+    waytator_color_preview_push_table(snapshot, G_N_ELEMENTS(table), table);
+    waytator_color_matrix_rows(&grey, waytator_color_grayscale);
+    waytator_color_preview_push_matrix(snapshot, &grey);
+    pushed += 2;
+  }
+
+  if (stage->levels > 0) {
+    float table[WAYTATOR_COLOR_LEVELS_MAX];
+
+    for (int i = 0; i < stage->levels; i++)
+      table[i] = (float) i / (float) (stage->levels - 1);
+    waytator_color_preview_push_table(snapshot, stage->levels, table);
+    pushed++;
+  }
+
+  if (!waytator_color_matrix_is_identity(&stage->matrix)) {
+    waytator_color_preview_push_matrix(snapshot, &stage->matrix);
+    pushed++;
+  }
+
+  gdk_paintable_snapshot(GDK_PAINTABLE(self->texture), snapshot, width, height);
+  for (guint i = 0; i < pushed; i++)
+    gtk_snapshot_pop(snapshot);
+}
+#else
+static GdkTexture *
+waytator_color_preview_cpu_texture(WaytatorColorPreview *self)
+{
+  const int width = gdk_texture_get_width(self->texture);
+  const int height = gdk_texture_get_height(self->texture);
+  cairo_surface_t *source = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+  cairo_surface_t *result;
+  g_autoptr(GBytes) bytes = NULL;
+  GdkTexture *texture;
+
+  //GDK_MEMORY_DEFAULT is cairo's own ARGB32
+  gdk_texture_download(self->texture, cairo_image_surface_get_data(source), cairo_image_surface_get_stride(source));
+  cairo_surface_mark_dirty(source);
+  result = waytator_color_apply(source, &self->stage);
+  cairo_surface_flush(result);
+  bytes = g_bytes_new(cairo_image_surface_get_data(result),
+                      (gsize) cairo_image_surface_get_stride(result) * height);
+  texture = gdk_memory_texture_new(width, height, GDK_MEMORY_DEFAULT, bytes, cairo_image_surface_get_stride(result));
+  cairo_surface_destroy(source);
+  cairo_surface_destroy(result);
+  return texture;
+}
+
+static void
+waytator_color_preview_snapshot_stage(WaytatorColorPreview *self,
+                                      GtkSnapshot          *snapshot,
+                                      double                width,
+                                      double                height)
+{
+  //a matrix alone still goes to the GPU, it is what dragging a dial changes
+  if (self->stage.levels == 0 && self->stage.threshold == 0 && !self->stage.invert) {
+    waytator_color_preview_push_matrix(snapshot, &self->stage.matrix);
+    gdk_paintable_snapshot(GDK_PAINTABLE(self->texture), snapshot, width, height);
+    gtk_snapshot_pop(snapshot);
+    return;
+  }
+
+  if (self->steps_texture == NULL)
+    self->steps_texture = waytator_color_preview_cpu_texture(self);
+  gdk_paintable_snapshot(GDK_PAINTABLE(self->steps_texture), snapshot, width, height);
+}
+#endif
+
+static void
 waytator_color_preview_snapshot(GdkPaintable *paintable,
                                 GdkSnapshot  *snapshot,
                                 double        width,
                                 double        height)
 {
   WaytatorColorPreview *self = WAYTATOR_COLOR_PREVIEW(paintable);
-  const gboolean identity = waytator_color_matrix_is_identity(&self->matrix);
 
-  if (!identity) {
-    graphene_matrix_t color_matrix;
-    graphene_vec4_t color_offset;
-
-    waytator_color_matrix_to_graphene(&self->matrix, &color_matrix, &color_offset);
-    gtk_snapshot_push_color_matrix(GTK_SNAPSHOT(snapshot), &color_matrix, &color_offset);
+  if (self->bypass || waytator_color_stage_is_identity(&self->stage)) {
+    gdk_paintable_snapshot(GDK_PAINTABLE(self->texture), snapshot, width, height);
+    return;
   }
 
-  gdk_paintable_snapshot(GDK_PAINTABLE(self->texture), snapshot, width, height);
-
-  if (!identity)
-    gtk_snapshot_pop(GTK_SNAPSHOT(snapshot));
+  waytator_color_preview_snapshot_stage(self, GTK_SNAPSHOT(snapshot), width, height);
 }
 
 static int
@@ -384,7 +651,7 @@ waytator_color_preview_get_intrinsic_height(GdkPaintable *paintable)
   return gdk_paintable_get_intrinsic_height(GDK_PAINTABLE(WAYTATOR_COLOR_PREVIEW(paintable)->texture));
 }
 
-//the texture never changes size, only the matrix on it
+//the texture never changes size, only the stage on it
 static GdkPaintableFlags
 waytator_color_preview_get_flags(GdkPaintable *paintable)
 {
@@ -408,6 +675,9 @@ waytator_color_preview_dispose(GObject *object)
   WaytatorColorPreview *self = WAYTATOR_COLOR_PREVIEW(object);
 
   g_clear_object(&self->texture);
+#ifndef WAYTATOR_COLOR_GPU_STEPS
+  g_clear_object(&self->steps_texture);
+#endif
   G_OBJECT_CLASS(waytator_color_preview_parent_class)->dispose(object);
 }
 
@@ -420,25 +690,42 @@ waytator_color_preview_class_init(WaytatorColorPreviewClass *klass)
 static void
 waytator_color_preview_init(WaytatorColorPreview *self)
 {
-  waytator_color_matrix_identity(&self->matrix);
+  waytator_color_matrix_identity(&self->stage.matrix);
 }
 
 WaytatorColorPreview *
-waytator_color_preview_new(GdkTexture                *texture,
-                           const WaytatorColorMatrix *matrix)
+waytator_color_preview_new(GdkTexture               *texture,
+                           const WaytatorColorStage *stage)
 {
   WaytatorColorPreview *self = g_object_new(WAYTATOR_TYPE_COLOR_PREVIEW, NULL);
 
   self->texture = g_object_ref(texture);
-  self->matrix = *matrix;
+  self->stage = *stage;
   return self;
 }
 
 void
-waytator_color_preview_set_matrix(WaytatorColorPreview      *preview,
-                                  const WaytatorColorMatrix *matrix)
+waytator_color_preview_set_stage(WaytatorColorPreview     *preview,
+                                 const WaytatorColorStage *stage)
 {
-  preview->matrix = *matrix;
+  if (memcmp(&preview->stage, stage, sizeof *stage) == 0)
+    return;
+
+  preview->stage = *stage;
+#ifndef WAYTATOR_COLOR_GPU_STEPS
+  g_clear_object(&preview->steps_texture);
+#endif
+  gdk_paintable_invalidate_contents(GDK_PAINTABLE(preview));
+}
+
+void
+waytator_color_preview_set_bypass(WaytatorColorPreview *preview,
+                                  gboolean              bypass)
+{
+  if (preview->bypass == bypass)
+    return;
+
+  preview->bypass = bypass;
   gdk_paintable_invalidate_contents(GDK_PAINTABLE(preview));
 }
 

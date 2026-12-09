@@ -1,6 +1,6 @@
 //a real window on a Broadway display of the test's own: changing tool in the middle of a drag, which a second
-//finger on the toolbar does, and when the Color tool's sliders become part of the image. skips where
-//gtk4-broadwayd isn't installed
+//finger on the toolbar does, and the Color tool: when what it is set to becomes part of the image, and its ruler.
+//skips where gtk4-broadwayd isn't installed
 #include <adwaita.h>
 #include <glib/gstdio.h>
 #include <signal.h>
@@ -99,14 +99,31 @@ test_document_pixel(WaytatorWindow *window)
   return *(const guint32 *) g_bytes_get_data(pixels, NULL);
 }
 
-//a slider shows on the image without changing it, and leaving the tool makes it one step that undo takes back
+//a click on a button. gtk_widget_activate would only click it after GtkButton's short pressed-down look
+static void
+test_click(GtkWidget *button)
+{
+  g_signal_emit_by_name(button, "clicked");
+}
+
+//turns a dial the way the wheel over it does, the dials counted from Brightness
+static void
+test_turn_dial(WaytatorWindow *window,
+               int             dial,
+               int             steps)
+{
+  g_signal_emit_by_name(window->color_dials[dial + 1], "step", steps);
+}
+
+//a dial shows on the image without changing it, and leaving the tool makes it one step that undo takes back
 static void
 test_color_applies_on_leaving(void)
 {
   WaytatorWindow *window = test_window_in_color_tool();
   const guint32 before = test_document_pixel(window);
 
-  gtk_range_set_value(GTK_RANGE(window->color_scales[0]), 50.0);
+  test_turn_dial(window, 0, 50);
+  g_assert_cmpfloat(window->color_edit.adjust.brightness, ==, 50.0);
   g_assert_true(waytator_window_color_pending(window));
   g_assert_nonnull(window->color_preview);
   g_assert_true(gtk_picture_get_paintable(window->picture) == GDK_PAINTABLE(window->color_preview));
@@ -118,7 +135,7 @@ test_color_applies_on_leaving(void)
   g_assert_null(window->color_preview);
   g_assert_true(gtk_picture_get_paintable(window->picture) == GDK_PAINTABLE(window->texture));
   g_assert_cmphex(test_document_pixel(window), !=, before);
-  g_assert_cmpfloat(gtk_range_get_value(GTK_RANGE(window->color_scales[0])), ==, 0.0);
+  g_assert_cmpfloat(window->color_edit.adjust.brightness, ==, 0.0);
 
   gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
   g_assert_cmphex(test_document_pixel(window), ==, before);
@@ -127,20 +144,22 @@ test_color_applies_on_leaving(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
-//undo, Reset and Escape put the sliders back without touching the image or its history
+//undo and Reset put everything back without touching the image or its history
 static void
-test_color_undo_resets_sliders(void)
+test_color_undo_resets(void)
 {
   WaytatorWindow *window = test_window_in_color_tool();
   const guint32 before = test_document_pixel(window);
 
-  gtk_range_set_value(GTK_RANGE(window->color_scales[2]), -100.0);
+  test_turn_dial(window, 2, -100);
+  test_click(window->color_effect_buttons[WAYTATOR_COLOR_EFFECT_INVERT]);
   g_assert_true(gtk_widget_get_sensitive(GTK_WIDGET(window->undo_button)));
   gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
   g_assert_false(waytator_window_color_pending(window));
-  g_assert_cmpfloat(gtk_range_get_value(GTK_RANGE(window->color_scales[2])), ==, 0.0);
+  g_assert_cmpfloat(window->color_edit.adjust.saturation, ==, 0.0);
+  g_assert_false(window->color_edit.effects[WAYTATOR_COLOR_EFFECT_INVERT]);
 
-  gtk_range_set_value(GTK_RANGE(window->color_scales[2]), -100.0);
+  test_turn_dial(window, 2, -100);
   gtk_widget_activate_action(GTK_WIDGET(window), "win.color-reset", NULL);
   g_assert_false(waytator_window_color_pending(window));
 
@@ -152,39 +171,93 @@ test_color_undo_resets_sliders(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
-//Apply turns the orange grey with the saturation slider all the way down, and a look goes on top as its own step
+//a dial, a look and an effect from all three tabs are applied together, as one step
 static void
-test_color_apply_and_looks(void)
+test_color_applies_as_one_step(void)
 {
   WaytatorWindow *window = test_window_in_color_tool();
   guint32 pixel;
 
-  gtk_range_set_value(GTK_RANGE(window->color_scales[2]), -100.0);
+  test_turn_dial(window, 2, -100);
+  gtk_toggle_button_set_active(window->color_tabs[1], TRUE);
+  test_click(window->color_look_buttons[WAYTATOR_COLOR_LOOK_SEPIA]);
+  gtk_toggle_button_set_active(window->color_tabs[2], TRUE);
+  test_click(window->color_effect_buttons[WAYTATOR_COLOR_EFFECT_INVERT]);
+  g_assert_cmpint(window->color_edit.look, ==, WAYTATOR_COLOR_LOOK_SEPIA);
+  g_assert_true(window->color_edit.effects[WAYTATOR_COLOR_EFFECT_INVERT]);
+
   gtk_widget_activate_action(GTK_WIDGET(window), "win.color-apply", NULL);
   g_assert_false(waytator_window_color_pending(window));
   pixel = test_document_pixel(window);
-  g_assert_cmpuint((pixel >> 16) & 0xff, ==, (pixel >> 8) & 0xff);
-  g_assert_cmpuint((pixel >> 8) & 0xff, ==, pixel & 0xff);
+  //grey, then sepia makes it warm, then invert makes it cool: more blue than red
+  g_assert_cmpuint(pixel & 0xff, >, (pixel >> 16) & 0xff);
 
-  gtk_widget_activate_action(GTK_WIDGET(window), "win.color-look", "s", "invert");
-  g_assert_cmphex(test_document_pixel(window), ==, 0xff000000 | (~pixel & 0x00ffffff));
-
-  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
-  g_assert_cmphex(test_document_pixel(window), ==, pixel);
   gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
   g_assert_cmphex(test_document_pixel(window), ==, 0xffc06020);
+  g_assert_false(waytator_document_can_undo(window->document));
 
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
-//a flip from the keyboard while the sliders are off 0 applies them first, so the flipped image keeps them
+//the ruler is there only when it has something to set
+static void
+test_color_ruler_only_when_needed(void)
+{
+  WaytatorWindow *window = test_window_in_color_tool();
+
+  g_assert_true(gtk_revealer_get_reveal_child(window->color_ruler_revealer));
+
+  gtk_toggle_button_set_active(window->color_tabs[1], TRUE);
+  g_assert_false(gtk_revealer_get_reveal_child(window->color_ruler_revealer));
+  test_click(window->color_look_buttons[WAYTATOR_COLOR_LOOK_WARM]);
+  g_assert_true(gtk_revealer_get_reveal_child(window->color_ruler_revealer));
+  test_click(window->color_look_buttons[WAYTATOR_COLOR_LOOK_ORIGINAL]);
+  g_assert_false(gtk_revealer_get_reveal_child(window->color_ruler_revealer));
+
+  gtk_toggle_button_set_active(window->color_tabs[2], TRUE);
+  test_click(window->color_effect_buttons[WAYTATOR_COLOR_EFFECT_GRAYSCALE]);
+  g_assert_false(gtk_revealer_get_reveal_child(window->color_ruler_revealer));
+  test_click(window->color_effect_buttons[WAYTATOR_COLOR_EFFECT_BLACK_WHITE]);
+  g_assert_true(gtk_revealer_get_reveal_child(window->color_ruler_revealer));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//with Black & white and Posterize on, a click on the one not on the ruler moves the ruler to it, the next one
+//switches it off and gives the ruler back to the other
+static void
+test_color_effect_ruler_moves(void)
+{
+  WaytatorWindow *window = test_window_in_color_tool();
+  GtkWidget *black_white = window->color_effect_buttons[WAYTATOR_COLOR_EFFECT_BLACK_WHITE];
+  GtkWidget *posterize = window->color_effect_buttons[WAYTATOR_COLOR_EFFECT_POSTERIZE];
+
+  gtk_toggle_button_set_active(window->color_tabs[2], TRUE);
+  test_click(black_white);
+  test_click(posterize);
+  g_assert_cmpint(window->color_effect, ==, WAYTATOR_COLOR_EFFECT_POSTERIZE);
+  g_assert_true(gtk_widget_has_css_class(posterize, "ruled"));
+
+  test_click(black_white);
+  g_assert_true(window->color_edit.effects[WAYTATOR_COLOR_EFFECT_BLACK_WHITE]);
+  g_assert_cmpint(window->color_effect, ==, WAYTATOR_COLOR_EFFECT_BLACK_WHITE);
+
+  test_click(black_white);
+  g_assert_false(window->color_edit.effects[WAYTATOR_COLOR_EFFECT_BLACK_WHITE]);
+  g_assert_cmpint(window->color_effect, ==, WAYTATOR_COLOR_EFFECT_POSTERIZE);
+  g_assert_false(gtk_widget_has_css_class(posterize, "ruled"));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//a flip from the keyboard while something is set applies it first, so the flipped image keeps it
 static void
 test_color_applies_before_flip(void)
 {
   WaytatorWindow *window = test_window_in_color_tool();
   const guint32 before = test_document_pixel(window);
 
-  gtk_range_set_value(GTK_RANGE(window->color_scales[0]), -60.0);
+  test_turn_dial(window, 0, -60);
   gtk_widget_activate_action(GTK_WIDGET(window), "win.flip-horizontal", NULL);
   g_assert_false(waytator_window_color_pending(window));
   g_assert_cmphex(test_document_pixel(window), !=, before);
@@ -298,8 +371,10 @@ main(int   argc,
     g_assert_true(g_application_register(G_APPLICATION(test_app), NULL, NULL));
     g_test_add_func("/window-tool/tool-change-calls-off-the-stroke", test_tool_change_calls_off_the_stroke);
     g_test_add_func("/window-tool/color-applies-on-leaving", test_color_applies_on_leaving);
-    g_test_add_func("/window-tool/color-undo-resets-sliders", test_color_undo_resets_sliders);
-    g_test_add_func("/window-tool/color-apply-and-looks", test_color_apply_and_looks);
+    g_test_add_func("/window-tool/color-undo-resets", test_color_undo_resets);
+    g_test_add_func("/window-tool/color-applies-as-one-step", test_color_applies_as_one_step);
+    g_test_add_func("/window-tool/color-ruler-only-when-needed", test_color_ruler_only_when_needed);
+    g_test_add_func("/window-tool/color-effect-ruler-moves", test_color_effect_ruler_moves);
     g_test_add_func("/window-tool/color-applies-before-flip", test_color_applies_before_flip);
     result = g_test_run();
     g_clear_object(&test_app);

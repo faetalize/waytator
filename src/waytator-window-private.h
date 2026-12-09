@@ -181,13 +181,24 @@ struct _WaytatorWindow {
   GtkWidget *size_focus_before;
   GtkSpinButton *text_size_spin;
   GtkDropDown *blur_type_dropdown;
-  //the Color tool's options, see waytator-window-color.c: its sliders slide up out of the pill like the size slider
-  GtkRevealer *color_drawer;
-  GtkGrid *color_sliders;
-  GtkWidget *color_actions;
-  GtkMenuButton *color_looks_button;
-  GtkScale *color_scales[WAYTATOR_COLOR_N_SLIDERS];
-  GtkLabel *color_values[WAYTATOR_COLOR_N_SLIDERS];
+  //the Color tool's options, built in waytator-window-color.c: tabs and buttons on top, the ruler that slides in
+  //when there is something to set, and the tab's own row of dials, looks or effects
+  GtkWidget *color_panel;
+  GtkToggleButton *color_tabs[3];
+  GtkWidget *color_compare_button;
+  GtkRevealer *color_ruler_revealer;
+  GtkWidget *color_ruler;
+  GtkStack *color_pages;
+  //Auto first, then one per dial
+  GtkWidget *color_dials[WAYTATOR_COLOR_N_SLIDERS + 1];
+  GtkScrolledWindow *color_looks_scroller;
+  GtkWidget *color_looks_back;
+  GtkWidget *color_looks_forward;
+  GtkWidget *color_look_buttons[WAYTATOR_COLOR_N_LOOKS];
+  GtkWidget *color_look_pictures[WAYTATOR_COLOR_N_LOOKS];
+  GtkWidget *color_effect_buttons[WAYTATOR_COLOR_N_EFFECTS];
+  //slides the looks along for the arrows at their ends
+  AdwAnimation *color_looks_glide;
   GtkCssProvider *window_css_provider;
   GtkCssProvider *widget_css_provider;
   char *shortcut_accels[WAYTATOR_N_SHORTCUTS];
@@ -203,10 +214,27 @@ struct _WaytatorWindow {
   GdkTexture *texture;
   cairo_surface_t *image_surface;
   WaytatorDocument *document;
-  //where the Color tool's sliders are. they show on the image through color_preview until they are applied, which
-  //happens on Apply, on leaving the tool, and before a copy or a save
-  WaytatorColorAdjust color_adjust;
+  //what the Color tool is set to. it shows on the image through color_preview until it is applied, which happens
+  //on Apply, on leaving the tool, and before a copy, a save, a turn or a flip
+  WaytatorColorEdit color_edit;
   WaytatorColorPreview *color_preview;
+  //the tab showing, the dial on the ruler, and the effect on the ruler in the Effects tab or -1
+  int color_tab;
+  int color_dial;
+  int color_effect;
+  //Auto's matrix for this image, worked out the first time Auto is switched on
+  WaytatorColorMatrix color_auto_matrix;
+  gboolean color_auto_ready;
+  //held down to see the image as it was
+  gboolean color_comparing;
+  //a small copy of the image for the looks' pictures, and the edit they were last made for
+  cairo_surface_t *color_thumb;
+  WaytatorColorEdit color_thumbs_edit;
+  gboolean color_thumbs_ready;
+  guint color_thumbs_id;
+  //a drag over the looks moves them once it has gone far enough to not be a click
+  double color_looks_drag_from;
+  gboolean color_looks_dragged;
   WaytatorStroke *current_stroke;
   //what the select tool has picked. it lives in the document's list, so it is dropped whenever that is swapped
   WaytatorStroke *selected_stroke;
@@ -424,14 +452,20 @@ void waytator_window_commit_transformed_surface(WaytatorWindow  *self,
 //the Color tool, see waytator-window-color.c
 void waytator_window_install_color_actions(GtkWidgetClass *widget_class);
 void waytator_window_setup_color(WaytatorWindow *self);
-//whether a slider is off 0, with what it does shown on the image but not yet part of it
+//whether anything is set, shown on the image but not yet part of it
 gboolean waytator_window_color_pending(WaytatorWindow *self);
-//makes the sliders part of the image as one undo step, nothing when they are all at 0
+//makes what is set part of the image as one undo step, nothing when nothing is
 void waytator_window_apply_color(WaytatorWindow *self);
-//puts the sliders back to 0 and the image as it is, TRUE when one was off 0
+//puts everything back and the image as it is, TRUE when something was set
 gboolean waytator_window_reset_color(WaytatorWindow *self);
-//shows the image as it is with the sliders over it, after the image was swapped for another
-void waytator_window_show_color(WaytatorWindow *self);
+//after color_edit changed: the image, the controls and the history buttons follow it
+void waytator_window_color_edit_changed(WaytatorWindow *self);
+//the image was swapped for another, or for the same with a change made: nothing set carries over to it
+void waytator_window_color_image_changed(WaytatorWindow *self);
+//TRUE shows the image as it was while held
+void waytator_window_color_compare(WaytatorWindow *self,
+                                   gboolean        comparing);
+void waytator_window_color_dispose(WaytatorWindow *self);
 
 gboolean waytator_window_get_image_point(WaytatorWindow *self,
                                          double          widget_x,

@@ -732,10 +732,7 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
   gtk_widget_set_visible(self->settings_group,
                          self->texture != NULL && !is_pan_tool && !is_ocr_tool);
   gtk_widget_set_visible(self->crop_actions, is_crop_tool);
-  gtk_widget_set_visible(self->color_actions, is_color_tool);
-  //a revealer that slides up keeps its width while closed, so it goes altogether with the other tools
-  gtk_widget_set_visible(GTK_WIDGET(self->color_drawer), is_color_tool);
-  gtk_revealer_set_reveal_child(self->color_drawer, is_color_tool);
+  gtk_widget_set_visible(self->color_panel, is_color_tool);
   gtk_widget_set_visible(GTK_WIDGET(self->color_button),
                           !is_pan_tool &&
                           !is_crop_tool &&

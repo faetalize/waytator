@@ -30,6 +30,8 @@ waytator_sources = files(
   'waytator-clipboard.h',
   'waytator-color.c',
   'waytator-color.h',
+  'waytator-color-widgets.c',
+  'waytator-color-widgets.h',
   'waytator-command-line.c',
   'waytator-command-line.h',
   'waytator-countdown.c',

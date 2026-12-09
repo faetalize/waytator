@@ -3453,7 +3453,7 @@ waytator_window_refresh_image_from_document(WaytatorWindow *self)
 
   if (!waytator_document_get_image(self->document, &pixels, &width, &height, &stride)) {
     gtk_picture_set_paintable(self->picture, NULL);
-    waytator_window_reset_color(self);
+    waytator_window_color_image_changed(self);
     return FALSE;
   }
 
@@ -3465,8 +3465,8 @@ waytator_window_refresh_image_from_document(WaytatorWindow *self)
   self->image_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
   waytator_window_copy_image_bytes_to_surface(self->image_surface, pixels, stride);
   gtk_picture_set_paintable(self->picture, GDK_PAINTABLE(self->texture));
-  //the sliders were for the image before, this one is new or already has them applied
-  waytator_window_reset_color(self);
+  //what the Color tool was set to was for the image before, this one is new or already has it applied
+  waytator_window_color_image_changed(self);
   //a new image, or one cropped or rotated to a new size, starts out in the middle. anything else, like undoing a
   //stroke, leaves it where it is
   if (width != old_width || height != old_height)
@@ -5572,7 +5572,7 @@ waytator_window_dispose(GObject *object)
   g_clear_object(&self->current_file);
   g_clear_pointer(&self->source_name, g_free);
   g_clear_object(&self->texture);
-  g_clear_object(&self->color_preview);
+  waytator_window_color_dispose(self);
   if (self->image_surface != NULL) {
     cairo_surface_destroy(self->image_surface);
     self->image_surface = NULL;
@@ -5744,10 +5744,7 @@ waytator_window_bind_template_children(GtkWidgetClass *widget_class)
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, size_drawer_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, text_size_spin);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, blur_type_dropdown);
-  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, color_drawer);
-  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, color_sliders);
-  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, color_actions);
-  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, color_looks_button);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, color_panel);
 }
 
 static void
