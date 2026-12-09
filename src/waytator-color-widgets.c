@@ -764,3 +764,274 @@ waytator_color_thumb_set_texture(WaytatorColorThumb *thumb,
   g_set_object(&thumb->texture, texture);
   gtk_widget_queue_draw(GTK_WIDGET(thumb));
 }
+
+struct _WaytatorColorSwatch {
+  GtkWidget parent_instance;
+
+  int diameter;
+  int margin;
+  GdkRGBA color;
+  gboolean selected;
+  gboolean rainbow;
+  gboolean has_middle;
+};
+
+G_DEFINE_FINAL_TYPE(WaytatorColorSwatch, waytator_color_swatch, GTK_TYPE_WIDGET)
+
+static void
+waytator_color_swatch_measure(GtkWidget      *widget,
+                              GtkOrientation  orientation,
+                              int             for_size,
+                              int            *minimum,
+                              int            *natural,
+                              int            *minimum_baseline,
+                              int            *natural_baseline)
+{
+  WaytatorColorSwatch *self = WAYTATOR_COLOR_SWATCH(widget);
+
+  (void) orientation;
+  (void) for_size;
+  (void) minimum_baseline;
+  (void) natural_baseline;
+
+  *minimum = *natural = self->diameter + 2 * self->margin;
+}
+
+static GskPath *
+waytator_color_swatch_circle(double x,
+                             double y,
+                             double radius)
+{
+  g_autoptr(GskPathBuilder) builder = gsk_path_builder_new();
+
+  gsk_path_builder_add_circle(builder, &GRAPHENE_POINT_INIT(x, y), radius);
+  return gsk_path_builder_to_path(builder);
+}
+
+static void
+waytator_color_swatch_snapshot(GtkWidget   *widget,
+                               GtkSnapshot *snapshot)
+{
+  WaytatorColorSwatch *self = WAYTATOR_COLOR_SWATCH(widget);
+  const double x = gtk_widget_get_width(widget) / 2.0;
+  const double y = gtk_widget_get_height(widget) / 2.0;
+  const double radius = self->diameter / 2.0;
+  const GdkRGBA white = { 1.0, 1.0, 1.0, 1.0 };
+  const GdkRGBA edge = { 1.0, 1.0, 1.0, 0.22 };
+  GdkRGBA color = self->color;
+
+  color.alpha = 1.0;
+
+  if (self->rainbow) {
+    //the ring is cut out of a full circle, so what is behind shows through its middle
+    static const GskColorStop stops[] = {
+      { 0.0f, { 1.0f, 0.2f, 0.2f, 1.0f } },
+      { 0.16f, { 1.0f, 0.73f, 0.13f, 1.0f } },
+      { 0.33f, { 0.93f, 0.93f, 0.2f, 1.0f } },
+      { 0.5f, { 0.2f, 0.8f, 0.33f, 1.0f } },
+      { 0.66f, { 0.2f, 0.73f, 0.93f, 1.0f } },
+      { 0.83f, { 0.67f, 0.27f, 0.93f, 1.0f } },
+      { 1.0f, { 1.0f, 0.2f, 0.2f, 1.0f } },
+    };
+    g_autoptr(GskPathBuilder) builder = gsk_path_builder_new();
+    g_autoptr(GskPath) ring = NULL;
+    const graphene_rect_t bounds = GRAPHENE_RECT_INIT(x - radius, y - radius, radius * 2.0, radius * 2.0);
+
+    gsk_path_builder_add_circle(builder, &GRAPHENE_POINT_INIT(x, y), radius);
+    gsk_path_builder_add_circle(builder, &GRAPHENE_POINT_INIT(x, y), radius - 4.0);
+    ring = gsk_path_builder_to_path(builder);
+    gtk_snapshot_push_fill(snapshot, ring, GSK_FILL_RULE_EVEN_ODD);
+    gtk_snapshot_append_conic_gradient(snapshot, &bounds, &GRAPHENE_POINT_INIT(x, y), 0.0f, stops, G_N_ELEMENTS(stops));
+    gtk_snapshot_pop(snapshot);
+
+    if (self->has_middle) {
+      g_autoptr(GskPath) middle = waytator_color_swatch_circle(x, y, radius - 4.0);
+
+      gtk_snapshot_append_fill(snapshot, middle, GSK_FILL_RULE_WINDING, &color);
+    }
+  } else {
+    g_autoptr(GskPath) dot = waytator_color_swatch_circle(x, y, radius);
+    g_autoptr(GskPath) rim = waytator_color_swatch_circle(x, y, radius - 0.5);
+    g_autoptr(GskStroke) hairline = gsk_stroke_new(1.0f);
+
+    gtk_snapshot_append_fill(snapshot, dot, GSK_FILL_RULE_WINDING, &color);
+    //so black and white still read as dots on the dark pill
+    gtk_snapshot_append_stroke(snapshot, rim, hairline, &edge);
+  }
+
+  if (self->selected) {
+    g_autoptr(GskPath) ring = waytator_color_swatch_circle(x, y, radius + 3.0);
+    g_autoptr(GskStroke) stroke = gsk_stroke_new(2.0f);
+
+    gtk_snapshot_append_stroke(snapshot, ring, stroke, &white);
+  }
+}
+
+static void
+waytator_color_swatch_class_init(WaytatorColorSwatchClass *klass)
+{
+  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS(klass);
+
+  widget_class->measure = waytator_color_swatch_measure;
+  widget_class->snapshot = waytator_color_swatch_snapshot;
+  gtk_widget_class_set_css_name(widget_class, "colorswatch");
+  gtk_widget_class_set_accessible_role(widget_class, GTK_ACCESSIBLE_ROLE_IMG);
+}
+
+static void
+waytator_color_swatch_init(WaytatorColorSwatch *self)
+{
+  self->diameter = 20;
+  self->margin = 6;
+  self->color = (GdkRGBA) { 0.0, 0.0, 0.0, 1.0 };
+  gtk_widget_set_can_target(GTK_WIDGET(self), FALSE);
+}
+
+GtkWidget *
+waytator_color_swatch_new(int diameter,
+                          int margin)
+{
+  WaytatorColorSwatch *self = g_object_new(WAYTATOR_TYPE_COLOR_SWATCH, NULL);
+
+  self->diameter = diameter;
+  self->margin = margin;
+  return GTK_WIDGET(self);
+}
+
+void
+waytator_color_swatch_set_color(WaytatorColorSwatch *swatch,
+                                const GdkRGBA       *color)
+{
+  swatch->color = *color;
+  gtk_widget_queue_draw(GTK_WIDGET(swatch));
+}
+
+void
+waytator_color_swatch_set_selected(WaytatorColorSwatch *swatch,
+                                   gboolean             selected)
+{
+  if (swatch->selected == selected)
+    return;
+
+  swatch->selected = selected;
+  gtk_widget_queue_draw(GTK_WIDGET(swatch));
+}
+
+void
+waytator_color_swatch_set_rainbow(WaytatorColorSwatch *swatch,
+                                  const GdkRGBA       *middle)
+{
+  swatch->rainbow = TRUE;
+  swatch->has_middle = middle != NULL;
+  if (middle != NULL)
+    swatch->color = *middle;
+  gtk_widget_queue_draw(GTK_WIDGET(swatch));
+}
+
+struct _WaytatorFadeBin {
+  GtkWidget parent_instance;
+
+  GtkWidget *child;
+  double fade;
+  gboolean start;
+  gboolean end;
+};
+
+G_DEFINE_FINAL_TYPE(WaytatorFadeBin, waytator_fade_bin, GTK_TYPE_WIDGET)
+
+static void
+waytator_fade_bin_snapshot(GtkWidget   *widget,
+                           GtkSnapshot *snapshot)
+{
+  WaytatorFadeBin *self = WAYTATOR_FADE_BIN(widget);
+  const double width = gtk_widget_get_width(widget);
+  const double height = gtk_widget_get_height(widget);
+  const float fade = (float) MIN(self->fade / width, 0.5);
+  //a couple of pixels wholly gone at the very edge, then up to whole over the rest of the fade
+  const float gone = (float) MIN(2.0 / width, fade / 2.0f);
+  const GskColorStop stops[] = {
+    { 0.0f, { 0.0f, 0.0f, 0.0f, self->start ? 0.0f : 1.0f } },
+    { gone, { 0.0f, 0.0f, 0.0f, self->start ? 0.0f : 1.0f } },
+    { fade, { 0.0f, 0.0f, 0.0f, 1.0f } },
+    { 1.0f - fade, { 0.0f, 0.0f, 0.0f, 1.0f } },
+    { 1.0f - gone, { 0.0f, 0.0f, 0.0f, self->end ? 0.0f : 1.0f } },
+    { 1.0f, { 0.0f, 0.0f, 0.0f, self->end ? 0.0f : 1.0f } },
+  };
+
+  if (self->child == NULL)
+    return;
+
+  if ((!self->start && !self->end) || width <= 0.0) {
+    gtk_widget_snapshot_child(widget, self->child, snapshot);
+    return;
+  }
+
+  gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_ALPHA);
+  gtk_snapshot_append_linear_gradient(snapshot,
+                                      &GRAPHENE_RECT_INIT(0, 0, width, height),
+                                      &GRAPHENE_POINT_INIT(0, 0),
+                                      &GRAPHENE_POINT_INIT(width, 0),
+                                      stops,
+                                      G_N_ELEMENTS(stops));
+  gtk_snapshot_pop(snapshot);
+  gtk_widget_snapshot_child(widget, self->child, snapshot);
+  gtk_snapshot_pop(snapshot);
+}
+
+static void
+waytator_fade_bin_dispose(GObject *object)
+{
+  WaytatorFadeBin *self = WAYTATOR_FADE_BIN(object);
+
+  g_clear_pointer(&self->child, gtk_widget_unparent);
+  G_OBJECT_CLASS(waytator_fade_bin_parent_class)->dispose(object);
+}
+
+static void
+waytator_fade_bin_class_init(WaytatorFadeBinClass *klass)
+{
+  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS(klass);
+
+  G_OBJECT_CLASS(klass)->dispose = waytator_fade_bin_dispose;
+  widget_class->snapshot = waytator_fade_bin_snapshot;
+  gtk_widget_class_set_layout_manager_type(widget_class, GTK_TYPE_BIN_LAYOUT);
+  gtk_widget_class_set_css_name(widget_class, "fadebin");
+}
+
+static void
+waytator_fade_bin_init(WaytatorFadeBin *self)
+{
+  (void) self;
+}
+
+GtkWidget *
+waytator_fade_bin_new(double fade)
+{
+  WaytatorFadeBin *self = g_object_new(WAYTATOR_TYPE_FADE_BIN, NULL);
+
+  self->fade = fade;
+  return GTK_WIDGET(self);
+}
+
+void
+waytator_fade_bin_set_child(WaytatorFadeBin *bin,
+                            GtkWidget       *child)
+{
+  g_clear_pointer(&bin->child, gtk_widget_unparent);
+  bin->child = child;
+  if (child != NULL)
+    gtk_widget_set_parent(child, GTK_WIDGET(bin));
+}
+
+void
+waytator_fade_bin_set_fades(WaytatorFadeBin *bin,
+                            gboolean         start,
+                            gboolean         end)
+{
+  if (bin->start == start && bin->end == end)
+    return;
+
+  bin->start = start;
+  bin->end = end;
+  gtk_widget_queue_draw(GTK_WIDGET(bin));
+}

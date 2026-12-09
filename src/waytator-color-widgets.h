@@ -51,4 +51,32 @@ GtkWidget *waytator_color_thumb_new(int width,
 void waytator_color_thumb_set_texture(WaytatorColorThumb *thumb,
                                       GdkTexture         *texture);
 
+//a color as a round dot. picked, a white ring goes round it with a gap. as the rainbow ring of the button for any
+//other color, it shows that color in its middle once it has one
+#define WAYTATOR_TYPE_COLOR_SWATCH (waytator_color_swatch_get_type())
+G_DECLARE_FINAL_TYPE(WaytatorColorSwatch, waytator_color_swatch, WAYTATOR, COLOR_SWATCH, GtkWidget)
+
+//diameter is the dot's, margin the room round it for the ring
+GtkWidget *waytator_color_swatch_new(int diameter,
+                                     int margin);
+//alpha is left out, a pinned color is always shown whole
+void waytator_color_swatch_set_color(WaytatorColorSwatch *swatch,
+                                     const GdkRGBA       *color);
+void waytator_color_swatch_set_selected(WaytatorColorSwatch *swatch,
+                                        gboolean             selected);
+//the rainbow ring, with color in its middle or nothing, NULL
+void waytator_color_swatch_set_rainbow(WaytatorColorSwatch *swatch,
+                                       const GdkRGBA       *middle);
+
+//holds one child and fades it out over the given width at either end, for a row that is cut off there
+#define WAYTATOR_TYPE_FADE_BIN (waytator_fade_bin_get_type())
+G_DECLARE_FINAL_TYPE(WaytatorFadeBin, waytator_fade_bin, WAYTATOR, FADE_BIN, GtkWidget)
+
+GtkWidget *waytator_fade_bin_new(double fade);
+void waytator_fade_bin_set_child(WaytatorFadeBin *bin,
+                                 GtkWidget       *child);
+void waytator_fade_bin_set_fades(WaytatorFadeBin *bin,
+                                 gboolean         start,
+                                 gboolean         end);
+
 G_END_DECLS

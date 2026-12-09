@@ -2,6 +2,7 @@
 //finger on the toolbar does, and the Color tool: when what it is set to becomes part of the image, and its ruler.
 //skips where gtk4-broadwayd isn't installed
 #include <adwaita.h>
+#include <math.h>
 #include <glib/gstdio.h>
 #include <signal.h>
 #include <sys/prctl.h>
@@ -344,6 +345,137 @@ test_color_applies_before_flip(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+static gboolean
+test_same_color(const GdkRGBA *left,
+                const GdkRGBA *right)
+{
+  return fabs(left->red - right->red) < 0.002 && fabs(left->green - right->green) < 0.002
+      && fabs(left->blue - right->blue) < 0.002;
+}
+
+//what a test saved, so the next one starts from the defaults
+static void
+test_forget_settings(void)
+{
+  g_autofree char *path = g_build_filename(g_get_user_config_dir(), "waytator", "settings.ini", NULL);
+
+  g_remove(path);
+}
+
+//drawing tools start on the first pinned color, and a color's key or its circle picks it for the tool in use
+static void
+test_palette_picks(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+
+  g_assert_cmpuint(window->palette_built, ==, window->n_palette_colors);
+  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[0]));
+
+  waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 2);
+  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[2]));
+  g_signal_emit_by_name(window->palette_buttons[1], "clicked");
+  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[1]));
+
+  //the highlighter keeps its own transparency
+  gtk_toggle_button_set_active(window->highlighter_tool_button, TRUE);
+  {
+    const double alpha = window->tool_colors[WAYTATOR_TOOL_MARKER].alpha;
+
+    waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST);
+    g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_MARKER], &window->palette_colors[0]));
+    g_assert_cmpfloat(window->tool_colors[WAYTATOR_TOOL_MARKER].alpha, ==, alpha);
+  }
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//changing a pinned color changes it for the tools drawing with it, and only for those. another color can be pinned
+static void
+test_palette_change_and_pin(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  const GdkRGBA teal = { 0.0, 0.5, 0.5, 1.0 };
+  const GdkRGBA brown = { 0.5, 0.3, 0.1, 1.0 };
+  const guint pinned = window->n_palette_colors;
+
+  waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 1);
+  gtk_toggle_button_set_active(window->rectangle_tool_button, TRUE);
+  waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 2);
+
+  waytator_window_change_pinned_color(window, 1, &teal);
+  g_assert_true(test_same_color(&window->palette_colors[1], &teal));
+  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &teal));
+  g_assert_false(test_same_color(&window->tool_colors[WAYTATOR_TOOL_RECTANGLE], &teal));
+
+  waytator_window_set_stroke_color(window, &brown);
+  g_assert_true(waytator_window_pin_color(window, &brown));
+  g_assert_cmpuint(window->n_palette_colors, ==, pinned + 1);
+  g_assert_cmpuint(window->palette_built, ==, pinned + 1);
+  g_assert_true(test_same_color(&window->palette_colors[pinned], &brown));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+  test_forget_settings();
+}
+
+//four circles at most, with half of the next showing, until the chevron shows them all. a window too narrow for that
+//gets fewer and no chevron, there being nothing more it could show
+static void
+test_palette_fit(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  const GdkRGBA grey = { 0.5, 0.5, 0.5, 1.0 };
+
+  while (window->n_palette_colors < WAYTATOR_MAX_PALETTE_COLORS)
+    waytator_window_pin_color(window, &grey);
+  g_assert_cmpuint(window->palette_built, ==, 9);
+
+  window->chrome_width = 1200;
+  waytator_window_palette_fit(window);
+  g_assert_cmpfloat(window->palette_width_to, ==, 4 * 34 + 15);
+  g_assert_true(gtk_widget_get_visible(window->palette_expand));
+
+  window->palette_expanded = TRUE;
+  waytator_window_palette_fit(window);
+  g_assert_cmpfloat(window->palette_width_to, ==, 9 * 34 - 2);
+
+  window->chrome_width = 360;
+  waytator_window_palette_fit(window);
+  g_assert_cmpfloat(window->palette_width_to, <, 4 * 34 + 15);
+  g_assert_false(gtk_widget_get_visible(window->palette_expand));
+
+  window->palette_expanded = FALSE;
+  gtk_window_destroy(GTK_WINDOW(window));
+  test_forget_settings();
+}
+
+//a Primary that was changed becomes the first pinned color, the one drawing tools start on now. it doesn't when the
+//pinned colors were changed too
+static void
+test_palette_takes_over_primary(void)
+{
+  g_autofree char *folder = g_build_filename(g_get_user_config_dir(), "waytator", NULL);
+  g_autofree char *path = g_build_filename(folder, "settings.ini", NULL);
+  const GdkRGBA purple = { 0.5, 0.0, 0.5, 1.0 };
+  const GdkRGBA green = { 0.0, 1.0, 0.0, 1.0 };
+  WaytatorWindow *window;
+
+  g_assert_cmpint(g_mkdir_with_parents(folder, 0700), ==, 0);
+  g_assert_true(g_file_set_contents(path, "[preferences]\ndefault_primary_color=rgb(128,0,128)\n", -1, NULL));
+  window = test_window_with_image();
+  g_assert_true(test_same_color(&window->palette_colors[0], &purple));
+  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &purple));
+  gtk_window_destroy(GTK_WINDOW(window));
+
+  g_assert_true(g_file_set_contents(path,
+                                    "[preferences]\ndefault_primary_color=rgb(128,0,128)\n"
+                                    "palette_colors=rgb(0,255,0);rgb(0,0,255);\n",
+                                    -1, NULL));
+  window = test_window_with_image();
+  g_assert_true(test_same_color(&window->palette_colors[0], &green));
+  gtk_window_destroy(GTK_WINDOW(window));
+  test_forget_settings();
+}
+
 static void
 test_die_with_us(gpointer user_data)
 {
@@ -457,6 +589,10 @@ main(int   argc,
     g_test_add_func("/window-tool/color-applies-before-flip", test_color_applies_before_flip);
     g_test_add_func("/window-tool/color-compare-is-a-shortcut", test_color_compare_is_a_shortcut);
     g_test_add_func("/window-tool/color-compare-shortcut-holds", test_color_compare_shortcut_holds);
+    g_test_add_func("/window-tool/palette-picks", test_palette_picks);
+    g_test_add_func("/window-tool/palette-change-and-pin", test_palette_change_and_pin);
+    g_test_add_func("/window-tool/palette-fit", test_palette_fit);
+    g_test_add_func("/window-tool/palette-takes-over-primary", test_palette_takes_over_primary);
     result = g_test_run();
     g_clear_object(&test_app);
   }

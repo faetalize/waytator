@@ -20,6 +20,7 @@
 #include "waytator-stroke.h"
 #include "waytator-tablet-button.h"
 #include "waytator-transform.h"
+#include "waytator-color-widgets.h"
 #include "waytator-video-editor.h"
 #include "waytator-video-profile.h"
 #include "waytator-window-test-report.h"
@@ -66,7 +67,7 @@ waytator_window_apply_default_tool_colors(WaytatorWindow *self)
   int i;
 
   for (i = 0; i < WAYTATOR_N_TOOLS; i++) {
-    self->tool_colors[i] = self->default_primary_color;
+    waytator_window_first_pinned_color(self, &self->tool_colors[i]);
     self->tool_fill_colors[i] = self->default_fill_color;
   }
 
@@ -106,13 +107,23 @@ waytator_window_restore_last_tool(WaytatorWindow *self)
 static void
 waytator_window_sync_active_tool_colors(WaytatorWindow *self)
 {
-  if (self->color_button == NULL || self->fill_color_button == NULL)
+  if (self->fill_color_button == NULL)
     return;
 
   self->updating_ui = TRUE;
-  gtk_color_dialog_button_set_rgba(self->color_button, &self->tool_colors[self->active_tool]);
+  waytator_window_palette_sync(self);
   gtk_color_dialog_button_set_rgba(self->fill_color_button, &self->tool_fill_colors[self->active_tool]);
   self->updating_ui = FALSE;
+}
+
+//the same as the settings file writes them, eight bits a channel: the built-in colors aren't whole steps of it
+static gboolean
+waytator_window_same_color(const GdkRGBA *left,
+                           const GdkRGBA *right)
+{
+  return lround(left->red * 255.0) == lround(right->red * 255.0)
+      && lround(left->green * 255.0) == lround(right->green * 255.0)
+      && lround(left->blue * 255.0) == lround(right->blue * 255.0);
 }
 
 static gboolean
@@ -683,6 +694,8 @@ waytator_window_load_preferences(WaytatorWindow *self)
 {
   gboolean from_file[WAYTATOR_N_SHORTCUTS] = { FALSE };
   gboolean unbind[WAYTATOR_N_SHORTCUTS] = { FALSE };
+  GdkRGBA primary;
+  gboolean has_primary;
   g_autofree char *path = waytator_settings_path();
   g_autoptr(GKeyFile) key_file = g_key_file_new();
   g_autoptr(GError) error = NULL;
@@ -761,6 +774,12 @@ waytator_window_load_preferences(WaytatorWindow *self)
                                                     "size_slider_visible",
                                                     NULL);
 
+  if (g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, "pinned_colors_expanded", NULL))
+    self->palette_expanded = g_key_file_get_boolean(key_file,
+                                                    WAYTATOR_SETTINGS_GROUP,
+                                                    "pinned_colors_expanded",
+                                                    NULL);
+
   if (g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, "allow_highlighter_overlap", NULL))
     self->allow_highlighter_overlap = g_key_file_get_boolean(key_file,
                                                              WAYTATOR_SETTINGS_GROUP,
@@ -825,9 +844,7 @@ waytator_window_load_preferences(WaytatorWindow *self)
     }
   }
 
-  waytator_window_load_rgba_preference(key_file,
-                                       "default_primary_color",
-                                       &self->default_primary_color);
+  has_primary = waytator_window_load_rgba_preference(key_file, "default_primary_color", &primary);
   waytator_window_load_rgba_preference(key_file,
                                        "default_highlighter_color",
                                        &self->default_highlighter_color);
@@ -849,6 +866,16 @@ waytator_window_load_preferences(WaytatorWindow *self)
         self->n_palette_colors++;
     }
   }
+
+  //Primary was the drawing tools' starting color, which the first pinned color is now. a Primary that was changed
+  //takes its place, unless that pinned color was changed too. Primary isn't saved any more, so this happens once
+  if (has_primary
+      && self->n_palette_colors > 0
+      && !waytator_window_same_color(&primary, &waytator_default_palette[0])
+      && waytator_window_same_color(&self->palette_colors[0], &waytator_default_palette[0])) {
+    self->palette_colors[0] = primary;
+    self->palette_colors[0].alpha = 1.0;
+  }
 }
 
 //every window keeps its own copy of the preferences, a stale one would undo a change the next time it saves
@@ -862,15 +889,19 @@ waytator_window_reload_preferences(GtkApplication *app,
   for (GList *link = gtk_application_get_windows(app); link != NULL; link = link->next) {
     WaytatorWindow *other;
     gboolean size_drawer_open;
+    gboolean palette_expanded;
 
     if (!WAYTATOR_IS_WINDOW(link->data) || link->data == (gpointer) except)
       continue;
 
     other = WAYTATOR_WINDOW(link->data);
-    //whether the drawer is open is saved too, but each window has its own drawer
+    //whether the drawer is open is saved too, but each window has its own drawer, and its own pinned colors' chevron
     size_drawer_open = other->size_drawer_open;
+    palette_expanded = other->palette_expanded;
     waytator_window_load_preferences(other);
     other->size_drawer_open = size_drawer_open;
+    other->palette_expanded = palette_expanded;
+    waytator_window_palette_rebuild(other);
     waytator_window_update_window_background(other);
     waytator_window_update_widget_appearance(other);
     waytator_window_update_copy_controls(other);
@@ -887,7 +918,6 @@ waytator_window_save_preferences(WaytatorWindow *self)
   g_autofree char *directory = g_path_get_dirname(path);
   g_autoptr(GKeyFile) key_file = g_key_file_new();
   g_autofree char *data = NULL;
-  g_autofree char *default_primary_color = gdk_rgba_to_string(&self->default_primary_color);
   g_autofree char *default_highlighter_color = gdk_rgba_to_string(&self->default_highlighter_color);
   g_autofree char *default_fill_color = gdk_rgba_to_string(&self->default_fill_color);
   g_autoptr(GKeyFile) previous = g_key_file_new();
@@ -935,6 +965,10 @@ waytator_window_save_preferences(WaytatorWindow *self)
                          WAYTATOR_SETTINGS_GROUP,
                          "size_slider_visible",
                          self->size_drawer_open);
+  g_key_file_set_boolean(key_file,
+                         WAYTATOR_SETTINGS_GROUP,
+                         "pinned_colors_expanded",
+                         self->palette_expanded);
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++)
     g_key_file_set_string(key_file,
                           WAYTATOR_SETTINGS_GROUP,
@@ -944,10 +978,6 @@ waytator_window_save_preferences(WaytatorWindow *self)
                          WAYTATOR_SETTINGS_GROUP,
                          "angle_snap_modifiers",
                          self->angle_snap_modifiers);
-  g_key_file_set_string(key_file,
-                        WAYTATOR_SETTINGS_GROUP,
-                        "default_primary_color",
-                        default_primary_color);
   g_key_file_set_string(key_file,
                         WAYTATOR_SETTINGS_GROUP,
                         "default_highlighter_color",
@@ -1161,27 +1191,6 @@ waytator_window_angle_snap_modifier_changed(AdwComboRow    *row,
     return;
 
   self->angle_snap_modifiers = snap_modifiers[selected];
-  waytator_window_save_preferences(self);
-}
-
-static void
-waytator_window_default_primary_color_changed(GObject    *object,
-                                              GParamSpec *pspec,
-                                              gpointer    user_data)
-{
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-  const GdkRGBA *rgba;
-
-  (void) pspec;
-
-  rgba = gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(object));
-  if (rgba == NULL)
-    return;
-
-  self->default_primary_color = *rgba;
-  waytator_window_apply_default_tool_colors(self);
-  waytator_window_sync_active_tool_colors(self);
-  gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
   waytator_window_save_preferences(self);
 }
 
@@ -1477,8 +1486,18 @@ waytator_window_palette_color_changed(GObject    *object,
   if (rgba == NULL || index >= self->n_palette_colors)
     return;
 
-  self->palette_colors[index] = *rgba;
+  waytator_window_change_pinned_color(self, index, rgba);
+}
+
+//after a pinned color was added or taken away: saved, and the toolbar and every window show it
+static void
+waytator_window_palette_count_changed(WaytatorWindow *self)
+{
+  waytator_window_rebuild_palette_rows(self);
   waytator_window_save_preferences(self);
+  waytator_window_reload_preferences(gtk_window_get_application(GTK_WINDOW(self)), self);
+  waytator_window_palette_rebuild(self);
+  waytator_window_update_palette_preferences(self);
 }
 
 static void
@@ -1488,7 +1507,8 @@ waytator_window_palette_remove_clicked(GtkButton *button,
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
   const guint index = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(button), "palette-index"));
 
-  if (index >= self->n_palette_colors)
+  //the last one stays, drawing tools start on it
+  if (index >= self->n_palette_colors || self->n_palette_colors <= 1)
     return;
 
   //the keys stay with their position, only the colors move up
@@ -1496,8 +1516,7 @@ waytator_window_palette_remove_clicked(GtkButton *button,
     self->palette_colors[i] = self->palette_colors[i + 1];
   self->n_palette_colors--;
 
-  waytator_window_rebuild_palette_rows(self);
-  waytator_window_save_preferences(self);
+  waytator_window_palette_count_changed(self);
 }
 
 static void
@@ -1514,8 +1533,7 @@ waytator_window_palette_add_clicked(GtkButton *button,
   self->palette_colors[self->n_palette_colors] = waytator_default_palette[self->n_palette_colors];
   self->n_palette_colors++;
 
-  waytator_window_rebuild_palette_rows(self);
-  waytator_window_save_preferences(self);
+  waytator_window_palette_count_changed(self);
 }
 
 static void
@@ -1540,7 +1558,9 @@ waytator_window_rebuild_palette_rows(WaytatorWindow *self)
     gtk_widget_set_tooltip_text(color_button, "Change color");
     gtk_button_set_has_frame(GTK_BUTTON(remove_button), FALSE);
     gtk_widget_set_valign(remove_button, GTK_ALIGN_CENTER);
-    gtk_widget_set_tooltip_text(remove_button, "Remove color");
+    gtk_widget_set_tooltip_text(remove_button, "Unpin");
+    gtk_widget_set_sensitive(remove_button, self->n_palette_colors > 1);
+    g_object_set_data(G_OBJECT(row), "palette-color-button", color_button);
     g_object_set_data(G_OBJECT(color_button), "palette-index", GUINT_TO_POINTER(i));
     g_object_set_data(G_OBJECT(remove_button), "palette-index", GUINT_TO_POINTER(i));
     adw_action_row_add_prefix(row, color_button);
@@ -2336,6 +2356,98 @@ waytator_window_add_pen_preferences(WaytatorWindow     *self,
   g_signal_connect(delay_row, "notify::value", G_CALLBACK(waytator_window_palm_rejection_delay_changed), self);
 }
 
+void
+waytator_window_update_palette_preferences(WaytatorWindow *self)
+{
+  if (self->palette_summary_row != NULL) {
+    g_autofree char *subtitle = g_strdup_printf(self->n_palette_colors == 1
+                                                ? "%u color, drawing tools start on it"
+                                                : "%u colors, drawing tools start on the first",
+                                                self->n_palette_colors);
+    GtkWidget *child;
+
+    adw_action_row_set_subtitle(self->palette_summary_row, subtitle);
+    while ((child = gtk_widget_get_first_child(self->palette_summary_dots)) != NULL)
+      gtk_box_remove(GTK_BOX(self->palette_summary_dots), child);
+    for (guint i = 0; i < self->n_palette_colors; i++) {
+      GtkWidget *dot = waytator_color_swatch_new(12, 0);
+
+      waytator_color_swatch_set_color(WAYTATOR_COLOR_SWATCH(dot), &self->palette_colors[i]);
+      gtk_box_append(GTK_BOX(self->palette_summary_dots), dot);
+    }
+  }
+
+  //a color changed from the toolbar, the rows already there show it
+  for (guint i = 0; i < self->n_palette_colors; i++) {
+    AdwActionRow *row = self->shortcut_rows[WAYTATOR_COLOR_SHORTCUT(i)];
+    GtkColorDialogButton *button = row != NULL ? g_object_get_data(G_OBJECT(row), "palette-color-button") : NULL;
+    const GdkRGBA *shown = button != NULL ? gtk_color_dialog_button_get_rgba(button) : NULL;
+
+    if (shown != NULL && !gdk_rgba_equal(shown, &self->palette_colors[i]))
+      gtk_color_dialog_button_set_rgba(button, &self->palette_colors[i]);
+  }
+}
+
+static gboolean
+waytator_window_unflash_palette_group(gpointer user_data)
+{
+  GtkWidget *group = user_data;
+
+  gtk_widget_remove_css_class(group, "flash");
+  g_object_unref(group);
+  return G_SOURCE_REMOVE;
+}
+
+//the Shortcuts page scrolled down to the pinned colors once it is laid out, and they light up for a moment
+static gboolean
+waytator_window_reveal_palette_group(gpointer user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+  GtkWidget *group = GTK_WIDGET(self->palette_group);
+  GtkWidget *scrolled = group != NULL ? gtk_widget_get_ancestor(group, GTK_TYPE_SCROLLED_WINDOW) : NULL;
+  graphene_point_t point;
+
+  if (scrolled != NULL
+      && gtk_widget_compute_point(group, scrolled, &GRAPHENE_POINT_INIT(0, 0), &point)) {
+    GtkAdjustment *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scrolled));
+    AdwAnimation *glide = adw_timed_animation_new(scrolled,
+                                                  gtk_adjustment_get_value(adjustment),
+                                                  gtk_adjustment_get_value(adjustment) + point.y - 18.0,
+                                                  300,
+                                                  adw_property_animation_target_new(G_OBJECT(adjustment), "value"));
+
+    adw_timed_animation_set_easing(ADW_TIMED_ANIMATION(glide), ADW_EASE_OUT_CUBIC);
+    g_signal_connect(glide, "done", G_CALLBACK(g_object_unref), NULL);
+    adw_animation_play(glide);
+  }
+
+  if (group != NULL) {
+    gtk_widget_add_css_class(group, "flash");
+    g_timeout_add(1500, waytator_window_unflash_palette_group, g_object_ref(group));
+  }
+  g_object_unref(self);
+  return G_SOURCE_REMOVE;
+}
+
+void
+waytator_window_show_pinned_colors(WaytatorWindow *self)
+{
+  AdwDialog *dialog = adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(self));
+  AdwPreferencesPage *page;
+
+  if (!ADW_IS_PREFERENCES_DIALOG(dialog)) {
+    gtk_widget_activate_action(GTK_WIDGET(self), "win.preferences", NULL);
+    dialog = adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(self));
+  }
+  if (!ADW_IS_PREFERENCES_DIALOG(dialog))
+    return;
+
+  page = g_object_get_data(G_OBJECT(dialog), "shortcuts-page");
+  if (page != NULL)
+    adw_preferences_dialog_set_visible_page(ADW_PREFERENCES_DIALOG(dialog), page);
+  g_timeout_add(120, waytator_window_reveal_palette_group, g_object_ref(self));
+}
+
 static void
 waytator_window_show_preferences(WaytatorWindow *self)
 {
@@ -2366,7 +2478,7 @@ waytator_window_show_preferences(WaytatorWindow *self)
   AdwActionRow *capture_area_shortcut_row;
   AdwActionRow *capture_screen_shortcut_row;
   AdwActionRow *capture_all_shortcut_row;
-  AdwActionRow *default_primary_color_row;
+  AdwActionRow *pinned_colors_row;
   AdwActionRow *default_highlighter_color_row;
   AdwActionRow *default_fill_color_row;
   GtkStringList *model;
@@ -2376,10 +2488,9 @@ waytator_window_show_preferences(WaytatorWindow *self)
   GtkSpinButton *opacity_spin_button;
   GtkAdjustment *floating_controls_opacity_adjustment;
   GtkSpinButton *floating_controls_opacity_spin_button;
-  GtkWidget *default_primary_color_button;
+  GtkWidget *pinned_colors_dots;
   GtkWidget *default_highlighter_color_button;
   GtkWidget *default_fill_color_button;
-  GtkColorDialog *default_primary_color_dialog;
   GtkColorDialog *default_highlighter_color_dialog;
   GtkColorDialog *default_fill_color_dialog;
 
@@ -2410,17 +2521,16 @@ waytator_window_show_preferences(WaytatorWindow *self)
   capture_area_shortcut_row = waytator_window_new_shortcut_row(self, WAYTATOR_SHORTCUT_CAPTURE_AREA);
   capture_screen_shortcut_row = waytator_window_new_shortcut_row(self, WAYTATOR_SHORTCUT_CAPTURE_SCREEN);
   capture_all_shortcut_row = waytator_window_new_shortcut_row(self, WAYTATOR_SHORTCUT_CAPTURE_ALL);
-  default_primary_color_row = ADW_ACTION_ROW(adw_action_row_new());
+  pinned_colors_row = ADW_ACTION_ROW(adw_action_row_new());
   default_highlighter_color_row = ADW_ACTION_ROW(adw_action_row_new());
   default_fill_color_row = ADW_ACTION_ROW(adw_action_row_new());
   opacity_adjustment = gtk_adjustment_new(self->window_background_opacity, 0.1, 1.0, 0.1, 0.1, 0.0);
   opacity_spin_button = GTK_SPIN_BUTTON(gtk_spin_button_new(opacity_adjustment, 0.1, 1));
   floating_controls_opacity_adjustment = gtk_adjustment_new(self->settings.floating_controls_opacity, 0.0, 1.0, 0.1, 0.1, 0.0);
   floating_controls_opacity_spin_button = GTK_SPIN_BUTTON(gtk_spin_button_new(floating_controls_opacity_adjustment, 0.1, 1));
-  default_primary_color_dialog = gtk_color_dialog_new();
   default_highlighter_color_dialog = gtk_color_dialog_new();
   default_fill_color_dialog = gtk_color_dialog_new();
-  default_primary_color_button = gtk_color_dialog_button_new(default_primary_color_dialog);
+  pinned_colors_dots = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
   default_highlighter_color_button = gtk_color_dialog_button_new(default_highlighter_color_dialog);
   default_fill_color_button = gtk_color_dialog_button_new(default_fill_color_dialog);
   model = gtk_string_list_new((const char *[]) {
@@ -2453,7 +2563,10 @@ waytator_window_show_preferences(WaytatorWindow *self)
   adw_preferences_group_set_title(appearance_group, "Appearance");
   adw_preferences_group_set_title(shortcuts_group, "Actions");
   adw_preferences_group_set_title(tool_shortcuts_group, "Tools");
-  adw_preferences_group_set_title(color_shortcuts_group, "Stroke color");
+  adw_preferences_group_set_title(color_shortcuts_group, "Pinned colors");
+  adw_preferences_group_set_description(color_shortcuts_group,
+                                        "Shown on the toolbar. Drawing tools start on the first, a key picks one for "
+                                        "the tool in use");
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "Eraser Styling");
   adw_combo_row_set_model(row, G_LIST_MODEL(model));
   adw_combo_row_set_selected(row, self->eraser_style);
@@ -2514,22 +2627,25 @@ waytator_window_show_preferences(WaytatorWindow *self)
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(highlighter_overlap_row), "Allow highlighter strokes to overlap");
   adw_switch_row_set_active(highlighter_overlap_row, self->allow_highlighter_overlap);
   gtk_color_dialog_set_with_alpha(default_fill_color_dialog, TRUE);
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(default_primary_color_row), "Primary");
+  //drawing tools start on the first pinned color, which is changed where the pinned colors are
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(pinned_colors_row), "Pinned colors");
+  gtk_widget_set_valign(pinned_colors_dots, GTK_ALIGN_CENTER);
+  adw_action_row_add_suffix(pinned_colors_row, pinned_colors_dots);
+  adw_action_row_add_suffix(pinned_colors_row, gtk_image_new_from_icon_name("go-next-symbolic"));
+  gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(pinned_colors_row), TRUE);
+  g_signal_connect_swapped(pinned_colors_row, "activated", G_CALLBACK(waytator_window_show_pinned_colors), self);
+  g_set_weak_pointer(&self->palette_summary_row, pinned_colors_row);
+  g_set_weak_pointer(&self->palette_summary_dots, pinned_colors_dots);
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(default_highlighter_color_row), "Highlighter");
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(default_fill_color_row), "Fill");
-  adw_action_row_set_subtitle(default_primary_color_row, "Used by most drawing tools");
-  adw_action_row_set_subtitle(default_highlighter_color_row, "Used by the highlighter tool");
-  adw_action_row_set_subtitle(default_fill_color_row, "Used by tools with a fill option");
-  gtk_widget_set_valign(default_primary_color_button, GTK_ALIGN_CENTER);
+  adw_action_row_set_subtitle(default_highlighter_color_row, "The color the highlighter starts with");
+  adw_action_row_set_subtitle(default_fill_color_row, "The fill shapes start with");
   gtk_widget_set_valign(default_highlighter_color_button, GTK_ALIGN_CENTER);
   gtk_widget_set_valign(default_fill_color_button, GTK_ALIGN_CENTER);
-  gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(default_primary_color_button), &self->default_primary_color);
   gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(default_highlighter_color_button), &self->default_highlighter_color);
   gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(default_fill_color_button), &self->default_fill_color);
-  adw_action_row_add_suffix(default_primary_color_row, default_primary_color_button);
   adw_action_row_add_suffix(default_highlighter_color_row, default_highlighter_color_button);
   adw_action_row_add_suffix(default_fill_color_row, default_fill_color_button);
-  adw_action_row_set_activatable_widget(default_primary_color_row, default_primary_color_button);
   adw_action_row_set_activatable_widget(default_highlighter_color_row, default_highlighter_color_button);
   adw_action_row_set_activatable_widget(default_fill_color_row, default_fill_color_button);
 
@@ -2538,7 +2654,7 @@ waytator_window_show_preferences(WaytatorWindow *self)
   adw_preferences_group_add(group, GTK_WIDGET(auto_copy_latest_change_row));
   adw_preferences_group_add(group, GTK_WIDGET(close_on_copy_row));
   adw_preferences_group_add(group, GTK_WIDGET(remember_last_tool_row));
-  adw_preferences_group_add(group, GTK_WIDGET(default_primary_color_row));
+  adw_preferences_group_add(group, GTK_WIDGET(pinned_colors_row));
   adw_preferences_group_add(group, GTK_WIDGET(default_highlighter_color_row));
   adw_preferences_group_add(group, GTK_WIDGET(default_fill_color_row));
   adw_preferences_group_add(appearance_group, GTK_WIDGET(background_mode_row));
@@ -2612,10 +2728,6 @@ waytator_window_show_preferences(WaytatorWindow *self)
                    "notify::active",
                    G_CALLBACK(waytator_window_highlighter_overlap_changed),
                    self);
-  g_signal_connect(default_primary_color_button,
-                   "notify::rgba",
-                   G_CALLBACK(waytator_window_default_primary_color_changed),
-                   self);
   g_signal_connect(default_highlighter_color_button,
                    "notify::rgba",
                    G_CALLBACK(waytator_window_default_highlighter_color_changed),
@@ -2626,6 +2738,8 @@ waytator_window_show_preferences(WaytatorWindow *self)
                    self);
   g_object_set_data(G_OBJECT(close_on_copy_row), "shortcut-row", copy_keep_open_shortcut_row);
 
+  g_object_set_data(G_OBJECT(dialog), "shortcuts-page", shortcuts_page);
+  waytator_window_update_palette_preferences(self);
   adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(self));
   g_object_unref(model);
   g_object_unref(background_model);
@@ -5605,6 +5719,7 @@ waytator_window_dispose(GObject *object)
   g_clear_pointer(&self->source_name, g_free);
   g_clear_object(&self->texture);
   waytator_window_color_dispose(self);
+  waytator_window_palette_dispose(self);
   if (self->image_surface != NULL) {
     cairo_surface_destroy(self->image_surface);
     self->image_surface = NULL;
@@ -5658,6 +5773,8 @@ waytator_window_dispose(GObject *object)
     g_clear_weak_pointer(&self->shortcut_rows[i]);
   }
   g_clear_weak_pointer(&self->palette_group);
+  g_clear_weak_pointer(&self->palette_summary_row);
+  g_clear_weak_pointer(&self->palette_summary_dots);
   g_clear_weak_pointer(&self->size_focus_before);
   g_clear_weak_pointer(&self->palette_add_button);
   g_clear_pointer(&self->saved_path, g_free);
@@ -5763,7 +5880,8 @@ waytator_window_bind_template_children(GtkWidgetClass *widget_class)
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, zoom_group);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, fit_zoom_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, settings_group);
-  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, color_button);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, tool_options);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, palette_box);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, fill_color_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, width_scale);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, size_drawer);
@@ -5807,6 +5925,7 @@ waytator_window_install_actions(GtkWidgetClass *widget_class)
   gtk_widget_class_install_action(widget_class, "win.about", NULL, waytator_window_about_action);
   waytator_window_install_canvas_actions(widget_class);
   waytator_window_install_color_actions(widget_class);
+  waytator_window_install_palette_actions(widget_class);
 }
 
 static void
@@ -5840,7 +5959,6 @@ waytator_window_init_state(WaytatorWindow *self)
   waytator_palm_rejection_init(&self->palm_rejection);
   self->auto_copy_latest_change = FALSE;
   self->remember_last_tool = FALSE;
-  self->default_primary_color = (GdkRGBA){0.96, 0.2, 0.28, 1.0};
   self->default_highlighter_color = (GdkRGBA){1.0, 0.91, 0.2, 1.0};
   self->default_fill_color = (GdkRGBA){0.96, 0.2, 0.28, 0.0};
   self->close_on_copy = FALSE;
@@ -6336,6 +6454,7 @@ waytator_window_init(WaytatorWindow *self)
   waytator_window_setup_capture_button(self);
   waytator_window_setup_tool_shortcut_hints(self);
   waytator_window_setup_color(self);
+  waytator_window_setup_palette(self);
   waytator_window_setup_controllers(self);
   waytator_window_setup_drop_target(self);
   waytator_window_setup_selection(self);

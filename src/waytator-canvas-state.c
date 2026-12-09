@@ -446,7 +446,7 @@ waytator_window_tool_toggled(GtkToggleButton *button,
     waytator_window_clear_selection(self);
 
   self->updating_ui = TRUE;
-  gtk_color_dialog_button_set_rgba(self->color_button, &self->tool_colors[self->active_tool]);
+  waytator_window_palette_sync(self);
   gtk_color_dialog_button_set_rgba(self->fill_color_button, &self->tool_fill_colors[self->active_tool]);
   if (self->active_tool == WAYTATOR_TOOL_BLUR)
     gtk_drop_down_set_selected(self->blur_type_dropdown, self->blur_type);
@@ -466,26 +466,6 @@ waytator_window_width_changed(GtkRange *range,
 
   if (!self->updating_ui)
     waytator_window_set_tool_size(self, gtk_range_get_value(range));
-}
-
-static void
-waytator_window_color_changed(GObject    *object,
-                              GParamSpec *pspec,
-                              gpointer    user_data)
-{
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-
-  (void) object;
-  (void) pspec;
-
-  if (!self->updating_ui) {
-    const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(self->color_button);
-
-    if (rgba != NULL) {
-      self->tool_colors[self->active_tool] = *rgba;
-      gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
-    }
-  }
 }
 
 static void
@@ -612,20 +592,6 @@ waytator_window_step_tool_size(WaytatorWindow *self,
     waytator_window_set_tool_size(self, waytator_tool_size_preset(self->active_tool, target));
 }
 
-void
-waytator_window_apply_palette_color(WaytatorWindow *self,
-                                    guint           index)
-{
-  GdkRGBA color;
-
-  if (index >= self->n_palette_colors || !gtk_widget_get_visible(GTK_WIDGET(self->color_button)))
-    return;
-
-  color = self->palette_colors[index];
-  color.alpha = self->tool_colors[self->active_tool].alpha;
-  gtk_color_dialog_button_set_rgba(self->color_button, &color);
-}
-
 //a button's key in its corner and its tooltip, from the shortcut it fires. nothing for a key another shortcut holds
 static void
 waytator_window_update_shortcut_hint(WaytatorWindow  *self,
@@ -687,6 +653,16 @@ waytator_window_update_tool_shortcut_hints(WaytatorWindow *self)
                                        self->color_compare_button,
                                        self->color_compare_hint,
                                        "Hold to compare with the original");
+
+  for (guint i = 0; i < self->palette_built; i++) {
+    g_autofree char *title = g_strdup_printf("Pinned color %u", i + 1);
+
+    waytator_window_update_shortcut_hint(self,
+                                         WAYTATOR_SHORTCUT_COLOR_FIRST + i,
+                                         self->palette_buttons[i],
+                                         self->palette_hints[i],
+                                         title);
+  }
 }
 
 void
@@ -762,7 +738,7 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
                          self->texture != NULL && !is_pan_tool && !is_ocr_tool);
   gtk_widget_set_visible(self->crop_actions, is_crop_tool);
   gtk_widget_set_visible(self->color_panel, is_color_tool);
-  gtk_widget_set_visible(GTK_WIDGET(self->color_button),
+  gtk_widget_set_visible(self->palette_box,
                           !is_pan_tool &&
                           !is_crop_tool &&
                           !is_ocr_tool &&
@@ -859,6 +835,5 @@ waytator_window_setup_tool_signals(WaytatorWindow *self)
   g_signal_connect(self->text_size_spin, "value-changed", G_CALLBACK(waytator_window_text_size_changed), self);
   waytator_window_setup_size_controls(self);
   g_signal_connect(self->blur_type_dropdown, "notify::selected", G_CALLBACK(waytator_window_blur_type_changed), self);
-  g_signal_connect(self->color_button, "notify::rgba", G_CALLBACK(waytator_window_color_changed), self);
   g_signal_connect(self->fill_color_button, "notify::rgba", G_CALLBACK(waytator_window_fill_color_changed), self);
 }

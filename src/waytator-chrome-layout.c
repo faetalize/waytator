@@ -251,10 +251,16 @@ waytator_chrome_relayout(WaytatorWindow *self)
     self->chrome_widths_stale = FALSE;
   }
 
+  //the pinned colors take what room the window leaves them first, the rest folds around the dock they make
+  waytator_window_palette_fit(self);
+
   if (self->chrome_width > 0 && (self->texture != NULL || waytator_window_is_video(self)))
     waytator_chrome_fold(self, self->chrome_width, &folds);
 
   waytator_chrome_apply(self, &folds);
+  //the margins change with tight, and the room for the pinned colors with them
+  if (waytator_window_palette_fit(self))
+    self->chrome_widths.dock = -1;
   //a drawer left open would be waiting there the next time the pill folds
   if (folds.zoom != WAYTATOR_ZOOM_CHIP)
     gtk_toggle_button_set_active(self->zoom_drawer_button, FALSE);

@@ -166,7 +166,32 @@ struct _WaytatorWindow {
   GtkWidget *zoom_group;
   GtkButton *fit_zoom_button;
   GtkWidget *settings_group;
-  GtkColorDialogButton *color_button;
+  //the stroke's pinned colors on the toolbar, see waytator-window-palette.c: at most four, or all of them once the
+  //chevron after them is clicked, on a rail when the window has no room for them all
+  GtkWidget *tool_options;
+  GtkWidget *palette_box;
+  GtkWidget *palette_fade;
+  GtkScrolledWindow *palette_rail;
+  GtkWidget *palette_row;
+  GtkWidget *palette_buttons[WAYTATOR_MAX_PALETTE_COLORS];
+  GtkWidget *palette_swatches[WAYTATOR_MAX_PALETTE_COLORS];
+  GtkWidget *palette_hints[WAYTATOR_MAX_PALETTE_COLORS];
+  guint palette_built;
+  GtkWidget *palette_expand;
+  GtkWidget *palette_custom;
+  GtkWidget *palette_custom_swatch;
+  //all of them showing rather than the first four, kept like the size slider's drawer
+  gboolean palette_expanded;
+  //the rail's width, and the width it is gliding to
+  double palette_width;
+  double palette_width_to;
+  AdwAnimation *palette_width_glide;
+  AdwAnimation *palette_scroll_glide;
+  //the whole circle the rail is gliding to put first, -1 while it isn't gliding
+  int palette_first;
+  double palette_wheel_rest;
+  double palette_drag_from;
+  gboolean palette_dragged;
   GtkColorDialogButton *fill_color_button;
   GtkRevealer *size_drawer;
   GtkScale *width_scale;
@@ -208,6 +233,9 @@ struct _WaytatorWindow {
   GtkWidget *shortcut_capture_button;
   AdwPreferencesGroup *palette_group;
   GtkWidget *palette_add_button;
+  //Preferences' General row that leads to the pinned colors, and its dots
+  AdwActionRow *palette_summary_row;
+  GtkWidget *palette_summary_dots;
   GtkWidget *tool_shortcut_hints[WAYTATOR_N_TOOLS];
 
   GFile *current_file;
@@ -356,7 +384,6 @@ struct _WaytatorWindow {
   //a new window starts with the tool and tool settings the last one closed with
   gboolean remember_last_tool;
   double window_background_opacity;
-  GdkRGBA default_primary_color;
   GdkRGBA default_highlighter_color;
   GdkRGBA default_fill_color;
   GdkRGBA palette_colors[WAYTATOR_MAX_PALETTE_COLORS];
@@ -444,6 +471,33 @@ void waytator_window_select_tool(WaytatorWindow *self,
                                  WaytatorTool    tool);
 void waytator_window_step_tool_size(WaytatorWindow *self,
                                     int             direction);
+//the toolbar's pinned colors, see waytator-window-palette.c
+void waytator_window_install_palette_actions(GtkWidgetClass *widget_class);
+void waytator_window_setup_palette(WaytatorWindow *self);
+void waytator_window_palette_dispose(WaytatorWindow *self);
+//after the pinned colors changed, how many or which
+void waytator_window_palette_rebuild(WaytatorWindow *self);
+//which circle has the ring, after the tool or its color changed
+void waytator_window_palette_sync(WaytatorWindow *self);
+//as many circles as fit beside the rest, see waytator-chrome-layout.c. TRUE when the width changed
+gboolean waytator_window_palette_fit(WaytatorWindow *self);
+//the tool in use draws with this color from now on
+void waytator_window_set_stroke_color(WaytatorWindow *self,
+                                      const GdkRGBA  *color);
+//a pinned color changed: the tools drawing with it follow, the toolbar and Preferences show it, and it is saved
+void waytator_window_change_pinned_color(WaytatorWindow *self,
+                                         guint           index,
+                                         const GdkRGBA  *color);
+//a new pinned color at the end, FALSE when all of them are taken
+gboolean waytator_window_pin_color(WaytatorWindow *self,
+                                   const GdkRGBA  *color);
+//Preferences open at the Shortcuts page's pinned colors, which light up for a moment
+void waytator_window_show_pinned_colors(WaytatorWindow *self);
+//Preferences' General row and the Shortcuts page's list, after the pinned colors changed
+void waytator_window_update_palette_preferences(WaytatorWindow *self);
+//the color drawing tools start with: the first pinned one
+void waytator_window_first_pinned_color(WaytatorWindow *self,
+                                        GdkRGBA        *color);
 void waytator_window_apply_palette_color(WaytatorWindow *self,
                                          guint           index);
 void waytator_window_setup_tool_shortcut_hints(WaytatorWindow *self);

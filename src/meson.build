@@ -139,6 +139,7 @@ waytator_sources = files(
   'waytator-window.h',
   'waytator-window-private.h',
   'waytator-window-color.c',
+  'waytator-window-palette.c',
   'waytator-window-video.c',
 )
 
