@@ -626,38 +626,67 @@ waytator_window_apply_palette_color(WaytatorWindow *self,
   gtk_color_dialog_button_set_rgba(self->color_button, &color);
 }
 
+//a button's key in its corner and its tooltip, from the shortcut it fires. nothing for a key another shortcut holds
+static void
+waytator_window_update_shortcut_hint(WaytatorWindow  *self,
+                                     WaytatorShortcut shortcut,
+                                     GtkWidget       *button,
+                                     GtkWidget       *hint,
+                                     const char      *title)
+{
+  const char *accelerator = waytator_window_shortcut_accel(self, shortcut);
+  g_autofree char *label = NULL;
+  g_autofree char *tooltip = NULL;
+  guint keyval = 0;
+  GdkModifierType modifiers = 0;
+
+  if (hint == NULL)
+    return;
+
+  if (accelerator != NULL
+      && waytator_window_shortcut_conflict(self, shortcut, TRUE) < 0)
+    gtk_accelerator_parse(accelerator, &keyval, &modifiers);
+
+  if (keyval != 0) {
+    const gunichar character = gdk_keyval_to_unicode(gdk_keyval_to_upper(keyval));
+
+    label = gtk_accelerator_get_label(gdk_keyval_to_upper(keyval), modifiers);
+    tooltip = g_strdup_printf("%s (%s)", title, label);
+    //GTK spells some keys out, \ as Backslash. the corner shows the key's own character, the tooltip the name
+    if (modifiers == 0 && g_unichar_isgraph(character)) {
+      char text[7] = { 0 };
+
+      g_unichar_to_utf8(character, text);
+      g_free(label);
+      label = g_strdup(text);
+    }
+  }
+
+  //the corner only has room for a bare key
+  if (label != NULL && g_utf8_strlen(label, -1) <= 2)
+    waytator_key_hint_set_text(hint, label);
+  gtk_widget_set_visible(hint, label != NULL && g_utf8_strlen(label, -1) <= 2);
+  gtk_widget_set_tooltip_text(button, tooltip != NULL ? tooltip : title);
+}
+
 void
 waytator_window_update_tool_shortcut_hints(WaytatorWindow *self)
 {
   for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
     const WaytatorShortcut shortcut = WAYTATOR_SHORTCUT_TOOL_FIRST + tool;
-    const char *title = waytator_window_shortcut_title(shortcut);
-    const char *accelerator = waytator_window_shortcut_accel(self, shortcut);
-    g_autofree char *label = NULL;
-    g_autofree char *tooltip = NULL;
-    guint keyval = 0;
-    GdkModifierType modifiers = 0;
 
-    if (self->tool_shortcut_hints[tool] == NULL)
-      continue;
-
-    if (accelerator != NULL
-        && waytator_window_shortcut_conflict(self, shortcut, TRUE) < 0)
-      gtk_accelerator_parse(accelerator, &keyval, &modifiers);
-
-    if (keyval != 0) {
-      label = gtk_accelerator_get_label(gdk_keyval_to_upper(keyval), modifiers);
-      tooltip = g_strdup_printf("%s (%s)", title, label);
-    }
-
-    //the corner only has room for a bare key
-    if (label != NULL && g_utf8_strlen(label, -1) <= 2)
-      waytator_key_hint_set_text(self->tool_shortcut_hints[tool], label);
-    gtk_widget_set_visible(self->tool_shortcut_hints[tool],
-                           label != NULL && g_utf8_strlen(label, -1) <= 2);
-    gtk_widget_set_tooltip_text(GTK_WIDGET(waytator_window_tool_button(self, tool)),
-                                tooltip != NULL ? tooltip : title);
+    waytator_window_update_shortcut_hint(self,
+                                         shortcut,
+                                         GTK_WIDGET(waytator_window_tool_button(self, tool)),
+                                         self->tool_shortcut_hints[tool],
+                                         waytator_window_shortcut_title(shortcut));
   }
+
+  waytator_window_update_shortcut_hint(self,
+                                       WAYTATOR_SHORTCUT_COMPARE_ORIGINAL,
+                                       self->color_compare_button,
+                                       self->color_compare_hint,
+                                       "Hold to compare with the original");
 }
 
 void

@@ -186,6 +186,7 @@ struct _WaytatorWindow {
   GtkWidget *color_panel;
   GtkToggleButton *color_tabs[3];
   GtkWidget *color_compare_button;
+  GtkWidget *color_compare_hint;
   GtkRevealer *color_ruler_revealer;
   GtkWidget *color_ruler;
   GtkStack *color_pages;
@@ -429,6 +430,10 @@ const char *waytator_window_shortcut_accel(WaytatorWindow  *self,
                                            WaytatorShortcut shortcut);
 void waytator_window_activate_shortcut(WaytatorWindow  *self,
                                        WaytatorShortcut shortcut);
+//a key, or a right click or tablet button by its accelerator, let go of: ends the shortcuts that act while held
+void waytator_window_release_shortcut(WaytatorWindow *self,
+                                      guint           keyval,
+                                      const char     *accelerator);
 const char *waytator_window_shortcut_title(WaytatorShortcut shortcut);
 gboolean waytator_window_capture_tablet_button(WaytatorWindow *self,
                                                guint           button);

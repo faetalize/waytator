@@ -186,6 +186,7 @@ static const struct {
   [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_COLOR)] = { "color_tool_shortcut", NULL, "Color", NULL, "k" },
   [WAYTATOR_SHORTCUT_SIZE_DECREASE] = { "size_decrease_shortcut", NULL, "Decrease size", NULL, "bracketleft" },
   [WAYTATOR_SHORTCUT_SIZE_INCREASE] = { "size_increase_shortcut", NULL, "Increase size", NULL, "bracketright" },
+  [WAYTATOR_SHORTCUT_COMPARE_ORIGINAL] = { "compare_original_shortcut", NULL, "Compare with original", NULL, "backslash" },
   [WAYTATOR_COLOR_SHORTCUT(0)] = { "color_1_shortcut", NULL, "Color 1", NULL, "1" },
   [WAYTATOR_COLOR_SHORTCUT(1)] = { "color_2_shortcut", NULL, "Color 2", NULL, "2" },
   [WAYTATOR_COLOR_SHORTCUT(2)] = { "color_3_shortcut", NULL, "Color 3", NULL, "3" },
@@ -419,6 +420,10 @@ waytator_window_shortcut_is_active(WaytatorWindow  *self,
   if (accelerator == NULL || *accelerator == '\0' || !waytator_window_shortcut_exists(self, shortcut))
     return FALSE;
 
+  //compare is only something in the Color tool, elsewhere the key does what it would without it
+  if (shortcut == WAYTATOR_SHORTCUT_COMPARE_ORIGINAL)
+    return self->texture != NULL && self->active_tool == WAYTATOR_TOOL_COLOR;
+
   //the toolbar ones need an image, and stay out of the way of a stroke in progress
   if (shortcut >= WAYTATOR_SHORTCUT_TOOL_FIRST)
     return self->texture != NULL && !self->drawing;
@@ -538,8 +543,35 @@ waytator_window_activate_shortcut(WaytatorWindow  *self,
     waytator_window_step_tool_size(self, 1);
   else if (shortcut >= WAYTATOR_SHORTCUT_COLOR_FIRST && shortcut <= WAYTATOR_SHORTCUT_COLOR_LAST)
     waytator_window_apply_palette_color(self, shortcut - WAYTATOR_SHORTCUT_COLOR_FIRST);
+  else if (shortcut == WAYTATOR_SHORTCUT_COMPARE_ORIGINAL)
+    waytator_window_color_compare(self, TRUE);
   else
     gtk_widget_activate_action(GTK_WIDGET(self), waytator_shortcuts[shortcut].action, NULL);
+}
+
+//the shortcuts that act while held, let go of. the key is matched without its modifiers, which may well be let go
+//of first
+void
+waytator_window_release_shortcut(WaytatorWindow *self,
+                                 guint           keyval,
+                                 const char     *accelerator)
+{
+  const char *compare = waytator_window_shortcut_accel(self, WAYTATOR_SHORTCUT_COMPARE_ORIGINAL);
+  guint compare_keyval = 0;
+  GdkModifierType modifiers;
+
+  if (!self->color_comparing || compare == NULL)
+    return;
+
+  if (accelerator != NULL) {
+    if (g_strcmp0(accelerator, compare) == 0)
+      waytator_window_color_compare(self, FALSE);
+    return;
+  }
+
+  if (waytator_window_parse_accelerator(compare, &compare_keyval, &modifiers)
+      && gdk_keyval_to_lower(compare_keyval) == gdk_keyval_to_lower(keyval))
+    waytator_window_color_compare(self, FALSE);
 }
 
 gboolean
@@ -2526,7 +2558,7 @@ waytator_window_show_preferences(WaytatorWindow *self)
   adw_preferences_page_add(page, group);
   waytator_window_add_pen_preferences(self, page);
   adw_preferences_page_add(page, appearance_group);
-  for (int i = WAYTATOR_SHORTCUT_TOOL_FIRST; i <= WAYTATOR_SHORTCUT_SIZE_INCREASE; i++)
+  for (int i = WAYTATOR_SHORTCUT_TOOL_FIRST; i <= WAYTATOR_SHORTCUT_COMPARE_ORIGINAL; i++)
     adw_preferences_group_add(tool_shortcuts_group,
                               GTK_WIDGET(waytator_window_new_shortcut_row(self, i)));
   waytator_window_setup_palette_group(self, color_shortcuts_group);

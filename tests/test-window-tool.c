@@ -250,6 +250,85 @@ test_color_effect_ruler_moves(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+static gboolean
+test_has_visible(GtkWidget *widget,
+                 GType      type)
+{
+  if (!gtk_widget_get_visible(widget))
+    return FALSE;
+  if (g_type_is_a(G_OBJECT_TYPE(widget), type))
+    return TRUE;
+  for (GtkWidget *child = gtk_widget_get_first_child(widget); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+    if (test_has_visible(child, type))
+      return TRUE;
+  }
+  return FALSE;
+}
+
+static int
+test_find_shortcut(const char *title)
+{
+  for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
+    if (g_strcmp0(waytator_window_shortcut_title(i), title) == 0)
+      return i;
+  }
+  return -1;
+}
+
+//the key that holds compare is a shortcut like the tools' ones: in the list on \ to start with, shown in the corner
+//of its button, and flagged when another shortcut is put on the same key. it was a key of its own, which none of
+//that knew about
+static void
+test_color_compare_is_a_shortcut(void)
+{
+  WaytatorWindow *window = test_window_in_color_tool();
+  const int brush = WAYTATOR_SHORTCUT_TOOL_FIRST + WAYTATOR_TOOL_BRUSH;
+  const int compare = test_find_shortcut("Compare with original");
+
+  g_assert_cmpint(compare, >=, 0);
+  g_assert_cmpstr(waytator_window_shortcut_accel(window, compare), ==, "backslash");
+  g_assert_true(test_has_visible(window->color_compare_button, g_type_from_name("WaytatorKeyHint")));
+
+  g_free(window->shortcut_accels[brush]);
+  window->shortcut_accels[brush] = g_strdup("backslash");
+  g_assert_cmpint(waytator_window_shortcut_conflict(window, compare, FALSE), ==, brush);
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//compare acts while held: on at the press, off only when that key, or the click or button it is on, is let go. it is
+//nothing outside the Color tool, where its key does what it would otherwise
+static void
+test_color_compare_shortcut_holds(void)
+{
+  WaytatorWindow *window = test_window_in_color_tool();
+  const WaytatorShortcut compare = WAYTATOR_SHORTCUT_COMPARE_ORIGINAL;
+
+  test_turn_dial(window, 0, 40);
+  g_assert_true(waytator_window_shortcut_is_active(window, compare));
+  g_assert_cmpstr(gtk_widget_get_tooltip_text(window->color_compare_button), ==,
+                  "Hold to compare with the original (Backslash)");
+
+  waytator_window_activate_shortcut(window, compare);
+  g_assert_true(window->color_comparing);
+  waytator_window_release_shortcut(window, GDK_KEY_a, NULL);
+  g_assert_true(window->color_comparing);
+  waytator_window_release_shortcut(window, GDK_KEY_backslash, NULL);
+  g_assert_false(window->color_comparing);
+
+  g_free(window->shortcut_accels[compare]);
+  window->shortcut_accels[compare] = g_strdup("right-click");
+  waytator_window_activate_shortcut(window, compare);
+  g_assert_true(window->color_comparing);
+  waytator_window_release_shortcut(window, 0, "right-click");
+  g_assert_false(window->color_comparing);
+
+  gtk_toggle_button_set_active(window->brush_tool_button, TRUE);
+  g_assert_false(waytator_window_shortcut_is_active(window, compare));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 //a flip from the keyboard while something is set applies it first, so the flipped image keeps it
 static void
 test_color_applies_before_flip(void)
@@ -376,6 +455,8 @@ main(int   argc,
     g_test_add_func("/window-tool/color-ruler-only-when-needed", test_color_ruler_only_when_needed);
     g_test_add_func("/window-tool/color-effect-ruler-moves", test_color_effect_ruler_moves);
     g_test_add_func("/window-tool/color-applies-before-flip", test_color_applies_before_flip);
+    g_test_add_func("/window-tool/color-compare-is-a-shortcut", test_color_compare_is_a_shortcut);
+    g_test_add_func("/window-tool/color-compare-shortcut-holds", test_color_compare_shortcut_holds);
     result = g_test_run();
     g_clear_object(&test_app);
   }

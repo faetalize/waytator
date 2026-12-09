@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "waytator-color-widgets.h"
+#include "waytator-key-hint.h"
 
 enum {
   WAYTATOR_COLOR_TAB_ADJUST,
@@ -667,48 +668,6 @@ waytator_window_color_hold_to_compare(WaytatorWindow *self,
   gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(hold));
 }
 
-//\ held shows the image as it was, like holding the compare button
-static gboolean
-waytator_window_color_key_pressed(GtkEventControllerKey *controller,
-                                  guint                  keyval,
-                                  guint                  keycode,
-                                  GdkModifierType        state,
-                                  gpointer               user_data)
-{
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-  GtkWidget *focus = gtk_root_get_focus(GTK_ROOT(self));
-
-  (void) controller;
-  (void) keycode;
-
-  if (keyval != GDK_KEY_backslash
-      || (state & gtk_accelerator_get_default_mod_mask()) != 0
-      || self->active_tool != WAYTATOR_TOOL_COLOR
-      || waytator_window_is_video(self)
-      || (focus != NULL && GTK_IS_EDITABLE(focus)))
-    return FALSE;
-
-  waytator_window_color_compare(self, TRUE);
-  return TRUE;
-}
-
-static void
-waytator_window_color_key_released(GtkEventControllerKey *controller,
-                                   guint                  keyval,
-                                   guint                  keycode,
-                                   GdkModifierType        state,
-                                   gpointer               user_data)
-{
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-
-  (void) controller;
-  (void) keycode;
-  (void) state;
-
-  if (keyval == GDK_KEY_backslash && self->color_comparing)
-    waytator_window_color_compare(self, FALSE);
-}
-
 //the wheel moves the looks along, there being nothing to scroll up or down
 static gboolean
 waytator_window_color_looks_scroll(GtkEventControllerScroll *controller,
@@ -797,7 +756,7 @@ waytator_window_color_icon_button(const char *icon_name,
                                   const char *tooltip,
                                   const char *action)
 {
-  GtkWidget *button = gtk_button_new_from_icon_name(icon_name);
+  GtkWidget *button = icon_name != NULL ? gtk_button_new_from_icon_name(icon_name) : gtk_button_new();
 
   gtk_widget_set_tooltip_text(button, tooltip);
   gtk_widget_set_focus_on_click(button, FALSE);
@@ -834,8 +793,23 @@ waytator_window_color_build_header(WaytatorWindow *self)
   gtk_widget_set_hexpand(spacer, TRUE);
   gtk_box_append(GTK_BOX(header), spacer);
 
-  self->color_compare_button = waytator_window_color_icon_button("waytator-color-compare-symbolic",
-                                                                 "Hold to see the original (\\)", NULL);
+  //its key in the corner like a tool's, see waytator_window_update_tool_shortcut_hints
+  {
+    GtkWidget *overlay = gtk_overlay_new();
+
+    self->color_compare_button = waytator_window_color_icon_button(NULL, "Hold to compare with the original", NULL);
+    //24 px in the middle of the button, as a tool's icon is, so the key sits in the same place as theirs
+    gtk_widget_set_size_request(overlay, 24, 24);
+    gtk_widget_set_halign(overlay, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(overlay, GTK_ALIGN_CENTER);
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), gtk_image_new_from_icon_name("waytator-color-compare-symbolic"));
+    self->color_compare_hint = waytator_key_hint_new();
+    gtk_widget_set_halign(self->color_compare_hint, GTK_ALIGN_END);
+    gtk_widget_set_valign(self->color_compare_hint, GTK_ALIGN_END);
+    gtk_widget_set_can_target(self->color_compare_hint, FALSE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), self->color_compare_hint);
+    gtk_button_set_child(GTK_BUTTON(self->color_compare_button), overlay);
+  }
   waytator_window_color_hold_to_compare(self, self->color_compare_button);
   gtk_box_append(GTK_BOX(header), self->color_compare_button);
 
@@ -1003,8 +977,6 @@ waytator_window_install_color_actions(GtkWidgetClass *widget_class)
 void
 waytator_window_setup_color(WaytatorWindow *self)
 {
-  GtkEventController *keys = gtk_event_controller_key_new();
-
   waytator_color_edit_init(&self->color_edit);
   self->color_effect = -1;
 
@@ -1032,9 +1004,7 @@ waytator_window_setup_color(WaytatorWindow *self)
   gtk_box_append(GTK_BOX(self->color_panel), GTK_WIDGET(self->color_pages));
 
   waytator_window_color_hold_to_compare(self, GTK_WIDGET(self->drawing_area));
-  g_signal_connect(keys, "key-pressed", G_CALLBACK(waytator_window_color_key_pressed), self);
-  g_signal_connect(keys, "key-released", G_CALLBACK(waytator_window_color_key_released), self);
-  gtk_widget_add_controller(GTK_WIDGET(self), keys);
 
   waytator_window_color_sync(self);
+  waytator_window_update_tool_shortcut_hints(self);
 }
