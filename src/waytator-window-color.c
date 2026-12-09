@@ -640,11 +640,14 @@ waytator_window_color_compare_released(GtkGestureClick *gesture,
   waytator_window_color_compare(WAYTATOR_WINDOW(user_data), FALSE);
 }
 
+//another gesture took the press, a drag over the image say
 static void
-waytator_window_color_compare_stopped(GtkGesture *gesture,
-                                      gpointer    user_data)
+waytator_window_color_compare_cancelled(GtkGesture       *gesture,
+                                        GdkEventSequence *sequence,
+                                        gpointer          user_data)
 {
   (void) gesture;
+  (void) sequence;
 
   waytator_window_color_compare(WAYTATOR_WINDOW(user_data), FALSE);
 }
@@ -658,9 +661,9 @@ waytator_window_color_hold_to_compare(WaytatorWindow *self,
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(hold), GDK_BUTTON_PRIMARY);
   gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(hold), GTK_PHASE_CAPTURE);
   g_signal_connect(hold, "pressed", G_CALLBACK(waytator_window_color_compare_pressed), self);
+  //not "stopped": that comes once the double click time has gone by, with the button still held
   g_signal_connect(hold, "released", G_CALLBACK(waytator_window_color_compare_released), self);
-  g_signal_connect(hold, "stopped", G_CALLBACK(waytator_window_color_compare_stopped), self);
-  g_signal_connect(hold, "cancel", G_CALLBACK(waytator_window_color_compare_stopped), self);
+  g_signal_connect(hold, "cancel", G_CALLBACK(waytator_window_color_compare_cancelled), self);
   gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(hold));
 }
 
