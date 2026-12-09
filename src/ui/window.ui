@@ -586,6 +586,20 @@
                           </object>
                         </child>
                         <child>
+                          <object class="GtkRevealer" id="color_drawer">
+                            <property name="transition-type">slide-up</property>
+                            <property name="transition-duration">180</property>
+                            <property name="child">
+                              <object class="GtkGrid" id="color_sliders">
+                                <property name="column-spacing">8</property>
+                                <style>
+                                  <class name="color-sliders"/>
+                                </style>
+                              </object>
+                            </property>
+                          </object>
+                        </child>
+                        <child>
                           <object class="GtkBox">
                             <property name="spacing">4</property>
                             <child>
@@ -758,6 +772,64 @@
                                     <property name="action-name">win.flip-vertical</property>
                                     <style>
                                       <class name="flat"/>
+                                    </style>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkBox" id="color_actions">
+                                <property name="spacing">4</property>
+                                <property name="valign">center</property>
+                                <property name="hexpand">True</property>
+                                <style>
+                                  <class name="color-actions"/>
+                                </style>
+                                <child>
+                                  <object class="GtkButton">
+                                    <property name="label">Auto</property>
+                                    <property name="tooltip-text">Stretch each color to the full range</property>
+                                    <property name="action-name">win.color-look</property>
+                                    <property name="action-target">'auto'</property>
+                                    <property name="focus-on-click">False</property>
+                                    <style>
+                                      <class name="flat"/>
+                                    </style>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkMenuButton" id="color_looks_button">
+                                    <property name="label">Looks</property>
+                                    <property name="tooltip-text">Grayscale, sepia or invert</property>
+                                    <property name="direction">up</property>
+                                    <property name="focus-on-click">False</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkBox">
+                                    <property name="hexpand">True</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkButton">
+                                    <property name="label">Reset</property>
+                                    <property name="tooltip-text">Put the sliders back (Escape)</property>
+                                    <property name="action-name">win.color-reset</property>
+                                    <property name="focus-on-click">False</property>
+                                    <style>
+                                      <class name="flat"/>
+                                    </style>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkButton">
+                                    <property name="label">Apply</property>
+                                    <property name="tooltip-text">Apply to the image (Enter)</property>
+                                    <property name="action-name">win.color-apply</property>
+                                    <property name="focus-on-click">False</property>
+                                    <style>
+                                      <class name="suggested-action"/>
+                                      <class name="color-apply"/>
                                     </style>
                                   </object>
                                 </child>
@@ -1019,6 +1091,17 @@
                             <property name="group">brush_tool_button</property>
                             <property name="tooltip-text">Blur</property>
                             <property name="icon-name">waytator-blur-symbolic</property>
+                            <style>
+                              <class name="flat"/>
+                            </style>
+                          </object>
+                        </child>
+
+                        <child>
+                          <object class="GtkToggleButton" id="color_tool_button">
+                            <property name="group">brush_tool_button</property>
+                            <property name="tooltip-text">Color</property>
+                            <property name="icon-name">waytator-color-symbolic</property>
                             <style>
                               <class name="flat"/>
                             </style>

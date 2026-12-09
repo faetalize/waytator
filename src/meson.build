@@ -28,6 +28,8 @@ waytator_sources = files(
   'waytator-capture-overlay.h',
   'waytator-clipboard.c',
   'waytator-clipboard.h',
+  'waytator-color.c',
+  'waytator-color.h',
   'waytator-command-line.c',
   'waytator-command-line.h',
   'waytator-countdown.c',
@@ -134,6 +136,7 @@ waytator_sources = files(
   'waytator-window.c',
   'waytator-window.h',
   'waytator-window-private.h',
+  'waytator-window-color.c',
   'waytator-window-video.c',
 )
 

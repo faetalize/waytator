@@ -65,7 +65,7 @@ waytator_window_apply_default_tool_colors(WaytatorWindow *self)
 {
   int i;
 
-  for (i = 0; i <= WAYTATOR_TOOL_BLUR; i++) {
+  for (i = 0; i < WAYTATOR_N_TOOLS; i++) {
     self->tool_colors[i] = self->default_primary_color;
     self->tool_fill_colors[i] = self->default_fill_color;
   }
@@ -183,6 +183,7 @@ static const struct {
   [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_OCR)] = { "ocr_tool_shortcut", NULL, "Recognize text", NULL, "g" },
   [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_TEXT)] = { "text_tool_shortcut", NULL, "Text", NULL, "t" },
   [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_BLUR)] = { "blur_tool_shortcut", NULL, "Blur", NULL, "u" },
+  [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_COLOR)] = { "color_tool_shortcut", NULL, "Color", NULL, "k" },
   [WAYTATOR_SHORTCUT_SIZE_DECREASE] = { "size_decrease_shortcut", NULL, "Decrease size", NULL, "bracketleft" },
   [WAYTATOR_SHORTCUT_SIZE_INCREASE] = { "size_increase_shortcut", NULL, "Increase size", NULL, "bracketright" },
   [WAYTATOR_COLOR_SHORTCUT(0)] = { "color_1_shortcut", NULL, "Color 1", NULL, "1" },
@@ -3021,6 +3022,15 @@ waytator_window_start_copy(WaytatorWindow *self,
     return;
   }
 
+  //what is copied is what is shown, the Color tool's sliders included. applying them can start an auto copy
+  //of its own, which this one then waits on like any other
+  waytator_window_apply_color(self);
+  if (self->copy_in_progress) {
+    if (close_after)
+      self->close_copy_pending = TRUE;
+    return;
+  }
+
   request = waytator_export_request_new(self->texture,
                                         waytator_window_strokes(self),
                                         WAYTATOR_EXPORT_COPY,
@@ -3299,7 +3309,9 @@ waytator_window_error_is_user_dismissed(const GError *error)
 static gboolean
 waytator_window_has_unsaved_changes(WaytatorWindow *self)
 {
-  return self->texture != NULL && waytator_document_has_unsaved_changes(self->document);
+  //sliders off 0 are a change too, a save applies them first
+  return self->texture != NULL
+      && (waytator_document_has_unsaved_changes(self->document) || waytator_window_color_pending(self));
 }
 
 //a new picture, or none: whatever the clipboard holds came from another one
@@ -3320,8 +3332,11 @@ waytator_window_update_history_buttons(WaytatorWindow *self)
     return;
   }
 
-  gtk_widget_set_sensitive(GTK_WIDGET(self->undo_button), has_image && waytator_document_can_undo(self->document));
-  gtk_widget_set_sensitive(GTK_WIDGET(self->redo_button), has_image && waytator_document_can_redo(self->document));
+  //sliders off 0 are the newest change: undo puts them back, and there is nothing to redo past them
+  gtk_widget_set_sensitive(GTK_WIDGET(self->undo_button),
+                           has_image && (waytator_document_can_undo(self->document) || waytator_window_color_pending(self)));
+  gtk_widget_set_sensitive(GTK_WIDGET(self->redo_button),
+                           has_image && waytator_document_can_redo(self->document) && !waytator_window_color_pending(self));
 }
 
 void
@@ -3438,6 +3453,7 @@ waytator_window_refresh_image_from_document(WaytatorWindow *self)
 
   if (!waytator_document_get_image(self->document, &pixels, &width, &height, &stride)) {
     gtk_picture_set_paintable(self->picture, NULL);
+    waytator_window_reset_color(self);
     return FALSE;
   }
 
@@ -3449,6 +3465,8 @@ waytator_window_refresh_image_from_document(WaytatorWindow *self)
   self->image_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
   waytator_window_copy_image_bytes_to_surface(self->image_surface, pixels, stride);
   gtk_picture_set_paintable(self->picture, GDK_PAINTABLE(self->texture));
+  //the sliders were for the image before, this one is new or already has them applied
+  waytator_window_reset_color(self);
   //a new image, or one cropped or rotated to a new size, starts out in the middle. anything else, like undoing a
   //stroke, leaves it where it is
   if (width != old_width || height != old_height)
@@ -3768,6 +3786,9 @@ waytator_window_save_to_file(WaytatorWindow *self,
   g_autoptr(GTask) task = NULL;
   WaytatorExportRequest *request;
 
+  //what is written is what is shown, the Color tool's sliders included
+  waytator_window_apply_color(self);
+
   request = waytator_export_request_new(self->texture,
                                         waytator_window_strokes(self),
                                         WAYTATOR_EXPORT_SAVE,
@@ -3828,6 +3849,9 @@ waytator_window_save_overwrite(WaytatorWindow *self)
   g_autoptr(GError) error = NULL;
   g_autoptr(GTask) task = NULL;
   WaytatorExportRequest *request;
+
+  //what is written is what is shown, the Color tool's sliders included
+  waytator_window_apply_color(self);
 
   if (self->current_file == NULL)
     return FALSE;
@@ -4071,7 +4095,7 @@ waytator_window_save_copy_and_close_action(GtkWidget  *widget,
 }
 
 //the image takes the place of the one it was made from. its strokes were moved along with it and stay strokes
-static void
+void
 waytator_window_commit_transformed_surface(WaytatorWindow  *self,
                                            cairo_surface_t *surface)
 {
@@ -4120,6 +4144,8 @@ waytator_window_apply_transform(WaytatorWindow   *self,
   //from the keyboard a turn or a flip can come in the middle of a drag. a half drawn blur would be left as a
   //stroke that is never merged, so whatever is being drawn is called off first
   waytator_window_cancel_current_interaction(self);
+  //the keys turn and flip from the Color tool too, what its sliders show goes with the image
+  waytator_window_apply_color(self);
   waytator_window_record_undo_step(self);
   result_surface = waytator_transform_surface(self->image_surface, transform);
   waytator_transform_strokes(waytator_window_strokes(self),
@@ -5546,6 +5572,7 @@ waytator_window_dispose(GObject *object)
   g_clear_object(&self->current_file);
   g_clear_pointer(&self->source_name, g_free);
   g_clear_object(&self->texture);
+  g_clear_object(&self->color_preview);
   if (self->image_surface != NULL) {
     cairo_surface_destroy(self->image_surface);
     self->image_surface = NULL;
@@ -5677,6 +5704,7 @@ waytator_window_bind_template_children(GtkWidgetClass *widget_class)
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, ocr_tool_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, text_tool_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, blur_tool_button);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, color_tool_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, rotate_counter_clockwise_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, flip_horizontal_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, flip_vertical_button);
@@ -5716,6 +5744,10 @@ waytator_window_bind_template_children(GtkWidgetClass *widget_class)
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, size_drawer_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, text_size_spin);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, blur_type_dropdown);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, color_drawer);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, color_sliders);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, color_actions);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, color_looks_button);
 }
 
 static void
@@ -5745,6 +5777,7 @@ waytator_window_install_actions(GtkWidgetClass *widget_class)
   gtk_widget_class_install_action(widget_class, "win.preferences", NULL, waytator_window_preferences_action);
   gtk_widget_class_install_action(widget_class, "win.about", NULL, waytator_window_about_action);
   waytator_window_install_canvas_actions(widget_class);
+  waytator_window_install_color_actions(widget_class);
 }
 
 static void
@@ -5792,7 +5825,7 @@ waytator_window_init_state(WaytatorWindow *self)
   self->capture_hidden_windows = g_ptr_array_new_with_free_func(g_object_unref);
   waytator_window_load_preferences(self);
 
-  for (int i = 0; i <= WAYTATOR_TOOL_BLUR; i++)
+  for (int i = 0; i < WAYTATOR_N_TOOLS; i++)
     self->tool_widths[i] = waytator_tool_width(i);
 
   waytator_window_apply_default_tool_colors(self);
@@ -6273,6 +6306,7 @@ waytator_window_init(WaytatorWindow *self)
   waytator_window_setup_popovers(self);
   waytator_window_setup_capture_button(self);
   waytator_window_setup_tool_shortcut_hints(self);
+  waytator_window_setup_color(self);
   waytator_window_setup_controllers(self);
   waytator_window_setup_drop_target(self);
   waytator_window_setup_selection(self);

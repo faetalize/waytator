@@ -210,6 +210,8 @@ Annotations stay editable. With the Select tool, click one to get a box around i
 
 Hold the snap key (`Shift`, changeable in Preferences) to turn in steps of 15°, keep a shape square and snap a line's end to 45°. Annotations stay editable after cropping, rotating or flipping the image.
 
+The Color tool corrects the whole image: brightness, contrast, saturation, temperature, tint and hue, plus Auto, Grayscale, Sepia and Invert. Changes show live and are kept when you press Apply or `Enter`, switch tools, copy or save. `Escape` or Undo puts the sliders back. Annotations keep their colours.
+
 To start each time with the tool you last used, and its colour and size, turn on Remember last tool in Preferences.
 
 ### Editing videos

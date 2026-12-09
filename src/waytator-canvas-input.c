@@ -742,6 +742,10 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
     if (waytator_window_cancel_current_interaction(self))
       return TRUE;
 
+    //the Color tool's sliders go back before the window would close
+    if (waytator_window_reset_color(self))
+      return TRUE;
+
     //the first press lets go of the selected stroke, the window only closes on the next
     if (waytator_window_clear_selection(self))
       return TRUE;
@@ -750,6 +754,15 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
       gtk_widget_activate_action(GTK_WIDGET(self), "win.dismiss", NULL);
       return TRUE;
     }
+  }
+
+  //applies the Color tool's sliders, unless a button has the focus and Enter is for it
+  if ((keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter)
+      && (state & gtk_accelerator_get_default_mod_mask()) == 0
+      && (focus == NULL || !GTK_IS_BUTTON(focus))
+      && waytator_window_color_pending(self)) {
+    waytator_window_apply_color(self);
+    return TRUE;
   }
 
   //like the tool shortcuts, not from inside preferences and friends

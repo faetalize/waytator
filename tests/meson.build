@@ -379,6 +379,16 @@ test_transform = executable(
 )
 test('transform', test_transform)
 
+#the Color tool's sliders and looks on pixels, and its preview drawn by GSK's cairo renderer, which needs no display
+test_color = executable(
+  'test-color',
+  'test-color.c',
+  files('../src/waytator-color.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, m_dep],
+)
+test('color', test_color)
+
 test_save = executable(
   'test-save',
   'test-save.c',

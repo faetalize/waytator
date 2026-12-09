@@ -28,6 +28,8 @@ waytator_tool_icon_name(WaytatorTool tool)
     return "waytator-text-symbolic";
   case WAYTATOR_TOOL_BLUR:
     return "waytator-blur-symbolic";
+  case WAYTATOR_TOOL_COLOR:
+    return "waytator-color-symbolic";
   default:
     return "waytator-shapes-symbolic";
   }
@@ -39,7 +41,8 @@ waytator_tool_has_size_control(WaytatorTool tool)
   return tool != WAYTATOR_TOOL_PAN
       && tool != WAYTATOR_TOOL_SELECT
       && tool != WAYTATOR_TOOL_CROP
-      && tool != WAYTATOR_TOOL_OCR;
+      && tool != WAYTATOR_TOOL_OCR
+      && tool != WAYTATOR_TOOL_COLOR;
 }
 
 //text keeps its own spinner, everything else with a size gets thin, medium and thick
@@ -322,6 +325,10 @@ waytator_window_undo_clicked(GtkButton *button,
     return;
   }
 
+  //the Color tool's sliders are the newest change, the first undo puts them back
+  if (waytator_window_reset_color(self))
+    return;
+
   if (!waytator_document_can_undo(self->document))
     return;
 
@@ -347,6 +354,10 @@ waytator_window_redo_clicked(GtkButton *button,
     waytator_window_video_undo(self, TRUE);
     return;
   }
+
+  //like any new change, the sliders leave nothing to redo past them. Apply makes them a step that clears it
+  if (waytator_window_color_pending(self))
+    return;
 
   if (!waytator_document_can_redo(self->document))
     return;
@@ -393,6 +404,8 @@ waytator_window_tool_toggled(GtkToggleButton *button,
   //it belongs to, or its stroke stays half made and the next tool works on it: the eraser frees it while it is
   //still being drawn into
   waytator_window_cancel_current_interaction(self);
+  //leaving the Color tool keeps what its sliders show, as one step that undo takes back
+  waytator_window_apply_color(self);
 
   if (button == self->pan_tool_button)
     self->active_tool = WAYTATOR_TOOL_PAN;
@@ -418,6 +431,8 @@ waytator_window_tool_toggled(GtkToggleButton *button,
     self->active_tool = WAYTATOR_TOOL_TEXT;
   else if (button == self->blur_tool_button)
     self->active_tool = WAYTATOR_TOOL_BLUR;
+  else if (button == self->color_tool_button)
+    self->active_tool = WAYTATOR_TOOL_COLOR;
   else
     self->active_tool = WAYTATOR_TOOL_BRUSH;
 
@@ -547,6 +562,8 @@ waytator_window_tool_button(WaytatorWindow *self,
     return self->text_tool_button;
   case WAYTATOR_TOOL_BLUR:
     return self->blur_tool_button;
+  case WAYTATOR_TOOL_COLOR:
+    return self->color_tool_button;
   default:
     return self->brush_tool_button;
   }
@@ -612,7 +629,7 @@ waytator_window_apply_palette_color(WaytatorWindow *self,
 void
 waytator_window_update_tool_shortcut_hints(WaytatorWindow *self)
 {
-  for (int tool = 0; tool <= WAYTATOR_TOOL_BLUR; tool++) {
+  for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
     const WaytatorShortcut shortcut = WAYTATOR_SHORTCUT_TOOL_FIRST + tool;
     const char *title = waytator_window_shortcut_title(shortcut);
     const char *accelerator = waytator_window_shortcut_accel(self, shortcut);
@@ -646,7 +663,7 @@ waytator_window_update_tool_shortcut_hints(WaytatorWindow *self)
 void
 waytator_window_setup_tool_shortcut_hints(WaytatorWindow *self)
 {
-  for (int tool = 0; tool <= WAYTATOR_TOOL_BLUR; tool++) {
+  for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
     GtkButton *button = GTK_BUTTON(waytator_window_tool_button(self, tool));
     GtkWidget *overlay = gtk_overlay_new();
     GtkWidget *icon = gtk_button_get_child(button);
@@ -696,6 +713,7 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
                             || self->active_tool == WAYTATOR_TOOL_SELECT;
   const gboolean is_crop_tool = self->active_tool == WAYTATOR_TOOL_CROP;
   const gboolean is_ocr_tool = self->active_tool == WAYTATOR_TOOL_OCR;
+  const gboolean is_color_tool = self->active_tool == WAYTATOR_TOOL_COLOR;
   const gboolean has_fill_color = self->active_tool == WAYTATOR_TOOL_RECTANGLE
                                || self->active_tool == WAYTATOR_TOOL_CIRCLE;
   const gboolean is_shape_menu = self->active_tool == WAYTATOR_TOOL_RECTANGLE
@@ -714,10 +732,15 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
   gtk_widget_set_visible(self->settings_group,
                          self->texture != NULL && !is_pan_tool && !is_ocr_tool);
   gtk_widget_set_visible(self->crop_actions, is_crop_tool);
+  gtk_widget_set_visible(self->color_actions, is_color_tool);
+  //a revealer that slides up keeps its width while closed, so it goes altogether with the other tools
+  gtk_widget_set_visible(GTK_WIDGET(self->color_drawer), is_color_tool);
+  gtk_revealer_set_reveal_child(self->color_drawer, is_color_tool);
   gtk_widget_set_visible(GTK_WIDGET(self->color_button),
                           !is_pan_tool &&
                           !is_crop_tool &&
                           !is_ocr_tool &&
+                          !is_color_tool &&
                           self->active_tool != WAYTATOR_TOOL_ERASER &&
                           self->active_tool != WAYTATOR_TOOL_BLUR);
   gtk_widget_set_visible(GTK_WIDGET(self->fill_color_button), has_fill_color);
@@ -731,7 +754,7 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
   gtk_widget_set_visible(GTK_WIDGET(self->blur_type_dropdown),
                          self->active_tool == WAYTATOR_TOOL_BLUR);
 
-  if (!is_pan_tool && !is_crop_tool && !is_ocr_tool && self->active_tool != WAYTATOR_TOOL_TEXT)
+  if (!is_pan_tool && !is_crop_tool && !is_ocr_tool && !is_color_tool && self->active_tool != WAYTATOR_TOOL_TEXT)
     gtk_widget_add_css_class(GTK_WIDGET(self->settings_group), "has-slider");
   else
     gtk_widget_remove_css_class(GTK_WIDGET(self->settings_group), "has-slider");
@@ -801,6 +824,7 @@ waytator_window_setup_tool_signals(WaytatorWindow *self)
   waytator_window_connect_tool_toggle(self, self->ocr_tool_button);
   waytator_window_connect_tool_toggle(self, self->text_tool_button);
   waytator_window_connect_tool_toggle(self, self->blur_tool_button);
+  waytator_window_connect_tool_toggle(self, self->color_tool_button);
 
   g_signal_connect(self->undo_button, "clicked", G_CALLBACK(waytator_window_undo_clicked), self);
   g_signal_connect(self->redo_button, "clicked", G_CALLBACK(waytator_window_redo_clicked), self);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "waytator-canvas-view.h"
+#include "waytator-color.h"
 #include "waytator-countdown.h"
 #include "waytator-document.h"
 #include "waytator-palm-rejection.h"
@@ -133,6 +134,7 @@ struct _WaytatorWindow {
   GtkToggleButton *ocr_tool_button;
   GtkToggleButton *text_tool_button;
   GtkToggleButton *blur_tool_button;
+  GtkToggleButton *color_tool_button;
   GtkButton *rotate_counter_clockwise_button;
   GtkButton *flip_horizontal_button;
   GtkButton *flip_vertical_button;
@@ -179,6 +181,13 @@ struct _WaytatorWindow {
   GtkWidget *size_focus_before;
   GtkSpinButton *text_size_spin;
   GtkDropDown *blur_type_dropdown;
+  //the Color tool's options, see waytator-window-color.c: its sliders slide up out of the pill like the size slider
+  GtkRevealer *color_drawer;
+  GtkGrid *color_sliders;
+  GtkWidget *color_actions;
+  GtkMenuButton *color_looks_button;
+  GtkScale *color_scales[WAYTATOR_COLOR_N_SLIDERS];
+  GtkLabel *color_values[WAYTATOR_COLOR_N_SLIDERS];
   GtkCssProvider *window_css_provider;
   GtkCssProvider *widget_css_provider;
   char *shortcut_accels[WAYTATOR_N_SHORTCUTS];
@@ -187,13 +196,17 @@ struct _WaytatorWindow {
   GtkWidget *shortcut_capture_button;
   AdwPreferencesGroup *palette_group;
   GtkWidget *palette_add_button;
-  GtkWidget *tool_shortcut_hints[WAYTATOR_TOOL_BLUR + 1];
+  GtkWidget *tool_shortcut_hints[WAYTATOR_N_TOOLS];
 
   GFile *current_file;
   char *source_name;
   GdkTexture *texture;
   cairo_surface_t *image_surface;
   WaytatorDocument *document;
+  //where the Color tool's sliders are. they show on the image through color_preview until they are applied, which
+  //happens on Apply, on leaving the tool, and before a copy or a save
+  WaytatorColorAdjust color_adjust;
+  WaytatorColorPreview *color_preview;
   WaytatorStroke *current_stroke;
   //what the select tool has picked. it lives in the document's list, so it is dropped whenever that is swapped
   WaytatorStroke *selected_stroke;
@@ -319,9 +332,9 @@ struct _WaytatorWindow {
   GdkRGBA default_fill_color;
   GdkRGBA palette_colors[WAYTATOR_MAX_PALETTE_COLORS];
   guint n_palette_colors;
-  double tool_widths[WAYTATOR_TOOL_BLUR + 1];
-  GdkRGBA tool_colors[WAYTATOR_TOOL_BLUR + 1];
-  GdkRGBA tool_fill_colors[WAYTATOR_TOOL_BLUR + 1];
+  double tool_widths[WAYTATOR_N_TOOLS];
+  GdkRGBA tool_colors[WAYTATOR_N_TOOLS];
+  GdkRGBA tool_fill_colors[WAYTATOR_N_TOOLS];
   int blur_type;
   WaytatorEraserStyle eraser_style;
   WaytatorPenEraser pen_eraser;
@@ -404,6 +417,21 @@ void waytator_window_setup_tool_shortcut_hints(WaytatorWindow *self);
 void waytator_window_update_tool_shortcut_hints(WaytatorWindow *self);
 void waytator_window_restore_strokes(WaytatorWindow *self,
                                      GPtrArray      *strokes);
+//the image takes the place of the one it was made from, the strokes stay as they are
+void waytator_window_commit_transformed_surface(WaytatorWindow  *self,
+                                                cairo_surface_t *surface);
+
+//the Color tool, see waytator-window-color.c
+void waytator_window_install_color_actions(GtkWidgetClass *widget_class);
+void waytator_window_setup_color(WaytatorWindow *self);
+//whether a slider is off 0, with what it does shown on the image but not yet part of it
+gboolean waytator_window_color_pending(WaytatorWindow *self);
+//makes the sliders part of the image as one undo step, nothing when they are all at 0
+void waytator_window_apply_color(WaytatorWindow *self);
+//puts the sliders back to 0 and the image as it is, TRUE when one was off 0
+gboolean waytator_window_reset_color(WaytatorWindow *self);
+//shows the image as it is with the sliders over it, after the image was swapped for another
+void waytator_window_show_color(WaytatorWindow *self);
 
 gboolean waytator_window_get_image_point(WaytatorWindow *self,
                                          double          widget_x,

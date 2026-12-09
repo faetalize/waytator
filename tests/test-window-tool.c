@@ -1,5 +1,6 @@
 //a real window on a Broadway display of the test's own: changing tool in the middle of a drag, which a second
-//finger on the toolbar does. skips where gtk4-broadwayd isn't installed
+//finger on the toolbar does, and when the Color tool's sliders become part of the image. skips where
+//gtk4-broadwayd isn't installed
 #include <adwaita.h>
 #include <glib/gstdio.h>
 #include <signal.h>
@@ -58,6 +59,135 @@ test_tool_change_calls_off_the_stroke(void)
   g_assert_false(window->drawing);
   g_assert_null(window->current_stroke);
   g_assert_cmpuint(waytator_window_strokes(window)->len, ==, 0);
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//an opaque orange image in the Color tool
+static WaytatorWindow *
+test_window_in_color_tool(void)
+{
+  guint32 *data = g_new(guint32, 64 * 48);
+  g_autoptr(GBytes) pixels = NULL;
+  g_autoptr(GdkTexture) texture = NULL;
+  g_autoptr(GBytes) png = NULL;
+  g_autoptr(GError) error = NULL;
+  WaytatorWindow *window = waytator_window_new(test_app);
+
+  for (guint i = 0; i < 64 * 48; i++)
+    data[i] = 0xffc06020;
+  pixels = g_bytes_new_take(data, 64 * 48 * 4);
+  texture = gdk_memory_texture_new(64, 48, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, pixels, 64 * 4);
+  png = gdk_texture_save_to_png_bytes(texture);
+  g_assert_true(waytator_window_open_bytes(window, png, "test.png", NULL, &error));
+  g_assert_no_error(error);
+  gtk_toggle_button_set_active(window->color_tool_button, TRUE);
+  g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_COLOR);
+  return window;
+}
+
+//the document's first pixel, as cairo keeps it
+static guint32
+test_document_pixel(WaytatorWindow *window)
+{
+  g_autoptr(GBytes) pixels = NULL;
+  int width;
+  int height;
+  gsize stride;
+
+  g_assert_true(waytator_document_get_image(window->document, &pixels, &width, &height, &stride));
+  return *(const guint32 *) g_bytes_get_data(pixels, NULL);
+}
+
+//a slider shows on the image without changing it, and leaving the tool makes it one step that undo takes back
+static void
+test_color_applies_on_leaving(void)
+{
+  WaytatorWindow *window = test_window_in_color_tool();
+  const guint32 before = test_document_pixel(window);
+
+  gtk_range_set_value(GTK_RANGE(window->color_scales[0]), 50.0);
+  g_assert_true(waytator_window_color_pending(window));
+  g_assert_nonnull(window->color_preview);
+  g_assert_true(gtk_picture_get_paintable(window->picture) == GDK_PAINTABLE(window->color_preview));
+  g_assert_cmphex(test_document_pixel(window), ==, before);
+  g_assert_false(waytator_document_can_undo(window->document));
+
+  gtk_toggle_button_set_active(window->brush_tool_button, TRUE);
+  g_assert_false(waytator_window_color_pending(window));
+  g_assert_null(window->color_preview);
+  g_assert_true(gtk_picture_get_paintable(window->picture) == GDK_PAINTABLE(window->texture));
+  g_assert_cmphex(test_document_pixel(window), !=, before);
+  g_assert_cmpfloat(gtk_range_get_value(GTK_RANGE(window->color_scales[0])), ==, 0.0);
+
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_cmphex(test_document_pixel(window), ==, before);
+  g_assert_false(waytator_document_can_undo(window->document));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//undo, Reset and Escape put the sliders back without touching the image or its history
+static void
+test_color_undo_resets_sliders(void)
+{
+  WaytatorWindow *window = test_window_in_color_tool();
+  const guint32 before = test_document_pixel(window);
+
+  gtk_range_set_value(GTK_RANGE(window->color_scales[2]), -100.0);
+  g_assert_true(gtk_widget_get_sensitive(GTK_WIDGET(window->undo_button)));
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_false(waytator_window_color_pending(window));
+  g_assert_cmpfloat(gtk_range_get_value(GTK_RANGE(window->color_scales[2])), ==, 0.0);
+
+  gtk_range_set_value(GTK_RANGE(window->color_scales[2]), -100.0);
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.color-reset", NULL);
+  g_assert_false(waytator_window_color_pending(window));
+
+  //nothing was applied, so leaving the tool leaves the image as it was
+  gtk_toggle_button_set_active(window->brush_tool_button, TRUE);
+  g_assert_cmphex(test_document_pixel(window), ==, before);
+  g_assert_false(waytator_document_can_undo(window->document));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//Apply turns the orange grey with the saturation slider all the way down, and a look goes on top as its own step
+static void
+test_color_apply_and_looks(void)
+{
+  WaytatorWindow *window = test_window_in_color_tool();
+  guint32 pixel;
+
+  gtk_range_set_value(GTK_RANGE(window->color_scales[2]), -100.0);
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.color-apply", NULL);
+  g_assert_false(waytator_window_color_pending(window));
+  pixel = test_document_pixel(window);
+  g_assert_cmpuint((pixel >> 16) & 0xff, ==, (pixel >> 8) & 0xff);
+  g_assert_cmpuint((pixel >> 8) & 0xff, ==, pixel & 0xff);
+
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.color-look", "s", "invert");
+  g_assert_cmphex(test_document_pixel(window), ==, 0xff000000 | (~pixel & 0x00ffffff));
+
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_cmphex(test_document_pixel(window), ==, pixel);
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_cmphex(test_document_pixel(window), ==, 0xffc06020);
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//a flip from the keyboard while the sliders are off 0 applies them first, so the flipped image keeps them
+static void
+test_color_applies_before_flip(void)
+{
+  WaytatorWindow *window = test_window_in_color_tool();
+  const guint32 before = test_document_pixel(window);
+
+  gtk_range_set_value(GTK_RANGE(window->color_scales[0]), -60.0);
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.flip-horizontal", NULL);
+  g_assert_false(waytator_window_color_pending(window));
+  g_assert_cmphex(test_document_pixel(window), !=, before);
 
   gtk_window_destroy(GTK_WINDOW(window));
 }
@@ -167,6 +297,10 @@ main(int   argc,
     g_application_set_resource_base_path(G_APPLICATION(test_app), "/dev/faetalize/waytator");
     g_assert_true(g_application_register(G_APPLICATION(test_app), NULL, NULL));
     g_test_add_func("/window-tool/tool-change-calls-off-the-stroke", test_tool_change_calls_off_the_stroke);
+    g_test_add_func("/window-tool/color-applies-on-leaving", test_color_applies_on_leaving);
+    g_test_add_func("/window-tool/color-undo-resets-sliders", test_color_undo_resets_sliders);
+    g_test_add_func("/window-tool/color-apply-and-looks", test_color_apply_and_looks);
+    g_test_add_func("/window-tool/color-applies-before-flip", test_color_applies_before_flip);
     result = g_test_run();
     g_clear_object(&test_app);
   }

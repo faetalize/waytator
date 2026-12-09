@@ -13,8 +13,8 @@
 #define WAYTATOR_CHROME_GAP 10
 #define WAYTATOR_CHROME_GAP_TIGHT 6
 #define WAYTATOR_CHROME_TOOL_GAP 4
-//ten tools 32 px wide with this between them, the pill's padding and border and the tight margins come to 355 px,
-//which is what lets the dock into a window 360 px wide. see .tool-group > button.toggle in style.css
+//eleven tools, 28 px wide once tight, with this between them, the pill's padding and border and the tight margins
+//come to about 344 px, which is what lets the dock into a window 360 px wide. see .tool-group.tight in style.css
 #define WAYTATOR_CHROME_TOOL_GAP_TIGHT 1
 //a title narrower than this says too little to be worth the space
 #define WAYTATOR_TITLE_MIN_WIDTH 180
@@ -141,6 +141,10 @@ waytator_chrome_apply(WaytatorWindow            *self,
   gtk_widget_set_margin_start(self->file_group, gap);
   gtk_widget_set_margin_end(self->file_group, gap);
   gtk_box_set_spacing(GTK_BOX(self->tool_group), folds->tight ? WAYTATOR_CHROME_TOOL_GAP_TIGHT : WAYTATOR_CHROME_TOOL_GAP);
+  if (folds->tight)
+    gtk_widget_add_css_class(self->tool_group, "tight");
+  else
+    gtk_widget_remove_css_class(self->tool_group, "tight");
 
   //a video can't be zoomed or moved out from under the top bar, so it is kept below it
   if (self->video_editor != NULL) {

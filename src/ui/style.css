@@ -859,3 +859,61 @@ videotimeline > accent {
   font-size: 0.85em;
   color: alpha(white, 0.8);
 }
+
+/* the Color tool's sliders, above its buttons in the options pill */
+.color-sliders {
+  padding: 6px 8px 2px 10px;
+}
+
+.color-sliders scale {
+  min-width: 140px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.color-slider-label {
+  color: alpha(white, 0.75);
+}
+
+.color-value {
+  color: white;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+}
+
+.color-actions > button,
+.color-actions > menubutton > button {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  color: white;
+}
+
+.color-actions > button.flat:hover,
+.color-actions > menubutton > button:hover {
+  background: alpha(white, 0.08);
+}
+
+.color-actions > button.color-apply {
+  color: white;
+  background: @waytator_picked;
+}
+
+.color-actions > button.color-apply:hover {
+  background: @waytator_picked_hover;
+}
+
+.color-actions > button.color-apply:disabled {
+  color: alpha(white, 0.4);
+  background: alpha(white, 0.06);
+}
+
+/* in the tightest layout the tools give up some padding, so eleven of them fit a window 360 px wide */
+.tool-group.tight > button.toggle {
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+.tool-group.tight menubutton > button {
+  min-width: 28px;
+}
