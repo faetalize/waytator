@@ -861,13 +861,18 @@ videotimeline > accent {
 }
 
 /* the Color tool's options: tabs and icon buttons, a ruler that slides in, and the tab's row */
+/* the same 4 px between the rows as between the effects, and the same 6 px all round the edge, the pill's own
+   padding included */
 .color-panel {
   padding: 2px;
 }
 
 .color-header {
-  min-height: 36px;
-  padding: 0 2px;
+  margin-bottom: 4px;
+}
+
+colorruler {
+  margin-bottom: 2px;
 }
 
 .color-tabs {
@@ -935,7 +940,7 @@ colorruler:focus-visible {
 }
 
 .color-dials {
-  padding: 2px 2px 4px;
+  padding: 0;
 }
 
 .color-dials > separator {
@@ -963,8 +968,9 @@ colordial.lit > image {
   color: #1d1d1f;
 }
 
+/* room for the picked look's outline */
 .color-looks {
-  padding: 4px 4px 6px;
+  padding: 4px;
 }
 
 .color-looks > button.color-look {
@@ -1017,7 +1023,7 @@ button.color-looks-edge image {
 }
 
 .color-effects {
-  padding: 2px 2px 4px;
+  padding: 0;
 }
 
 .color-effects > button.color-effect {
