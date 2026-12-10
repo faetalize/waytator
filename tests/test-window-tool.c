@@ -1,5 +1,6 @@
 //a real window on a Broadway display of the test's own: changing tool in the middle of a drag, which a second
-//finger on the toolbar does, and the Color tool: when what it is set to becomes part of the image, and its ruler.
+//finger on the toolbar does, the Color tool: when what it is set to becomes part of the image, and its ruler, and the
+//pinned colors.
 //skips where gtk4-broadwayd isn't installed
 #include <adwaita.h>
 #include <math.h>
@@ -8,6 +9,7 @@
 #include <sys/prctl.h>
 #include <sys/un.h>
 
+#include "waytator-color-widgets.h"
 #include "waytator-stroke.h"
 #include "waytator-window-private.h"
 
@@ -539,6 +541,62 @@ test_remove_tree(const char *path)
   g_rmdir(path);
 }
 
+//a pinned color's dot is edged in the color of the text around it, so a white one still shows on the light
+//Preferences page as a black one does on the dark toolbar
+static void
+test_swatch_edge_follows_text(void)
+{
+  const GdkRGBA white = { 1.0, 1.0, 1.0, 1.0 };
+  g_autoptr(GtkCssProvider) provider = gtk_css_provider_new();
+  g_autoptr(GskRenderer) renderer = gsk_cairo_renderer_new();
+  g_autoptr(GdkPaintable) paintable = NULL;
+  g_autoptr(GskRenderNode) node = NULL;
+  g_autoptr(GdkTexture) texture = NULL;
+  g_autofree guchar *data = NULL;
+  GtkWidget *window = gtk_window_new();
+  GtkWidget *swatch = waytator_color_swatch_new(12, 0);
+  GtkSnapshot *snapshot = gtk_snapshot_new();
+  guint darkest = 255;
+  guint opaque = 0;
+  int width;
+  int height;
+
+  gtk_css_provider_load_from_string(provider, "colorswatch.test-dark-text { color: black; }");
+  gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+                                             GTK_STYLE_PROVIDER_PRIORITY_USER);
+  gtk_widget_add_css_class(swatch, "test-dark-text");
+  waytator_color_swatch_set_color(WAYTATOR_COLOR_SWATCH(swatch), &white);
+  gtk_window_set_child(GTK_WINDOW(window), swatch);
+  gtk_window_present(GTK_WINDOW(window));
+  while (!gtk_widget_get_mapped(swatch) || gtk_widget_get_width(swatch) == 0)
+    g_main_context_iteration(NULL, TRUE);
+
+  width = gtk_widget_get_width(swatch);
+  height = gtk_widget_get_height(swatch);
+  paintable = gtk_widget_paintable_new(swatch);
+  gdk_paintable_snapshot(paintable, snapshot, width, height);
+  node = gtk_snapshot_free_to_node(snapshot);
+  g_assert_nonnull(node);
+  g_assert_true(gsk_renderer_realize_for_display(renderer, gdk_display_get_default(), NULL));
+  texture = gsk_renderer_render_texture(renderer, node, &GRAPHENE_RECT_INIT(0, 0, width, height));
+  data = g_malloc((gsize) width * height * 4);
+  gdk_texture_download(texture, data, (gsize) width * 4);
+  for (int i = 0; i < width * height; i++) {
+    const guint32 pixel = ((guint32 *) data)[i];
+
+    if (pixel >> 24 == 0xff) {
+      opaque++;
+      darkest = MIN(darkest, (pixel >> 16) & 0xff);
+    }
+  }
+  g_assert_cmpuint(opaque, >, 0);
+  g_assert_cmpuint(darkest, <, 230);
+
+  gsk_renderer_unrealize(renderer);
+  gtk_style_context_remove_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider));
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 int
 main(int   argc,
      char *argv[])
@@ -593,6 +651,7 @@ main(int   argc,
     g_test_add_func("/window-tool/palette-change-and-pin", test_palette_change_and_pin);
     g_test_add_func("/window-tool/palette-fit", test_palette_fit);
     g_test_add_func("/window-tool/palette-takes-over-primary", test_palette_takes_over_primary);
+    g_test_add_func("/window-tool/swatch-edge-follows-text", test_swatch_edge_follows_text);
     result = g_test_run();
     g_clear_object(&test_app);
   }

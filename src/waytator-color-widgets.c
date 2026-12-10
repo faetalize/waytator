@@ -817,10 +817,12 @@ waytator_color_swatch_snapshot(GtkWidget   *widget,
   const double y = gtk_widget_get_height(widget) / 2.0;
   const double radius = self->diameter / 2.0;
   const GdkRGBA white = { 1.0, 1.0, 1.0, 1.0 };
-  const GdkRGBA edge = { 1.0, 1.0, 1.0, 0.22 };
   GdkRGBA color = self->color;
+  GdkRGBA edge;
 
   color.alpha = 1.0;
+  gtk_widget_get_color(widget, &edge);
+  edge.alpha *= 0.22f;
 
   if (self->rainbow) {
     //the ring is cut out of a full circle, so what is behind shows through its middle
@@ -855,7 +857,7 @@ waytator_color_swatch_snapshot(GtkWidget   *widget,
     g_autoptr(GskStroke) hairline = gsk_stroke_new(1.0f);
 
     gtk_snapshot_append_fill(snapshot, dot, GSK_FILL_RULE_WINDING, &color);
-    //so black and white still read as dots on the dark pill
+    //edged in the text color, so white still reads as a dot on the light Preferences page and black on the dark pill
     gtk_snapshot_append_stroke(snapshot, rim, hairline, &edge);
   }
 
