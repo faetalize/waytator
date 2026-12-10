@@ -36,6 +36,7 @@ class Rig:
         except BaseException:
             self.screen.close()
             raise
+        self.pen_unplugged = False
 
     @property
     def devices(self) -> list:
@@ -76,8 +77,20 @@ class Rig:
         time.sleep(0.02)
         self.pen.leave()
 
+    def unplug_pen(self, sway: HeadlessSway | None) -> None:
+        """pull the pen's cable: its device goes away with the pen still in range. simtouch's close() takes the pen
+        out of range first, so it is the uinput device that is closed here. the stand-in stays until close().
+        given the test compositor, this returns once that has let go of the pen."""
+        self.pen.writer.close()
+        self.pen_unplugged = True
+        if sway is not None:
+            sway.wait_inputs([device.name for device in self.devices if device is not self.pen])
+
     def close(self) -> None:
         try:
-            self.pen.close()
+            if not self.pen_unplugged:
+                self.pen.close()
+            elif self.pen.stand_in is not None:
+                self.pen.stand_in.close()
         finally:
             self.screen.close()

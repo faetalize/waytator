@@ -226,6 +226,18 @@ def test_the_delay_follows_the_setting(waytator):
     assert tap_lands(session, session.at(600, 400), mark)
 
 
+def test_touch_comes_back_after_the_pen_is_unplugged_while_hovering(waytator, compositor, identity):
+    session = waytator("brush")
+    hover(session, 1100, 650)
+    session.hands.rig.unplug_pen(compositor if identity == "isolated" else None)
+    unplugged = time.monotonic()
+
+    mark = session.report.mark()
+    time.sleep(max(0.0, unplugged + DELAY + 0.5 - time.monotonic()))
+    assert tap_lands(session, session.at(600, 400), mark)
+    assert not any(event.get("rejected") for event in session.report.since(mark, "touch"))
+
+
 def test_a_resting_palm_stays_ignored_after_the_delay(waytator):
     session = waytator("brush")
     hands = session.hands
