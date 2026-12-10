@@ -234,7 +234,7 @@ struct _WaytatorWindow {
   AdwPreferencesGroup *palette_group;
   GtkWidget *palette_add_button;
   //Preferences' General row that leads to the pinned colors, and its dots
-  AdwActionRow *palette_summary_row;
+  GtkWidget *palette_summary_row;
   GtkWidget *palette_summary_dots;
   GtkWidget *tool_shortcut_hints[WAYTATOR_N_TOOLS];
 

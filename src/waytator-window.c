@@ -2360,13 +2360,13 @@ void
 waytator_window_update_palette_preferences(WaytatorWindow *self)
 {
   if (self->palette_summary_row != NULL) {
-    g_autofree char *subtitle = g_strdup_printf(self->n_palette_colors == 1
-                                                ? "%u color, drawing tools start on it"
-                                                : "%u colors, drawing tools start on the first",
-                                                self->n_palette_colors);
+    g_autofree char *description = g_strdup_printf(self->n_palette_colors == 1 ? "%u color" : "%u colors",
+                                                   self->n_palette_colors);
     GtkWidget *child;
 
-    adw_action_row_set_subtitle(self->palette_summary_row, subtitle);
+    //the dots say it on screen
+    gtk_accessible_update_property(GTK_ACCESSIBLE(self->palette_summary_row),
+                                   GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, description, -1);
     while ((child = gtk_widget_get_first_child(self->palette_summary_dots)) != NULL)
       gtk_box_remove(GTK_BOX(self->palette_summary_dots), child);
     for (guint i = 0; i < self->n_palette_colors; i++) {
@@ -2429,6 +2429,48 @@ waytator_window_reveal_palette_group(gpointer user_data)
   return G_SOURCE_REMOVE;
 }
 
+static void
+waytator_window_pinned_colors_row_activated(GtkListBox *list, GtkListBoxRow *row, WaytatorWindow *self)
+{
+  (void) list;
+  if (GTK_WIDGET(row) == self->palette_summary_row)
+    waytator_window_show_pinned_colors(self);
+}
+
+//drawing tools start on the first pinned color, which is changed where the pinned colors are, so this row leads there.
+//an AdwActionRow has no room for widgets under its title, so this row is built like one (libadwaita styles any
+//row > box.header > box.title the same way) with the pinned colors where its subtitle would be
+static GtkWidget *
+waytator_window_new_pinned_colors_row(WaytatorWindow *self)
+{
+  GtkWidget *row = adw_preferences_row_new();
+  GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *title_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *title = gtk_label_new("Pinned colors");
+  GtkWidget *dots = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "Pinned colors");
+  gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);
+  gtk_widget_add_css_class(header, "header");
+  gtk_widget_add_css_class(title_box, "title");
+  gtk_widget_add_css_class(title, "title");
+  gtk_widget_set_valign(title_box, GTK_ALIGN_CENTER);
+  gtk_widget_set_hexpand(title_box, TRUE);
+  gtk_label_set_xalign(GTK_LABEL(title), 0);
+  gtk_label_set_wrap(GTK_LABEL(title), TRUE);
+  gtk_label_set_wrap_mode(GTK_LABEL(title), PANGO_WRAP_WORD_CHAR);
+  gtk_widget_set_halign(dots, GTK_ALIGN_START);
+  gtk_box_append(GTK_BOX(title_box), title);
+  gtk_box_append(GTK_BOX(title_box), dots);
+  gtk_box_append(GTK_BOX(header), title_box);
+  gtk_box_append(GTK_BOX(header), gtk_image_new_from_icon_name("go-next-symbolic"));
+  gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), header);
+  gtk_accessible_update_relation(GTK_ACCESSIBLE(row), GTK_ACCESSIBLE_RELATION_LABELLED_BY, title, NULL, -1);
+  g_set_weak_pointer(&self->palette_summary_row, row);
+  g_set_weak_pointer(&self->palette_summary_dots, dots);
+  return row;
+}
+
 void
 waytator_window_show_pinned_colors(WaytatorWindow *self)
 {
@@ -2478,7 +2520,7 @@ waytator_window_show_preferences(WaytatorWindow *self)
   AdwActionRow *capture_area_shortcut_row;
   AdwActionRow *capture_screen_shortcut_row;
   AdwActionRow *capture_all_shortcut_row;
-  AdwActionRow *pinned_colors_row;
+  GtkWidget *pinned_colors_row;
   AdwActionRow *default_highlighter_color_row;
   AdwActionRow *default_fill_color_row;
   GtkStringList *model;
@@ -2488,7 +2530,6 @@ waytator_window_show_preferences(WaytatorWindow *self)
   GtkSpinButton *opacity_spin_button;
   GtkAdjustment *floating_controls_opacity_adjustment;
   GtkSpinButton *floating_controls_opacity_spin_button;
-  GtkWidget *pinned_colors_dots;
   GtkWidget *default_highlighter_color_button;
   GtkWidget *default_fill_color_button;
   GtkColorDialog *default_highlighter_color_dialog;
@@ -2521,7 +2562,7 @@ waytator_window_show_preferences(WaytatorWindow *self)
   capture_area_shortcut_row = waytator_window_new_shortcut_row(self, WAYTATOR_SHORTCUT_CAPTURE_AREA);
   capture_screen_shortcut_row = waytator_window_new_shortcut_row(self, WAYTATOR_SHORTCUT_CAPTURE_SCREEN);
   capture_all_shortcut_row = waytator_window_new_shortcut_row(self, WAYTATOR_SHORTCUT_CAPTURE_ALL);
-  pinned_colors_row = ADW_ACTION_ROW(adw_action_row_new());
+  pinned_colors_row = waytator_window_new_pinned_colors_row(self);
   default_highlighter_color_row = ADW_ACTION_ROW(adw_action_row_new());
   default_fill_color_row = ADW_ACTION_ROW(adw_action_row_new());
   opacity_adjustment = gtk_adjustment_new(self->window_background_opacity, 0.1, 1.0, 0.1, 0.1, 0.0);
@@ -2530,7 +2571,6 @@ waytator_window_show_preferences(WaytatorWindow *self)
   floating_controls_opacity_spin_button = GTK_SPIN_BUTTON(gtk_spin_button_new(floating_controls_opacity_adjustment, 0.1, 1));
   default_highlighter_color_dialog = gtk_color_dialog_new();
   default_fill_color_dialog = gtk_color_dialog_new();
-  pinned_colors_dots = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
   default_highlighter_color_button = gtk_color_dialog_button_new(default_highlighter_color_dialog);
   default_fill_color_button = gtk_color_dialog_button_new(default_fill_color_dialog);
   model = gtk_string_list_new((const char *[]) {
@@ -2627,19 +2667,10 @@ waytator_window_show_preferences(WaytatorWindow *self)
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(highlighter_overlap_row), "Allow highlighter strokes to overlap");
   adw_switch_row_set_active(highlighter_overlap_row, self->allow_highlighter_overlap);
   gtk_color_dialog_set_with_alpha(default_fill_color_dialog, TRUE);
-  //drawing tools start on the first pinned color, which is changed where the pinned colors are
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(pinned_colors_row), "Pinned colors");
-  gtk_widget_set_valign(pinned_colors_dots, GTK_ALIGN_CENTER);
-  adw_action_row_add_suffix(pinned_colors_row, pinned_colors_dots);
-  adw_action_row_add_suffix(pinned_colors_row, gtk_image_new_from_icon_name("go-next-symbolic"));
-  gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(pinned_colors_row), TRUE);
-  g_signal_connect_swapped(pinned_colors_row, "activated", G_CALLBACK(waytator_window_show_pinned_colors), self);
-  g_set_weak_pointer(&self->palette_summary_row, pinned_colors_row);
-  g_set_weak_pointer(&self->palette_summary_dots, pinned_colors_dots);
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(default_highlighter_color_row), "Highlighter");
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(default_fill_color_row), "Fill");
   adw_action_row_set_subtitle(default_highlighter_color_row, "The color the highlighter starts with");
-  adw_action_row_set_subtitle(default_fill_color_row, "The fill shapes start with");
+  adw_action_row_set_subtitle(default_fill_color_row, "The color fill shapes start with");
   gtk_widget_set_valign(default_highlighter_color_button, GTK_ALIGN_CENTER);
   gtk_widget_set_valign(default_fill_color_button, GTK_ALIGN_CENTER);
   gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(default_highlighter_color_button), &self->default_highlighter_color);
@@ -2654,7 +2685,10 @@ waytator_window_show_preferences(WaytatorWindow *self)
   adw_preferences_group_add(group, GTK_WIDGET(auto_copy_latest_change_row));
   adw_preferences_group_add(group, GTK_WIDGET(close_on_copy_row));
   adw_preferences_group_add(group, GTK_WIDGET(remember_last_tool_row));
-  adw_preferences_group_add(group, GTK_WIDGET(pinned_colors_row));
+  adw_preferences_group_add(group, pinned_colors_row);
+  if (GTK_IS_LIST_BOX(gtk_widget_get_parent(pinned_colors_row)))
+    g_signal_connect_object(gtk_widget_get_parent(pinned_colors_row), "row-activated",
+                            G_CALLBACK(waytator_window_pinned_colors_row_activated), self, 0);
   adw_preferences_group_add(group, GTK_WIDGET(default_highlighter_color_row));
   adw_preferences_group_add(group, GTK_WIDGET(default_fill_color_row));
   adw_preferences_group_add(appearance_group, GTK_WIDGET(background_mode_row));
