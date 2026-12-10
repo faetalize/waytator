@@ -10,6 +10,7 @@
 #include <sys/un.h>
 
 #include "waytator-color-widgets.h"
+#include "waytator-last-tool.h"
 #include "waytator-stroke.h"
 #include "waytator-window-private.h"
 
@@ -401,13 +402,15 @@ test_palette_change_and_pin(void)
   const guint pinned = window->n_palette_colors;
 
   waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 1);
-  gtk_toggle_button_set_active(window->rectangle_tool_button, TRUE);
+  gtk_toggle_button_set_active(window->highlighter_tool_button, TRUE);
   waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 2);
+  gtk_toggle_button_set_active(window->brush_tool_button, TRUE);
 
   waytator_window_change_pinned_color(window, 1, &teal);
   g_assert_true(test_same_color(&window->palette_colors[1], &teal));
   g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &teal));
-  g_assert_false(test_same_color(&window->tool_colors[WAYTATOR_TOOL_RECTANGLE], &teal));
+  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_RECTANGLE], &teal));
+  g_assert_false(test_same_color(&window->tool_colors[WAYTATOR_TOOL_MARKER], &teal));
 
   waytator_window_set_stroke_color(window, &brown);
   g_assert_true(waytator_window_pin_color(window, &brown));
@@ -415,6 +418,64 @@ test_palette_change_and_pin(void)
   g_assert_cmpuint(window->palette_built, ==, pinned + 1);
   g_assert_true(test_same_color(&window->palette_colors[pinned], &brown));
 
+  gtk_window_destroy(GTK_WINDOW(window));
+  test_forget_settings();
+}
+
+//the drawing tools draw in one color, so a color picked with one stays picked with the others, and the shapes share
+//their fill. the highlighter keeps its own
+static void
+test_palette_shared(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  const GdkRGBA highlighter = window->tool_colors[WAYTATOR_TOOL_MARKER];
+  const GdkRGBA teal = { 0.0, 0.5, 0.5, 1.0 };
+
+  waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 2);
+  gtk_toggle_button_set_active(window->arrow_tool_button, TRUE);
+  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_ARROW], &window->palette_colors[2]));
+
+  gtk_toggle_button_set_active(window->text_tool_button, TRUE);
+  waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 1);
+  gtk_toggle_button_set_active(window->highlighter_tool_button, TRUE);
+  g_assert_true(gdk_rgba_equal(&window->tool_colors[WAYTATOR_TOOL_MARKER], &highlighter));
+  waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 3);
+  gtk_toggle_button_set_active(window->brush_tool_button, TRUE);
+  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[1]));
+
+  gtk_toggle_button_set_active(window->rectangle_tool_button, TRUE);
+  gtk_color_dialog_button_set_rgba(window->fill_color_button, &teal);
+  gtk_toggle_button_set_active(window->circle_tool_button, TRUE);
+  g_assert_true(gdk_rgba_equal(&window->tool_fill_colors[WAYTATOR_TOOL_CIRCLE], &teal));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//a tool remembered from when each one had a color of its own comes back with the others drawing in its color and
+//filling with its fill
+static void
+test_palette_shared_from_last_tool(void)
+{
+  g_autofree char *folder = g_build_filename(g_get_user_config_dir(), "waytator", NULL);
+  g_autofree char *path = g_build_filename(folder, "settings.ini", NULL);
+  g_autofree char *contents = g_strdup_printf("[preferences]\nremember_last_tool=true\n\n"
+                                              "[" WAYTATOR_LAST_TOOL_GROUP "]\ntool=%s\n"
+                                              "%s_color=rgb(255,0,0)\n%s_color=rgb(0,0,255)\n"
+                                              "%s_fill_color=rgb(0,255,0)\n%s_fill_color=rgb(255,255,0)\n",
+                                              waytator_last_tool_name(WAYTATOR_TOOL_RECTANGLE),
+                                              waytator_last_tool_name(WAYTATOR_TOOL_BRUSH),
+                                              waytator_last_tool_name(WAYTATOR_TOOL_RECTANGLE),
+                                              waytator_last_tool_name(WAYTATOR_TOOL_RECTANGLE),
+                                              waytator_last_tool_name(WAYTATOR_TOOL_CIRCLE));
+  const GdkRGBA blue = { 0.0, 0.0, 1.0, 1.0 };
+  const GdkRGBA green = { 0.0, 1.0, 0.0, 1.0 };
+  WaytatorWindow *window;
+
+  g_assert_cmpint(g_mkdir_with_parents(folder, 0700), ==, 0);
+  g_assert_true(g_file_set_contents(path, contents, -1, NULL));
+  window = test_window_with_image();
+  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &blue));
+  g_assert_true(test_same_color(&window->tool_fill_colors[WAYTATOR_TOOL_CIRCLE], &green));
   gtk_window_destroy(GTK_WINDOW(window));
   test_forget_settings();
 }
@@ -649,6 +710,8 @@ main(int   argc,
     g_test_add_func("/window-tool/color-compare-shortcut-holds", test_color_compare_shortcut_holds);
     g_test_add_func("/window-tool/palette-picks", test_palette_picks);
     g_test_add_func("/window-tool/palette-change-and-pin", test_palette_change_and_pin);
+    g_test_add_func("/window-tool/palette-shared", test_palette_shared);
+    g_test_add_func("/window-tool/palette-shared-from-last-tool", test_palette_shared_from_last_tool);
     g_test_add_func("/window-tool/palette-fit", test_palette_fit);
     g_test_add_func("/window-tool/palette-takes-over-primary", test_palette_takes_over_primary);
     g_test_add_func("/window-tool/swatch-edge-follows-text", test_swatch_edge_follows_text);

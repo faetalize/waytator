@@ -72,11 +72,54 @@ waytator_window_palette_sync(WaytatorWindow *self)
   gtk_widget_set_tooltip_text(self->palette_custom, current < 0 ? "Another color, in use" : "Another color");
 }
 
+//the drawing tools draw in one color, so what is picked stays picked whichever of them is in use. the highlighter keeps
+//its own: translucent yellow to start with, and switching between marking up and highlighting shouldn't make either
+//pick its color again
+static gboolean
+waytator_tool_shares_color(WaytatorTool tool)
+{
+  switch (tool) {
+  case WAYTATOR_TOOL_BRUSH:
+  case WAYTATOR_TOOL_RECTANGLE:
+  case WAYTATOR_TOOL_CIRCLE:
+  case WAYTATOR_TOOL_LINE:
+  case WAYTATOR_TOOL_ARROW:
+  case WAYTATOR_TOOL_TEXT:
+    return TRUE;
+  default:
+    return FALSE;
+  }
+}
+
+//a remembered tool saved when each tool kept a color of its own: the tools sharing one take the color of the tool in
+//use, or the brush's, and the shapes the fill of the one in use, or the rectangle's
+void
+waytator_window_share_tool_colors(WaytatorWindow *self)
+{
+  const WaytatorTool from = waytator_tool_shares_color(self->active_tool) ? self->active_tool : WAYTATOR_TOOL_BRUSH;
+  const WaytatorTool fill_from = self->active_tool == WAYTATOR_TOOL_CIRCLE ? WAYTATOR_TOOL_CIRCLE : WAYTATOR_TOOL_RECTANGLE;
+  const GdkRGBA color = self->tool_colors[from];
+  const GdkRGBA fill = self->tool_fill_colors[fill_from];
+
+  for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
+    if (waytator_tool_shares_color(tool))
+      self->tool_colors[tool] = color;
+    self->tool_fill_colors[tool] = fill;
+  }
+}
+
 void
 waytator_window_set_stroke_color(WaytatorWindow *self,
                                  const GdkRGBA  *color)
 {
-  self->tool_colors[self->active_tool] = *color;
+  if (waytator_tool_shares_color(self->active_tool)) {
+    for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
+      if (waytator_tool_shares_color(tool))
+        self->tool_colors[tool] = *color;
+    }
+  } else {
+    self->tool_colors[self->active_tool] = *color;
+  }
   waytator_window_palette_sync(self);
   gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
 }

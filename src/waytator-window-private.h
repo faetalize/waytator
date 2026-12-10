@@ -482,6 +482,7 @@ void waytator_window_palette_sync(WaytatorWindow *self);
 //as many circles as fit beside the rest, see waytator-chrome-layout.c. TRUE when the width changed
 gboolean waytator_window_palette_fit(WaytatorWindow *self);
 //the tool in use draws with this color from now on
+void waytator_window_share_tool_colors(WaytatorWindow *self);
 void waytator_window_set_stroke_color(WaytatorWindow *self,
                                       const GdkRGBA  *color);
 //a pinned color changed: the tools drawing with it follow, the toolbar and Preferences show it, and it is saved

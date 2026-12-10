@@ -481,8 +481,10 @@ waytator_window_fill_color_changed(GObject    *object,
   if (!self->updating_ui) {
     const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(self->fill_color_button);
 
+    //the shapes share their fill as the drawing tools share their color
     if (rgba != NULL) {
-      self->tool_fill_colors[self->active_tool] = *rgba;
+      for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++)
+        self->tool_fill_colors[tool] = *rgba;
       gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
     }
   }

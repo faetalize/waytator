@@ -101,6 +101,7 @@ waytator_window_restore_last_tool(WaytatorWindow *self)
   memcpy(self->tool_widths, last_tool.widths, sizeof(last_tool.widths));
   memcpy(self->tool_colors, last_tool.colors, sizeof(last_tool.colors));
   memcpy(self->tool_fill_colors, last_tool.fill_colors, sizeof(last_tool.fill_colors));
+  waytator_window_share_tool_colors(self);
   self->blur_type = last_tool.blur_type;
 }
 
@@ -2604,9 +2605,6 @@ waytator_window_show_preferences(WaytatorWindow *self)
   adw_preferences_group_set_title(shortcuts_group, "Actions");
   adw_preferences_group_set_title(tool_shortcuts_group, "Tools");
   adw_preferences_group_set_title(color_shortcuts_group, "Pinned colors");
-  adw_preferences_group_set_description(color_shortcuts_group,
-                                        "Shown on the toolbar. Drawing tools start on the first, a key picks one for "
-                                        "the tool in use");
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), "Eraser Styling");
   adw_combo_row_set_model(row, G_LIST_MODEL(model));
   adw_combo_row_set_selected(row, self->eraser_style);
