@@ -567,28 +567,21 @@ waytator_window_activate_shortcut(WaytatorWindow  *self,
     gtk_widget_activate_action(GTK_WIDGET(self), waytator_shortcuts[shortcut].action, NULL);
 }
 
-//the shortcuts that act while held, let go of. the key is matched without its modifiers, which may well be let go
-//of first
+//the shortcuts that act while held, let go of: a key by its keycode, NULL for accelerator, or a click or button by
+//its accelerator. the key that pressed it counts, whatever it types by the time it comes up: with Shift let go of
+//first, bar comes up as backslash
 void
 waytator_window_release_shortcut(WaytatorWindow *self,
-                                 guint           keyval,
+                                 guint           keycode,
                                  const char     *accelerator)
 {
   const char *compare = waytator_window_shortcut_accel(self, WAYTATOR_SHORTCUT_COMPARE_ORIGINAL);
-  guint compare_keyval = 0;
-  GdkModifierType modifiers;
 
   if (!self->color_comparing || compare == NULL)
     return;
 
-  if (accelerator != NULL) {
-    if (g_strcmp0(accelerator, compare) == 0)
-      waytator_window_color_compare(self, FALSE);
-    return;
-  }
-
-  if (waytator_window_parse_accelerator(compare, &compare_keyval, &modifiers)
-      && gdk_keyval_to_lower(compare_keyval) == gdk_keyval_to_lower(keyval))
+  if (accelerator != NULL ? g_strcmp0(accelerator, compare) == 0
+                          : keycode != 0 && keycode == self->color_compare_keycode)
     waytator_window_color_compare(self, FALSE);
 }
 
@@ -874,8 +867,8 @@ waytator_window_load_preferences(WaytatorWindow *self)
     }
   }
 
-  //Primary was the drawing tools' starting color, which the first pinned color is now. a Primary that was changed
-  //takes its place, unless that pinned color was changed too. Primary isn't saved any more, so this happens once
+  //a default_primary_color, which older settings files have, becomes the first pinned color when it isn't the
+  //built-in one and the first pinned color still is. it is never written back, so this happens only once
   if (has_primary
       && self->n_palette_colors > 0
       && !waytator_window_same_color(&primary, &waytator_default_palette[0])
@@ -4038,11 +4031,11 @@ waytator_window_save_overwrite(WaytatorWindow *self)
   g_autoptr(GTask) task = NULL;
   WaytatorExportRequest *request;
 
-  //what is written is what is shown, the Color tool's sliders included
-  waytator_window_apply_color(self);
-
   if (self->current_file == NULL)
     return FALSE;
+
+  //what is written is what is shown, the Color tool's sliders included
+  waytator_window_apply_color(self);
 
   request = waytator_export_request_new(self->texture,
                                         waytator_window_strokes(self),

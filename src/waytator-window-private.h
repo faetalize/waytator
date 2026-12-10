@@ -267,6 +267,8 @@ struct _WaytatorWindow {
   gboolean color_auto_ready;
   //held down to see the image as it was
   gboolean color_comparing;
+  //the key holding it down, 0 when no key is
+  guint color_compare_keycode;
   //a small copy of the image for the looks' pictures, and the edit they were last made for
   cairo_surface_t *color_thumb;
   WaytatorColorEdit color_thumbs_edit;
@@ -466,9 +468,10 @@ const char *waytator_window_shortcut_accel(WaytatorWindow  *self,
                                            WaytatorShortcut shortcut);
 void waytator_window_activate_shortcut(WaytatorWindow  *self,
                                        WaytatorShortcut shortcut);
-//a key, or a right click or tablet button by its accelerator, let go of: ends the shortcuts that act while held
+//a key by its keycode, or a right click or tablet button by its accelerator, let go of: ends the shortcuts that act
+//while held
 void waytator_window_release_shortcut(WaytatorWindow *self,
-                                      guint           keyval,
+                                      guint           keycode,
                                       const char     *accelerator);
 const char *waytator_window_shortcut_title(WaytatorShortcut shortcut);
 gboolean waytator_window_capture_tablet_button(WaytatorWindow *self,
@@ -507,6 +510,12 @@ void waytator_window_palette_count_changed(WaytatorWindow *self);
 void waytator_window_change_pinned_color(WaytatorWindow *self,
                                          guint           index,
                                          const GdkRGBA  *color);
+//what GTK's color picker gave, for pinned color index or for the color in use when it is -1. was is what that color
+//was when the picker opened
+void waytator_window_take_picked_color(WaytatorWindow *self,
+                                       int             index,
+                                       const GdkRGBA  *was,
+                                       const GdkRGBA  *picked);
 //a new pinned color at the end, FALSE when all of them are taken
 gboolean waytator_window_pin_color(WaytatorWindow *self,
                                    const GdkRGBA  *color);

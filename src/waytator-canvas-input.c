@@ -724,7 +724,6 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
   GtkWidget *focus;
 
   (void) controller;
-  (void) keycode;
 
   focus = gtk_root_get_focus(GTK_ROOT(self));
   if (focus != NULL && GTK_IS_EDITABLE(focus))
@@ -756,10 +755,11 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
     }
   }
 
-  //applies the Color tool's sliders, unless a button has the focus and Enter is for it
+  //applies the Color tool's sliders, unless a button has the focus and Enter is for it. not from inside preferences
+  //and friends either
   if ((keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter)
       && (state & gtk_accelerator_get_default_mod_mask()) == 0
-      && (focus == NULL || !GTK_IS_BUTTON(focus))
+      && (focus == NULL || (!GTK_IS_BUTTON(focus) && gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL))
       && waytator_window_color_pending(self)) {
     waytator_window_apply_color(self);
     return TRUE;
@@ -794,6 +794,9 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
         && gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) != NULL)
       return FALSE;
 
+    //compare lasts until this key comes up
+    if (i == WAYTATOR_SHORTCUT_COMPARE_ORIGINAL)
+      self->color_compare_keycode = keycode;
     waytator_window_activate_shortcut(self, i);
     return TRUE;
   }
@@ -811,11 +814,10 @@ waytator_window_global_key_released(GtkEventControllerKey *controller,
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
 
   (void) controller;
-  (void) keycode;
   (void) state;
 
   waytator_paste_key_release(&self->paste_key, keyval);
-  waytator_window_release_shortcut(self, keyval, NULL);
+  waytator_window_release_shortcut(self, keycode, NULL);
 }
 
 static void

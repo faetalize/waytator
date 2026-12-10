@@ -122,6 +122,34 @@ test_turn_dial(WaytatorWindow *window,
   g_signal_emit_by_name(window->color_dials[dial + 1], "step", steps);
 }
 
+//a key as the window's own key controller hears it, TRUE when a press was taken
+static gboolean
+test_key(WaytatorWindow *window,
+         const char     *signal,
+         guint           keyval,
+         guint           keycode,
+         GdkModifierType state)
+{
+  g_autoptr(GListModel) controllers = gtk_widget_observe_controllers(GTK_WIDGET(window));
+
+  for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+    g_autoptr(GObject) controller = g_list_model_get_item(controllers, i);
+    gboolean handled = FALSE;
+
+    if (!GTK_IS_EVENT_CONTROLLER_KEY(controller))
+      continue;
+
+    if (g_str_equal(signal, "key-pressed"))
+      g_signal_emit_by_name(controller, signal, keyval, keycode, state, &handled);
+    else
+      g_signal_emit_by_name(controller, signal, keyval, keycode, state);
+    return handled;
+  }
+
+  g_assert_not_reached();
+  return FALSE;
+}
+
 //a dial shows on the image without changing it, and leaving the tool makes it one step that undo takes back
 static void
 test_color_applies_on_leaving(void)
@@ -316,11 +344,11 @@ test_color_compare_shortcut_holds(void)
   g_assert_cmpstr(gtk_widget_get_tooltip_text(window->color_compare_button), ==,
                   "Hold to compare with the original (Backslash)");
 
-  waytator_window_activate_shortcut(window, compare);
+  g_assert_true(test_key(window, "key-pressed", GDK_KEY_backslash, 51, 0));
   g_assert_true(window->color_comparing);
-  waytator_window_release_shortcut(window, GDK_KEY_a, NULL);
+  test_key(window, "key-released", GDK_KEY_a, 38, 0);
   g_assert_true(window->color_comparing);
-  waytator_window_release_shortcut(window, GDK_KEY_backslash, NULL);
+  test_key(window, "key-released", GDK_KEY_backslash, 51, 0);
   g_assert_false(window->color_comparing);
 
   g_free(window->shortcut_accels[compare]);
@@ -332,6 +360,51 @@ test_color_compare_shortcut_holds(void)
 
   gtk_toggle_button_set_active(window->brush_tool_button, TRUE);
   g_assert_false(waytator_window_shortcut_is_active(window, compare));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//compare on a shifted key ends when that key comes up, whichever came up first. with Shift gone, the key comes up as
+//what it types without it: bar as backslash
+static void
+test_color_compare_shifted_key(void)
+{
+  WaytatorWindow *window = test_window_in_color_tool();
+  const WaytatorShortcut compare = WAYTATOR_SHORTCUT_COMPARE_ORIGINAL;
+
+  test_turn_dial(window, 0, 40);
+  g_free(window->shortcut_accels[compare]);
+  window->shortcut_accels[compare] = g_strdup("<Shift>bar");
+  g_assert_true(test_key(window, "key-pressed", GDK_KEY_bar, 51, GDK_SHIFT_MASK));
+  g_assert_true(window->color_comparing);
+  test_key(window, "key-released", GDK_KEY_Shift_L, 50, GDK_SHIFT_MASK);
+  g_assert_true(window->color_comparing);
+  test_key(window, "key-released", GDK_KEY_backslash, 51, 0);
+  g_assert_false(window->color_comparing);
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//Enter applies the sliders, but not from inside a dialog such as Preferences, where the key is the dialog's
+static void
+test_color_enter_not_in_dialog(void)
+{
+  WaytatorWindow *window = test_window_in_color_tool();
+  AdwDialog *dialog = adw_dialog_new();
+  GtkWidget *check = gtk_check_button_new_with_label("Something");
+
+  test_turn_dial(window, 0, 40);
+  adw_dialog_set_child(dialog, check);
+  adw_dialog_present(dialog, GTK_WIDGET(window));
+  gtk_window_set_focus(GTK_WINDOW(window), check);
+  g_assert_true(gtk_root_get_focus(GTK_ROOT(window)) == check);
+  test_key(window, "key-pressed", GDK_KEY_Return, 36, 0);
+  g_assert_true(waytator_window_color_pending(window));
+
+  adw_dialog_force_close(dialog);
+  gtk_window_set_focus(GTK_WINDOW(window), NULL);
+  test_key(window, "key-pressed", GDK_KEY_Return, 36, 0);
+  g_assert_false(waytator_window_color_pending(window));
 
   gtk_window_destroy(GTK_WINDOW(window));
 }
@@ -471,6 +544,91 @@ test_palette_shared_from_last_tool(void)
   window = test_window_with_image();
   g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &blue));
   g_assert_true(waytator_window_same_color(&window->tool_fill_colors[WAYTATOR_TOOL_CIRCLE], &green));
+  gtk_window_destroy(GTK_WINDOW(window));
+  test_forget_settings();
+}
+
+//changing a pinned color leaves the blur's and the eraser's own colors alone, black and white as two pins are
+static void
+test_palette_change_leaves_fixed_colors(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  const GdkRGBA black = { 0.0, 0.0, 0.0, 1.0 };
+  const GdkRGBA white = { 1.0, 1.0, 1.0, 1.0 };
+  const GdkRGBA blue = { 0.0, 0.0, 1.0, 1.0 };
+  const GdkRGBA blur = window->tool_colors[WAYTATOR_TOOL_BLUR];
+  const GdkRGBA eraser = window->tool_colors[WAYTATOR_TOOL_ERASER];
+
+  waytator_window_change_pinned_color(window, 1, &black);
+  waytator_window_change_pinned_color(window, 1, &blue);
+  waytator_window_change_pinned_color(window, 2, &white);
+  waytator_window_change_pinned_color(window, 2, &blue);
+  g_assert_true(gdk_rgba_equal(&window->tool_colors[WAYTATOR_TOOL_BLUR], &blur));
+  g_assert_true(gdk_rgba_equal(&window->tool_colors[WAYTATOR_TOOL_ERASER], &eraser));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+  test_forget_settings();
+}
+
+//what the color picker gives goes to the pinned color it was opened on. one taken away in another window moves the
+//others up, and the picked color then goes nowhere rather than onto the one that moved into its place
+static void
+test_palette_picker_after_unpin(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  const GdkRGBA purple = { 0.5, 0.0, 0.5, 1.0 };
+  const GdkRGBA was = window->palette_colors[1];
+  const GdkRGBA moved = window->palette_colors[2];
+
+  //what the other window's save brings here: the first one gone, the rest moved up
+  for (guint i = 0; i + 1 < window->n_palette_colors; i++)
+    window->palette_colors[i] = window->palette_colors[i + 1];
+  window->n_palette_colors--;
+  waytator_window_palette_rebuild(window);
+
+  waytator_window_take_picked_color(window, 1, &was, &purple);
+  g_assert_true(waytator_window_same_color(&window->palette_colors[1], &moved));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+  test_forget_settings();
+}
+
+//a pinned color's menu goes once closed, also when its circle is rebuilt away before then, as another window
+//changing how many there are does. the circle stays until the menu has gone from it
+static void
+test_palette_menu_outlives_rebuild(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  const GdkRGBA brown = { 0.5, 0.3, 0.1, 1.0 };
+  GtkWidget *button = window->palette_buttons[0];
+  GtkWidget *popover = NULL;
+  g_autoptr(GListModel) controllers = gtk_widget_observe_controllers(button);
+
+  for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+    g_autoptr(GObject) controller = g_list_model_get_item(controllers, i);
+
+    if (GTK_IS_GESTURE_CLICK(controller)
+        && gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(controller)) == GDK_BUTTON_SECONDARY)
+      g_signal_emit_by_name(controller, "pressed", 1, 10.0, 10.0);
+  }
+  for (GtkWidget *child = gtk_widget_get_first_child(button); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+    if (GTK_IS_POPOVER(child))
+      popover = child;
+  }
+  g_assert_nonnull(popover);
+  g_object_add_weak_pointer(G_OBJECT(button), (gpointer *) &button);
+  g_object_add_weak_pointer(G_OBJECT(popover), (gpointer *) &popover);
+
+  g_signal_emit_by_name(popover, "closed");
+  window->palette_colors[window->n_palette_colors++] = brown;
+  waytator_window_palette_rebuild(window);
+  g_assert_true(button != NULL || popover == NULL);
+
+  for (int i = 0; i < 100 && (button != NULL || popover != NULL); i++)
+    g_main_context_iteration(NULL, FALSE);
+  g_assert_null(popover);
+  g_assert_null(button);
+
   gtk_window_destroy(GTK_WINDOW(window));
   test_forget_settings();
 }
@@ -703,8 +861,13 @@ main(int   argc,
     g_test_add_func("/window-tool/color-applies-before-flip", test_color_applies_before_flip);
     g_test_add_func("/window-tool/color-compare-is-a-shortcut", test_color_compare_is_a_shortcut);
     g_test_add_func("/window-tool/color-compare-shortcut-holds", test_color_compare_shortcut_holds);
+    g_test_add_func("/window-tool/color-compare-shifted-key", test_color_compare_shifted_key);
+    g_test_add_func("/window-tool/color-enter-not-in-dialog", test_color_enter_not_in_dialog);
     g_test_add_func("/window-tool/palette-picks", test_palette_picks);
     g_test_add_func("/window-tool/palette-change-and-pin", test_palette_change_and_pin);
+    g_test_add_func("/window-tool/palette-change-leaves-fixed-colors", test_palette_change_leaves_fixed_colors);
+    g_test_add_func("/window-tool/palette-picker-after-unpin", test_palette_picker_after_unpin);
+    g_test_add_func("/window-tool/palette-menu-outlives-rebuild", test_palette_menu_outlives_rebuild);
     g_test_add_func("/window-tool/palette-shared", test_palette_shared);
     g_test_add_func("/window-tool/palette-shared-from-last-tool", test_palette_shared_from_last_tool);
     g_test_add_func("/window-tool/palette-fit", test_palette_fit);

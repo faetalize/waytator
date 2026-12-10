@@ -413,6 +413,8 @@ waytator_window_color_compare(WaytatorWindow *self,
                               gboolean        comparing)
 {
   self->color_comparing = comparing;
+  if (!comparing)
+    self->color_compare_keycode = 0;
   if (self->color_preview != NULL)
     waytator_color_preview_set_bypass(self->color_preview, comparing);
 }

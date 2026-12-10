@@ -311,6 +311,8 @@ typedef struct {
   WaytatorWindow *self;
   //the pinned color to change, or -1 for the color in use
   int index;
+  //what it was when the picker opened
+  GdkRGBA was;
 } WaytatorPaletteChoice;
 
 static void
@@ -330,15 +332,27 @@ waytator_window_palette_chosen(GObject      *source,
   g_autoptr(GError) error = NULL;
   GdkRGBA *rgba = gtk_color_dialog_choose_rgba_finish(GTK_COLOR_DIALOG(source), result, &error);
 
-  if (rgba != NULL && !self->disposed) {
-    if (choice->index >= 0)
-      waytator_window_change_pinned_color(self, choice->index, rgba);
-    else
-      waytator_window_set_stroke_color(self, rgba);
-  }
+  if (rgba != NULL && !self->disposed)
+    waytator_window_take_picked_color(self, choice->index, &choice->was, rgba);
 
   g_clear_pointer(&rgba, gdk_rgba_free);
   waytator_palette_choice_free(choice);
+}
+
+void
+waytator_window_take_picked_color(WaytatorWindow *self,
+                                  int             index,
+                                  const GdkRGBA  *was,
+                                  const GdkRGBA  *picked)
+{
+  if (index < 0) {
+    waytator_window_set_stroke_color(self, picked);
+    return;
+  }
+
+  //a pin taken away in another window moves the others up, and the one there now isn't the one the picker was for
+  if (index < (int) self->n_palette_colors && waytator_window_same_color(&self->palette_colors[index], was))
+    waytator_window_change_pinned_color(self, index, picked);
 }
 
 //GTK's color picker for a pinned color, which is always whole, or for the color in use, which may be see-through
@@ -352,6 +366,7 @@ waytator_window_palette_choose(WaytatorWindow *self,
 
   choice->self = g_object_ref(self);
   choice->index = index;
+  choice->was = index >= 0 ? self->palette_colors[index] : self->tool_colors[self->active_tool];
   gtk_color_dialog_set_title(dialog, title);
   gtk_color_dialog_set_with_alpha(dialog, index < 0);
   gtk_color_dialog_choose_rgba(dialog,
@@ -423,13 +438,25 @@ waytator_window_install_palette_actions(GtkWidgetClass *widget_class)
 }
 
 static void
+waytator_window_palette_menu_unparent(gpointer user_data)
+{
+  GtkWidget *popover = user_data;
+  GtkWidget *button = gtk_widget_get_parent(popover);
+
+  gtk_widget_unparent(popover);
+  g_object_unref(button);
+}
+
+static void
 waytator_window_palette_menu_closed(GtkPopover *popover,
                                     gpointer    user_data)
 {
   (void) user_data;
 
-  //only once it is done closing, the popover is still in the middle of it here
-  g_idle_add_once((GSourceOnceFunc) gtk_widget_unparent, popover);
+  //only once it is done closing, the popover is still in the middle of it here. its circle is held on to until then,
+  //a rebuild may take the circle away first
+  g_object_ref(gtk_widget_get_parent(GTK_WIDGET(popover)));
+  g_idle_add_once(waytator_window_palette_menu_unparent, popover);
 }
 
 //a right click: change a pinned color, or pin the one in use when it is none of them
@@ -568,9 +595,10 @@ waytator_window_change_pinned_color(WaytatorWindow *self,
     return;
 
   self->palette_colors[index] = whole;
-  //a tool drawing with it keeps drawing with it, in its own transparency
+  //a tool drawing with it keeps drawing with it, in its own transparency. the blur's and the eraser's colors are their
+  //own, even when a pin is the same black or white
   for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
-    if (waytator_window_same_color(&self->tool_colors[tool], &old)) {
+    if (waytator_tool_has_stroke_color(tool) && waytator_window_same_color(&self->tool_colors[tool], &old)) {
       self->tool_colors[tool].red = whole.red;
       self->tool_colors[tool].green = whole.green;
       self->tool_colors[tool].blue = whole.blue;
