@@ -416,6 +416,9 @@ main(int   argc,
      char *argv[])
 {
   g_test_init(&argc, &argv, NULL);
+  //GSK registers its node types as GTK starts, and newer versions also as the first node is made. GTK 4.18 only does
+  //when one of the types is asked for, and GTK isn't started here, with no display to start it on
+  g_type_ensure(GSK_TYPE_TEXTURE_NODE);
   g_test_add_func("/color/identity", test_identity);
   g_test_add_func("/color/brightness-and-contrast", test_brightness_and_contrast);
   g_test_add_func("/color/temperature-and-tint", test_temperature_and_tint);
