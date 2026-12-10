@@ -26,12 +26,13 @@ jobs:
               ffmpeg libva libdrm mesa libglvnd pipewire rubberband dbus
           - name: Debian 13
             image: debian:13
+            # libgtk-4-bin has gtk4-broadwayd, the display the window tests run on
             install: >-
               apt-get update && apt-get install -y --no-install-recommends
               ca-certificates git gcc libc6-dev meson ninja-build pkg-config libglib2.0-dev libglib2.0-dev-bin
               libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev libwayland-dev libwayland-bin wayland-protocols
               libavformat-dev libavcodec-dev libavfilter-dev libavutil-dev libswscale-dev libswresample-dev
-              libva-dev libdrm-dev libgbm-dev libegl-dev libpipewire-0.3-dev librubberband-dev dbus
+              libva-dev libdrm-dev libgbm-dev libegl-dev libpipewire-0.3-dev librubberband-dev dbus libgtk-4-bin
     steps:
       - run: ${{ matrix.install }}
       - uses: actions/checkout@v7
