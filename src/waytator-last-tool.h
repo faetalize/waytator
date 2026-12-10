@@ -5,7 +5,6 @@
 G_BEGIN_DECLS
 
 #define WAYTATOR_LAST_TOOL_GROUP "last_tool"
-#define WAYTATOR_N_TOOLS (WAYTATOR_TOOL_BLUR + 1)
 
 //the tool a window had picked when it went and how every tool was set, for the next window to start with
 typedef struct {

@@ -62,7 +62,8 @@ waytator_tool_is_non_drawing(WaytatorTool tool)
   return tool == WAYTATOR_TOOL_PAN
       || tool == WAYTATOR_TOOL_SELECT
       || tool == WAYTATOR_TOOL_CROP
-      || tool == WAYTATOR_TOOL_OCR;
+      || tool == WAYTATOR_TOOL_OCR
+      || tool == WAYTATOR_TOOL_COLOR;
 }
 
 WaytatorStroke *

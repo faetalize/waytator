@@ -724,7 +724,6 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
   GtkWidget *focus;
 
   (void) controller;
-  (void) keycode;
 
   focus = gtk_root_get_focus(GTK_ROOT(self));
   if (focus != NULL && GTK_IS_EDITABLE(focus))
@@ -742,6 +741,10 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
     if (waytator_window_cancel_current_interaction(self))
       return TRUE;
 
+    //the Color tool's sliders go back before the window would close
+    if (waytator_window_reset_color(self))
+      return TRUE;
+
     //the first press lets go of the selected stroke, the window only closes on the next
     if (waytator_window_clear_selection(self))
       return TRUE;
@@ -750,6 +753,16 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
       gtk_widget_activate_action(GTK_WIDGET(self), "win.dismiss", NULL);
       return TRUE;
     }
+  }
+
+  //applies the Color tool's sliders, unless a button has the focus and Enter is for it. not from inside preferences
+  //and friends either
+  if ((keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter)
+      && (state & gtk_accelerator_get_default_mod_mask()) == 0
+      && (focus == NULL || (!GTK_IS_BUTTON(focus) && gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL))
+      && waytator_window_color_pending(self)) {
+    waytator_window_apply_color(self);
+    return TRUE;
   }
 
   //like the tool shortcuts, not from inside preferences and friends
@@ -781,6 +794,9 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
         && gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) != NULL)
       return FALSE;
 
+    //compare lasts until this key comes up
+    if (i == WAYTATOR_SHORTCUT_COMPARE_ORIGINAL)
+      self->color_compare_keycode = keycode;
     waytator_window_activate_shortcut(self, i);
     return TRUE;
   }
@@ -798,10 +814,10 @@ waytator_window_global_key_released(GtkEventControllerKey *controller,
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
 
   (void) controller;
-  (void) keycode;
   (void) state;
 
   waytator_paste_key_release(&self->paste_key, keyval);
+  waytator_window_release_shortcut(self, keycode, NULL);
 }
 
 static void
@@ -812,8 +828,11 @@ waytator_window_active_changed(GtkWindow  *window,
   (void) pspec;
   (void) user_data;
 
-  if (!gtk_window_is_active(window))
+  //the key may be let go of somewhere else, where this window never hears of it
+  if (!gtk_window_is_active(window)) {
     waytator_paste_key_reset(&WAYTATOR_WINDOW(window)->paste_key);
+    waytator_window_color_compare(WAYTATOR_WINDOW(window), FALSE);
+  }
 }
 
 //tablet pad buttons reach the window itself, whatever has focus, and fire their shortcut the way a key does
@@ -828,6 +847,12 @@ waytator_window_pad_event(GtkEventControllerLegacy *controller,
   guint button;
 
   (void) controller;
+
+  if (gdk_event_get_event_type(event) == GDK_PAD_BUTTON_RELEASE) {
+    accelerator = waytator_tablet_button_shortcut(gdk_pad_event_get_button(event));
+    waytator_window_release_shortcut(self, 0, accelerator);
+    return FALSE;
+  }
 
   if (gdk_event_get_event_type(event) != GDK_PAD_BUTTON_PRESS)
     return FALSE;
@@ -1793,13 +1818,20 @@ waytator_window_canvas_right_clicked(GtkGestureClick *gesture,
 
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
     if (!waytator_window_shortcut_is_active(self, i)
-        || g_strcmp0(waytator_window_shortcut_accel(self, i), "right-click") != 0)
+        || g_strcmp0(waytator_window_shortcut_accel(self, i), WAYTATOR_SHORTCUT_RIGHT_CLICK) != 0)
       continue;
 
     gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
     waytator_window_activate_shortcut(self, i);
     return;
   }
+}
+
+//letting go of the right button, or another gesture taking it, ends a shortcut that acts while it is held
+static void
+waytator_window_canvas_right_ended(WaytatorWindow *self)
+{
+  waytator_window_release_shortcut(self, 0, WAYTATOR_SHORTCUT_RIGHT_CLICK);
 }
 
 void
@@ -1868,6 +1900,8 @@ waytator_window_setup_controllers(WaytatorWindow *self)
   right_click = gtk_gesture_click_new();
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(right_click), GDK_BUTTON_SECONDARY);
   g_signal_connect(right_click, "pressed", G_CALLBACK(waytator_window_canvas_right_clicked), self);
+  g_signal_connect_swapped(right_click, "released", G_CALLBACK(waytator_window_canvas_right_ended), self);
+  g_signal_connect_swapped(right_click, "cancel", G_CALLBACK(waytator_window_canvas_right_ended), self);
   gtk_widget_add_controller(GTK_WIDGET(self->canvas_view), GTK_EVENT_CONTROLLER(right_click));
 
   palm_rejection = gtk_event_controller_legacy_new();

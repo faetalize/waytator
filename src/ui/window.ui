@@ -586,16 +586,24 @@
                           </object>
                         </child>
                         <child>
+                          <object class="GtkBox" id="color_panel">
+                            <property name="orientation">vertical</property>
+                            <property name="visible">False</property>
+                            <style>
+                              <class name="color-panel"/>
+                            </style>
+                          </object>
+                        </child>
+                        <child>
                           <object class="GtkBox">
                             <property name="spacing">4</property>
                             <child>
-                              <object class="GtkColorDialogButton" id="color_button">
+                              <object class="GtkBox" id="palette_box">
+                                <property name="spacing">2</property>
                                 <property name="valign">center</property>
-                                <property name="tooltip-text">Stroke color</property>
-                                <property name="dialog">
-                                  <object class="GtkColorDialog"/>
-                                </property>
-                                <property name="rgba">rgba(245, 51, 71, 1.0)</property>
+                                <style>
+                                  <class name="palette"/>
+                                </style>
                               </object>
                             </child>
                             <child>
@@ -1019,6 +1027,17 @@
                             <property name="group">brush_tool_button</property>
                             <property name="tooltip-text">Blur</property>
                             <property name="icon-name">waytator-blur-symbolic</property>
+                            <style>
+                              <class name="flat"/>
+                            </style>
+                          </object>
+                        </child>
+
+                        <child>
+                          <object class="GtkToggleButton" id="color_tool_button">
+                            <property name="group">brush_tool_button</property>
+                            <property name="tooltip-text">Color</property>
+                            <property name="icon-name">waytator-color-symbolic</property>
                             <style>
                               <class name="flat"/>
                             </style>

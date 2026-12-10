@@ -379,6 +379,27 @@ test_transform = executable(
 )
 test('transform', test_transform)
 
+#the Color tool's dials, looks and effects on pixels, and its preview drawn by GSK's cairo renderer, which needs no display
+test_color = executable(
+  'test-color',
+  'test-color.c',
+  files('../src/waytator-color.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, m_dep],
+)
+test('color', test_color)
+
+#the same, with the preview working out posterize and black and white on the CPU as it does before GTK 4.20
+test_color_cpu_preview = executable(
+  'test-color-cpu-preview',
+  'test-color.c',
+  files('../src/waytator-color.c'),
+  c_args: '-DWAYTATOR_COLOR_CPU_PREVIEW',
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, m_dep],
+)
+test('color-cpu-preview', test_color_cpu_preview)
+
 test_save = executable(
   'test-save',
   'test-save.c',

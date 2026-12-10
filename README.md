@@ -199,7 +199,7 @@ Add `--name "Screenshot.png"` to name a piped image, or `--save-path ~/shot.png`
 
 You can also drop images and videos onto the window, or paste a copied one with `Ctrl+V`. Each one gets its own window unless the current one is empty.
 
-Tools have single-key shortcuts, shown on their buttons, and `[` and `]` change the size. They can all be changed in Preferences → Shortcuts, where any shortcut can also go on a right click or a drawing tablet's buttons.
+Tools have single-key shortcuts, shown on their buttons, and `[` and `]` change the size. Your pinned colors sit on the toolbar on keys `1` to `9`: right-click one to change it, or pin another color from the rainbow circle. They can all be changed in Preferences → Shortcuts, where any shortcut can also go on a right click or a drawing tablet's buttons.
 
 Annotations stay editable. With the Select tool, click one to get a box around it:
 
@@ -209,6 +209,14 @@ Annotations stay editable. With the Select tool, click one to get a box around i
 * use the buttons beside the box to edit a text or delete the annotation, or press `Delete`
 
 Hold the snap key (`Shift`, changeable in Preferences) to turn in steps of 15°, keep a shape square and snap a line's end to 45°. Annotations stay editable after cropping, rotating or flipping the image.
+
+The Color tool corrects the whole image, in three tabs:
+
+* **Adjust**: Auto, brightness, contrast, saturation, warmth, tint and hue
+* **Looks**: Vivid, Warm, Cool, Fade, Noir and Sepia, each as strong as you like
+* **Effects**: Grayscale, Black & white, Posterize and Invert, which add up
+
+Changes show live. Hold the image or `\` to see the original. They are kept when you press Apply or `Enter`, switch tools, copy or save, and `Escape` or Undo puts everything back. Annotations keep their colours.
 
 To start each time with the tool you last used, and its colour and size, turn on Remember last tool in Preferences.
 

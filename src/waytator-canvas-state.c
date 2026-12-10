@@ -28,6 +28,8 @@ waytator_tool_icon_name(WaytatorTool tool)
     return "waytator-text-symbolic";
   case WAYTATOR_TOOL_BLUR:
     return "waytator-blur-symbolic";
+  case WAYTATOR_TOOL_COLOR:
+    return "waytator-color-symbolic";
   default:
     return "waytator-shapes-symbolic";
   }
@@ -36,10 +38,7 @@ waytator_tool_icon_name(WaytatorTool tool)
 static gboolean
 waytator_tool_has_size_control(WaytatorTool tool)
 {
-  return tool != WAYTATOR_TOOL_PAN
-      && tool != WAYTATOR_TOOL_SELECT
-      && tool != WAYTATOR_TOOL_CROP
-      && tool != WAYTATOR_TOOL_OCR;
+  return !waytator_tool_is_non_drawing(tool);
 }
 
 //text keeps its own spinner, everything else with a size gets thin, medium and thick
@@ -322,6 +321,10 @@ waytator_window_undo_clicked(GtkButton *button,
     return;
   }
 
+  //the Color tool's sliders are the newest change, the first undo puts them back
+  if (waytator_window_reset_color(self))
+    return;
+
   if (!waytator_document_can_undo(self->document))
     return;
 
@@ -348,7 +351,8 @@ waytator_window_redo_clicked(GtkButton *button,
     return;
   }
 
-  if (!waytator_document_can_redo(self->document))
+  //Apply makes the sliders a step, which clears what there was to redo
+  if (!waytator_window_can_redo(self))
     return;
 
   waytator_window_remember_selection(self, &selection_index, &n_strokes);
@@ -393,6 +397,8 @@ waytator_window_tool_toggled(GtkToggleButton *button,
   //it belongs to, or its stroke stays half made and the next tool works on it: the eraser frees it while it is
   //still being drawn into
   waytator_window_cancel_current_interaction(self);
+  //leaving the Color tool keeps what its sliders show, as one step that undo takes back
+  waytator_window_apply_color(self);
 
   if (button == self->pan_tool_button)
     self->active_tool = WAYTATOR_TOOL_PAN;
@@ -418,6 +424,8 @@ waytator_window_tool_toggled(GtkToggleButton *button,
     self->active_tool = WAYTATOR_TOOL_TEXT;
   else if (button == self->blur_tool_button)
     self->active_tool = WAYTATOR_TOOL_BLUR;
+  else if (button == self->color_tool_button)
+    self->active_tool = WAYTATOR_TOOL_COLOR;
   else
     self->active_tool = WAYTATOR_TOOL_BRUSH;
 
@@ -431,7 +439,7 @@ waytator_window_tool_toggled(GtkToggleButton *button,
     waytator_window_clear_selection(self);
 
   self->updating_ui = TRUE;
-  gtk_color_dialog_button_set_rgba(self->color_button, &self->tool_colors[self->active_tool]);
+  waytator_window_palette_sync(self);
   gtk_color_dialog_button_set_rgba(self->fill_color_button, &self->tool_fill_colors[self->active_tool]);
   if (self->active_tool == WAYTATOR_TOOL_BLUR)
     gtk_drop_down_set_selected(self->blur_type_dropdown, self->blur_type);
@@ -454,26 +462,6 @@ waytator_window_width_changed(GtkRange *range,
 }
 
 static void
-waytator_window_color_changed(GObject    *object,
-                              GParamSpec *pspec,
-                              gpointer    user_data)
-{
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-
-  (void) object;
-  (void) pspec;
-
-  if (!self->updating_ui) {
-    const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(self->color_button);
-
-    if (rgba != NULL) {
-      self->tool_colors[self->active_tool] = *rgba;
-      gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
-    }
-  }
-}
-
-static void
 waytator_window_fill_color_changed(GObject    *object,
                                    GParamSpec *pspec,
                                    gpointer    user_data)
@@ -486,8 +474,10 @@ waytator_window_fill_color_changed(GObject    *object,
   if (!self->updating_ui) {
     const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(self->fill_color_button);
 
+    //the shapes share their fill as the drawing tools share their color
     if (rgba != NULL) {
-      self->tool_fill_colors[self->active_tool] = *rgba;
+      for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++)
+        self->tool_fill_colors[tool] = *rgba;
       gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
     }
   }
@@ -547,6 +537,8 @@ waytator_window_tool_button(WaytatorWindow *self,
     return self->text_tool_button;
   case WAYTATOR_TOOL_BLUR:
     return self->blur_tool_button;
+  case WAYTATOR_TOOL_COLOR:
+    return self->color_tool_button;
   default:
     return self->brush_tool_button;
   }
@@ -595,76 +587,92 @@ waytator_window_step_tool_size(WaytatorWindow *self,
     waytator_window_set_tool_size(self, waytator_tool_size_preset(self->active_tool, target));
 }
 
-void
-waytator_window_apply_palette_color(WaytatorWindow *self,
-                                    guint           index)
+//a button's key in its corner and its tooltip, from the shortcut it fires. nothing for a key another shortcut holds
+static void
+waytator_window_update_shortcut_hint(WaytatorWindow  *self,
+                                     WaytatorShortcut shortcut,
+                                     GtkWidget       *button,
+                                     GtkWidget       *hint,
+                                     const char      *title)
 {
-  GdkRGBA color;
+  const char *accelerator = waytator_window_shortcut_accel(self, shortcut);
+  g_autofree char *label = NULL;
+  g_autofree char *tooltip = NULL;
+  guint keyval = 0;
+  GdkModifierType modifiers = 0;
 
-  if (index >= self->n_palette_colors || !gtk_widget_get_visible(GTK_WIDGET(self->color_button)))
+  if (hint == NULL)
     return;
 
-  color = self->palette_colors[index];
-  color.alpha = self->tool_colors[self->active_tool].alpha;
-  gtk_color_dialog_button_set_rgba(self->color_button, &color);
+  if (accelerator != NULL
+      && waytator_window_shortcut_conflict(self, shortcut, TRUE) < 0)
+    gtk_accelerator_parse(accelerator, &keyval, &modifiers);
+
+  if (keyval != 0) {
+    const gunichar character = gdk_keyval_to_unicode(gdk_keyval_to_upper(keyval));
+
+    label = gtk_accelerator_get_label(gdk_keyval_to_upper(keyval), modifiers);
+    tooltip = g_strdup_printf("%s (%s)", title, label);
+    //GTK spells some keys out, \ as Backslash. the corner shows the key's own character, the tooltip the name
+    if (modifiers == 0 && g_unichar_isgraph(character)) {
+      char text[7] = { 0 };
+
+      g_unichar_to_utf8(character, text);
+      g_free(label);
+      label = g_strdup(text);
+    }
+  }
+
+  //the corner only has room for a bare key
+  if (label != NULL && g_utf8_strlen(label, -1) <= 2)
+    waytator_key_hint_set_text(hint, label);
+  gtk_widget_set_visible(hint, label != NULL && g_utf8_strlen(label, -1) <= 2);
+  gtk_widget_set_tooltip_text(button, tooltip != NULL ? tooltip : title);
 }
 
 void
 waytator_window_update_tool_shortcut_hints(WaytatorWindow *self)
 {
-  for (int tool = 0; tool <= WAYTATOR_TOOL_BLUR; tool++) {
+  for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
     const WaytatorShortcut shortcut = WAYTATOR_SHORTCUT_TOOL_FIRST + tool;
-    const char *title = waytator_window_shortcut_title(shortcut);
-    const char *accelerator = waytator_window_shortcut_accel(self, shortcut);
-    g_autofree char *label = NULL;
-    g_autofree char *tooltip = NULL;
-    guint keyval = 0;
-    GdkModifierType modifiers = 0;
 
-    if (self->tool_shortcut_hints[tool] == NULL)
-      continue;
+    waytator_window_update_shortcut_hint(self,
+                                         shortcut,
+                                         GTK_WIDGET(waytator_window_tool_button(self, tool)),
+                                         self->tool_shortcut_hints[tool],
+                                         waytator_window_shortcut_title(shortcut));
+  }
 
-    if (accelerator != NULL
-        && waytator_window_shortcut_conflict(self, shortcut, TRUE) < 0)
-      gtk_accelerator_parse(accelerator, &keyval, &modifiers);
+  waytator_window_update_shortcut_hint(self,
+                                       WAYTATOR_SHORTCUT_COMPARE_ORIGINAL,
+                                       self->color_compare_button,
+                                       self->color_compare_hint,
+                                       "Hold to compare with the original");
 
-    if (keyval != 0) {
-      label = gtk_accelerator_get_label(gdk_keyval_to_upper(keyval), modifiers);
-      tooltip = g_strdup_printf("%s (%s)", title, label);
-    }
+  for (guint i = 0; i < self->palette_built; i++) {
+    g_autofree char *title = g_strdup_printf("Pinned color %u", i + 1);
 
-    //the corner only has room for a bare key
-    if (label != NULL && g_utf8_strlen(label, -1) <= 2)
-      waytator_key_hint_set_text(self->tool_shortcut_hints[tool], label);
-    gtk_widget_set_visible(self->tool_shortcut_hints[tool],
-                           label != NULL && g_utf8_strlen(label, -1) <= 2);
-    gtk_widget_set_tooltip_text(GTK_WIDGET(waytator_window_tool_button(self, tool)),
-                                tooltip != NULL ? tooltip : title);
+    waytator_window_update_shortcut_hint(self,
+                                         WAYTATOR_SHORTCUT_COLOR_FIRST + i,
+                                         self->palette_buttons[i],
+                                         self->palette_hints[i],
+                                         title);
   }
 }
 
 void
 waytator_window_setup_tool_shortcut_hints(WaytatorWindow *self)
 {
-  for (int tool = 0; tool <= WAYTATOR_TOOL_BLUR; tool++) {
+  for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
     GtkButton *button = GTK_BUTTON(waytator_window_tool_button(self, tool));
-    GtkWidget *overlay = gtk_overlay_new();
-    GtkWidget *icon = gtk_button_get_child(button);
-    GtkWidget *hint = waytator_key_hint_new();
+    GtkWidget *icon = g_object_ref(gtk_button_get_child(button));
 
     //move the icon under the overlay so the key can sit on top of it
-    g_object_ref(icon);
     gtk_button_set_child(button, NULL);
-    gtk_overlay_set_child(GTK_OVERLAY(overlay), icon);
+    gtk_button_set_child(button, waytator_key_hint_wrap(icon, &self->tool_shortcut_hints[tool]));
     g_object_unref(icon);
-    gtk_widget_set_halign(hint, GTK_ALIGN_END);
-    gtk_widget_set_valign(hint, GTK_ALIGN_END);
-    gtk_widget_set_can_target(hint, FALSE);
-    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), hint);
-    gtk_button_set_child(button, overlay);
     //setting a child drops the class that keeps the button icon sized
     gtk_widget_add_css_class(GTK_WIDGET(button), "image-button");
-    self->tool_shortcut_hints[tool] = hint;
   }
 
   waytator_window_update_tool_shortcut_hints(self);
@@ -696,6 +704,7 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
                             || self->active_tool == WAYTATOR_TOOL_SELECT;
   const gboolean is_crop_tool = self->active_tool == WAYTATOR_TOOL_CROP;
   const gboolean is_ocr_tool = self->active_tool == WAYTATOR_TOOL_OCR;
+  const gboolean is_color_tool = self->active_tool == WAYTATOR_TOOL_COLOR;
   const gboolean has_fill_color = self->active_tool == WAYTATOR_TOOL_RECTANGLE
                                || self->active_tool == WAYTATOR_TOOL_CIRCLE;
   const gboolean is_shape_menu = self->active_tool == WAYTATOR_TOOL_RECTANGLE
@@ -714,12 +723,8 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
   gtk_widget_set_visible(self->settings_group,
                          self->texture != NULL && !is_pan_tool && !is_ocr_tool);
   gtk_widget_set_visible(self->crop_actions, is_crop_tool);
-  gtk_widget_set_visible(GTK_WIDGET(self->color_button),
-                          !is_pan_tool &&
-                          !is_crop_tool &&
-                          !is_ocr_tool &&
-                          self->active_tool != WAYTATOR_TOOL_ERASER &&
-                          self->active_tool != WAYTATOR_TOOL_BLUR);
+  gtk_widget_set_visible(self->color_panel, is_color_tool);
+  gtk_widget_set_visible(self->palette_box, waytator_tool_has_stroke_color(self->active_tool));
   gtk_widget_set_visible(GTK_WIDGET(self->fill_color_button), has_fill_color);
   gtk_widget_set_visible(self->size_presets, waytator_tool_has_size_presets(self->active_tool));
   gtk_widget_set_visible(self->size_readout, waytator_tool_has_size_presets(self->active_tool));
@@ -731,10 +736,8 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
   gtk_widget_set_visible(GTK_WIDGET(self->blur_type_dropdown),
                          self->active_tool == WAYTATOR_TOOL_BLUR);
 
-  if (!is_pan_tool && !is_crop_tool && !is_ocr_tool && self->active_tool != WAYTATOR_TOOL_TEXT)
-    gtk_widget_add_css_class(GTK_WIDGET(self->settings_group), "has-slider");
-  else
-    gtk_widget_remove_css_class(GTK_WIDGET(self->settings_group), "has-slider");
+  waytator_widget_set_class(GTK_WIDGET(self->settings_group), "has-slider",
+                            waytator_tool_has_size_presets(self->active_tool));
 
   if (is_ocr_tool)
     waytator_window_maybe_start_ocr(self);
@@ -801,6 +804,7 @@ waytator_window_setup_tool_signals(WaytatorWindow *self)
   waytator_window_connect_tool_toggle(self, self->ocr_tool_button);
   waytator_window_connect_tool_toggle(self, self->text_tool_button);
   waytator_window_connect_tool_toggle(self, self->blur_tool_button);
+  waytator_window_connect_tool_toggle(self, self->color_tool_button);
 
   g_signal_connect(self->undo_button, "clicked", G_CALLBACK(waytator_window_undo_clicked), self);
   g_signal_connect(self->redo_button, "clicked", G_CALLBACK(waytator_window_redo_clicked), self);
@@ -809,6 +813,5 @@ waytator_window_setup_tool_signals(WaytatorWindow *self)
   g_signal_connect(self->text_size_spin, "value-changed", G_CALLBACK(waytator_window_text_size_changed), self);
   waytator_window_setup_size_controls(self);
   g_signal_connect(self->blur_type_dropdown, "notify::selected", G_CALLBACK(waytator_window_blur_type_changed), self);
-  g_signal_connect(self->color_button, "notify::rgba", G_CALLBACK(waytator_window_color_changed), self);
   g_signal_connect(self->fill_color_button, "notify::rgba", G_CALLBACK(waytator_window_fill_color_changed), self);
 }
