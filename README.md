@@ -169,7 +169,7 @@ Result:
 
 - the `waytator` binary: `${HOME}/.local/bin/waytator`
 - the desktop entry: `${HOME}/.local/share/applications/dev.faetalize.waytator.desktop`
-- the app icon: `${HOME}/.local/share/icons/hicolor/scalable/apps/dev.faetalize.waytator.svg`
+- the app icon: `dev.faetalize.waytator.png` under `${HOME}/.local/share/icons/hicolor/{128x128,256x256,512x512}/apps/`
 
 The app's identifier is `dev.faetalize.waytator`. If you have an older version of the app installed with a different identifier (e.g. `dev.waytator.Waytator`), make sure to remove it first to avoid conflicts.
 
