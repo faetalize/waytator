@@ -61,17 +61,23 @@ jobs:
     needs: build
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.image }}
+    # an optional entry still shows red when it fails, but doesn't hold back the release. `== true` because
+    # entries without the field have it null, and null == false holds in an expression
+    continue-on-error: ${{ matrix.optional == true }}
     env:
       DEBIAN_FRONTEND: noninteractive
     strategy:
       fail-fast: false
       matrix:
+        # every distro we ship a package for has to install before any of them is released, so a missing
+        # asset never leaves a releases/latest/download link from the README dead. Ubuntu rolling only warns
+        # early that the next Ubuntu breaks the 26.04 deb, and it moves under us, so it can't block a release
         include:
           - { name: Debian 13, image: 'debian:13', distro: debian, format: deb, arch: x86_64, runner: ubuntu-latest }
           - { name: Debian 13, image: 'debian:13', distro: debian, format: deb, arch: aarch64, runner: ubuntu-24.04-arm }
           - { name: Ubuntu 26.04, image: 'ubuntu:26.04', distro: ubuntu, format: deb, arch: x86_64, runner: ubuntu-latest }
           - { name: Ubuntu 26.04, image: 'ubuntu:26.04', distro: ubuntu, format: deb, arch: aarch64, runner: ubuntu-24.04-arm }
-          - { name: Ubuntu rolling, image: 'ubuntu:rolling', distro: ubuntu, format: deb, arch: x86_64, runner: ubuntu-latest }
+          - { name: Ubuntu rolling, image: 'ubuntu:rolling', distro: ubuntu, format: deb, arch: x86_64, runner: ubuntu-latest, optional: true }
           - { name: Fedora, image: 'fedora:latest', distro: fedora, format: rpm, arch: x86_64, runner: ubuntu-latest }
           - { name: Fedora, image: 'fedora:latest', distro: fedora, format: rpm, arch: aarch64, runner: ubuntu-24.04-arm }
     steps:
