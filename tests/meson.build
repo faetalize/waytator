@@ -291,6 +291,17 @@ test_stream_read = executable(
 )
 test('stream-read', test_stream_read)
 
+#what a piped stream's first bytes say about whether it opens as a video
+test_video_stdin = executable(
+  'test-video-stdin',
+  'test-video-stdin.c',
+  include_directories: waytator_include,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+)
+test('video-stdin', test_video_stdin)
+
 #a real window on a Broadway display of the test's own, the whole app linked in
 test_window_tool = executable(
   'test-window-tool',
