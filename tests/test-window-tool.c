@@ -16,17 +16,32 @@
 
 static AdwApplication *test_app;
 
+//a window open on a 64 by 48 image all of one pixel, as cairo keeps it
 static WaytatorWindow *
-test_window_with_image(void)
+test_window_open(guint32 pixel)
 {
-  g_autoptr(GBytes) pixels = g_bytes_new_take(g_malloc0(64 * 48 * 4), 64 * 48 * 4);
-  g_autoptr(GdkTexture) texture = gdk_memory_texture_new(64, 48, GDK_MEMORY_DEFAULT, pixels, 64 * 4);
-  g_autoptr(GBytes) png = gdk_texture_save_to_png_bytes(texture);
+  guint32 *data = g_new(guint32, 64 * 48);
+  g_autoptr(GBytes) pixels = NULL;
+  g_autoptr(GdkTexture) texture = NULL;
+  g_autoptr(GBytes) png = NULL;
   g_autoptr(GError) error = NULL;
   WaytatorWindow *window = waytator_window_new(test_app);
 
+  for (guint i = 0; i < 64 * 48; i++)
+    data[i] = pixel;
+  pixels = g_bytes_new_take(data, 64 * 48 * 4);
+  texture = gdk_memory_texture_new(64, 48, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, pixels, 64 * 4);
+  png = gdk_texture_save_to_png_bytes(texture);
   g_assert_true(waytator_window_open_bytes(window, png, "test.png", NULL, &error));
   g_assert_no_error(error);
+  return window;
+}
+
+static WaytatorWindow *
+test_window_with_image(void)
+{
+  WaytatorWindow *window = test_window_open(0);
+
   gtk_toggle_button_set_active(window->brush_tool_button, TRUE);
   g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_BRUSH);
   return window;
@@ -71,20 +86,8 @@ test_tool_change_calls_off_the_stroke(void)
 static WaytatorWindow *
 test_window_in_color_tool(void)
 {
-  guint32 *data = g_new(guint32, 64 * 48);
-  g_autoptr(GBytes) pixels = NULL;
-  g_autoptr(GdkTexture) texture = NULL;
-  g_autoptr(GBytes) png = NULL;
-  g_autoptr(GError) error = NULL;
-  WaytatorWindow *window = waytator_window_new(test_app);
+  WaytatorWindow *window = test_window_open(0xffc06020);
 
-  for (guint i = 0; i < 64 * 48; i++)
-    data[i] = 0xffc06020;
-  pixels = g_bytes_new_take(data, 64 * 48 * 4);
-  texture = gdk_memory_texture_new(64, 48, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, pixels, 64 * 4);
-  png = gdk_texture_save_to_png_bytes(texture);
-  g_assert_true(waytator_window_open_bytes(window, png, "test.png", NULL, &error));
-  g_assert_no_error(error);
   gtk_toggle_button_set_active(window->color_tool_button, TRUE);
   g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_COLOR);
   return window;
@@ -348,19 +351,11 @@ test_color_applies_before_flip(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
-static gboolean
-test_same_color(const GdkRGBA *left,
-                const GdkRGBA *right)
-{
-  return fabs(left->red - right->red) < 0.002 && fabs(left->green - right->green) < 0.002
-      && fabs(left->blue - right->blue) < 0.002;
-}
-
 //what a test saved, so the next one starts from the defaults
 static void
 test_forget_settings(void)
 {
-  g_autofree char *path = g_build_filename(g_get_user_config_dir(), "waytator", "settings.ini", NULL);
+  g_autofree char *path = waytator_settings_path();
 
   g_remove(path);
 }
@@ -372,12 +367,12 @@ test_palette_picks(void)
   WaytatorWindow *window = test_window_with_image();
 
   g_assert_cmpuint(window->palette_built, ==, window->n_palette_colors);
-  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[0]));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[0]));
 
   waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 2);
-  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[2]));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[2]));
   g_signal_emit_by_name(window->palette_buttons[1], "clicked");
-  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[1]));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[1]));
 
   //the highlighter keeps its own transparency
   gtk_toggle_button_set_active(window->highlighter_tool_button, TRUE);
@@ -385,7 +380,7 @@ test_palette_picks(void)
     const double alpha = window->tool_colors[WAYTATOR_TOOL_MARKER].alpha;
 
     waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST);
-    g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_MARKER], &window->palette_colors[0]));
+    g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_MARKER], &window->palette_colors[0]));
     g_assert_cmpfloat(window->tool_colors[WAYTATOR_TOOL_MARKER].alpha, ==, alpha);
   }
 
@@ -407,16 +402,16 @@ test_palette_change_and_pin(void)
   gtk_toggle_button_set_active(window->brush_tool_button, TRUE);
 
   waytator_window_change_pinned_color(window, 1, &teal);
-  g_assert_true(test_same_color(&window->palette_colors[1], &teal));
-  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &teal));
-  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_RECTANGLE], &teal));
-  g_assert_false(test_same_color(&window->tool_colors[WAYTATOR_TOOL_MARKER], &teal));
+  g_assert_true(waytator_window_same_color(&window->palette_colors[1], &teal));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &teal));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_RECTANGLE], &teal));
+  g_assert_false(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_MARKER], &teal));
 
   waytator_window_set_stroke_color(window, &brown);
   g_assert_true(waytator_window_pin_color(window, &brown));
   g_assert_cmpuint(window->n_palette_colors, ==, pinned + 1);
   g_assert_cmpuint(window->palette_built, ==, pinned + 1);
-  g_assert_true(test_same_color(&window->palette_colors[pinned], &brown));
+  g_assert_true(waytator_window_same_color(&window->palette_colors[pinned], &brown));
 
   gtk_window_destroy(GTK_WINDOW(window));
   test_forget_settings();
@@ -433,7 +428,7 @@ test_palette_shared(void)
 
   waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 2);
   gtk_toggle_button_set_active(window->arrow_tool_button, TRUE);
-  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_ARROW], &window->palette_colors[2]));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_ARROW], &window->palette_colors[2]));
 
   gtk_toggle_button_set_active(window->text_tool_button, TRUE);
   waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 1);
@@ -441,7 +436,7 @@ test_palette_shared(void)
   g_assert_true(gdk_rgba_equal(&window->tool_colors[WAYTATOR_TOOL_MARKER], &highlighter));
   waytator_window_activate_shortcut(window, WAYTATOR_SHORTCUT_COLOR_FIRST + 3);
   gtk_toggle_button_set_active(window->brush_tool_button, TRUE);
-  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[1]));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[1]));
 
   gtk_toggle_button_set_active(window->rectangle_tool_button, TRUE);
   gtk_color_dialog_button_set_rgba(window->fill_color_button, &teal);
@@ -456,8 +451,8 @@ test_palette_shared(void)
 static void
 test_palette_shared_from_last_tool(void)
 {
-  g_autofree char *folder = g_build_filename(g_get_user_config_dir(), "waytator", NULL);
-  g_autofree char *path = g_build_filename(folder, "settings.ini", NULL);
+  g_autofree char *path = waytator_settings_path();
+  g_autofree char *folder = g_path_get_dirname(path);
   g_autofree char *contents = g_strdup_printf("[preferences]\nremember_last_tool=true\n\n"
                                               "[" WAYTATOR_LAST_TOOL_GROUP "]\ntool=%s\n"
                                               "%s_color=rgb(255,0,0)\n%s_color=rgb(0,0,255)\n"
@@ -474,8 +469,8 @@ test_palette_shared_from_last_tool(void)
   g_assert_cmpint(g_mkdir_with_parents(folder, 0700), ==, 0);
   g_assert_true(g_file_set_contents(path, contents, -1, NULL));
   window = test_window_with_image();
-  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &blue));
-  g_assert_true(test_same_color(&window->tool_fill_colors[WAYTATOR_TOOL_CIRCLE], &green));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &blue));
+  g_assert_true(waytator_window_same_color(&window->tool_fill_colors[WAYTATOR_TOOL_CIRCLE], &green));
   gtk_window_destroy(GTK_WINDOW(window));
   test_forget_settings();
 }
@@ -516,8 +511,8 @@ test_palette_fit(void)
 static void
 test_palette_takes_over_primary(void)
 {
-  g_autofree char *folder = g_build_filename(g_get_user_config_dir(), "waytator", NULL);
-  g_autofree char *path = g_build_filename(folder, "settings.ini", NULL);
+  g_autofree char *path = waytator_settings_path();
+  g_autofree char *folder = g_path_get_dirname(path);
   const GdkRGBA purple = { 0.5, 0.0, 0.5, 1.0 };
   const GdkRGBA green = { 0.0, 1.0, 0.0, 1.0 };
   WaytatorWindow *window;
@@ -525,8 +520,8 @@ test_palette_takes_over_primary(void)
   g_assert_cmpint(g_mkdir_with_parents(folder, 0700), ==, 0);
   g_assert_true(g_file_set_contents(path, "[preferences]\ndefault_primary_color=rgb(128,0,128)\n", -1, NULL));
   window = test_window_with_image();
-  g_assert_true(test_same_color(&window->palette_colors[0], &purple));
-  g_assert_true(test_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &purple));
+  g_assert_true(waytator_window_same_color(&window->palette_colors[0], &purple));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &purple));
   gtk_window_destroy(GTK_WINDOW(window));
 
   g_assert_true(g_file_set_contents(path,
@@ -534,7 +529,7 @@ test_palette_takes_over_primary(void)
                                     "palette_colors=rgb(0,255,0);rgb(0,0,255);\n",
                                     -1, NULL));
   window = test_window_with_image();
-  g_assert_true(test_same_color(&window->palette_colors[0], &green));
+  g_assert_true(waytator_window_same_color(&window->palette_colors[0], &green));
   gtk_window_destroy(GTK_WINDOW(window));
   test_forget_settings();
 }

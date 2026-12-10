@@ -595,7 +595,7 @@
                           </object>
                         </child>
                         <child>
-                          <object class="GtkBox" id="tool_options">
+                          <object class="GtkBox">
                             <property name="spacing">4</property>
                             <child>
                               <object class="GtkBox" id="palette_box">

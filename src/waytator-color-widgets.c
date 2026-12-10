@@ -8,9 +8,48 @@
 #define WAYTATOR_RULER_HEIGHT 58
 //where a drag lets go of 0 again, in steps of -100 to 100
 #define WAYTATOR_RULER_CATCH 1.6
+//how far a drag over a row has to go before it moves the row instead of being a click
+#define WAYTATOR_DRAG_SCROLL_SLOP 5.0
 
 //the yellow that marks what is set: the ruler's mark, a dial's arc, Auto when it is on
 static const GdkRGBA waytator_color_mark = { 1.0, 0.824, 0.369, 1.0 };
+
+//the whole steps a scroll makes: a wheel notch is one, ten with Shift, scrolling right or up being up. a touchpad's
+//movement adds up in rest until it makes whole steps, steps_per_px of them a pixel
+static int
+waytator_color_scroll_steps(GtkEventControllerScroll *controller,
+                            double                    dx,
+                            double                    dy,
+                            double                   *rest,
+                            double                    steps_per_px)
+{
+  int steps;
+
+  if (gtk_event_controller_scroll_get_unit(controller) == GDK_SCROLL_UNIT_WHEEL) {
+    const GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller));
+    const int step = (state & GDK_SHIFT_MASK) != 0 ? 10 : 1;
+
+    if (dy < 0.0 || (dy == 0.0 && dx > 0.0))
+      return step;
+    return dy > 0.0 || dx < 0.0 ? -step : 0;
+  }
+
+  *rest += (dx - dy) * steps_per_px;
+  steps = (int) trunc(*rest);
+  *rest -= steps;
+  return steps;
+}
+
+static GskPath *
+waytator_color_circle_path(double x,
+                           double y,
+                           double radius)
+{
+  g_autoptr(GskPathBuilder) builder = gsk_path_builder_new();
+
+  gsk_path_builder_add_circle(builder, &GRAPHENE_POINT_INIT(x, y), radius);
+  return gsk_path_builder_to_path(builder);
+}
 
 struct _WaytatorColorRuler {
   GtkWidget parent_instance;
@@ -18,6 +57,7 @@ struct _WaytatorColorRuler {
   int min;
   int max;
   gboolean centred;
+  int reset_to;
   int value;
   //where the ticks are drawn, from -100 to 100. it glides to the value rather than jumping
   double shown;
@@ -30,7 +70,6 @@ struct _WaytatorColorRuler {
 
 enum {
   RULER_VALUE_CHANGED,
-  RULER_RESET,
   RULER_N_SIGNALS,
 };
 
@@ -157,12 +196,14 @@ waytator_color_ruler_pressed(GtkGestureClick *gesture,
                              double           y,
                              gpointer         user_data)
 {
+  WaytatorColorRuler *self = WAYTATOR_COLOR_RULER(user_data);
+
   (void) gesture;
   (void) x;
   (void) y;
 
   if (n_press == 2)
-    g_signal_emit(user_data, waytator_color_ruler_signals[RULER_RESET], 0);
+    waytator_color_ruler_take(self, self->reset_to, TRUE);
 }
 
 static gboolean
@@ -172,26 +213,13 @@ waytator_color_ruler_scroll(GtkEventControllerScroll *controller,
                             gpointer                  user_data)
 {
   WaytatorColorRuler *self = WAYTATOR_COLOR_RULER(user_data);
-  const GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller));
-  const int step = (state & GDK_SHIFT_MASK) != 0 ? 10 : 1;
-  int steps;
+  //a touchpad moves the ticks as a drag would, a notch glides them
+  const int steps = waytator_color_scroll_steps(controller, dx, dy, &self->scroll_rest,
+                                                waytator_color_ruler_scale(self) / WAYTATOR_RULER_PX);
 
-  //a wheel notch is a step up or down, scrolling right or up being up
-  if (gtk_event_controller_scroll_get_unit(controller) == GDK_SCROLL_UNIT_WHEEL) {
-    if (dy < 0.0 || (dy == 0.0 && dx > 0.0))
-      waytator_color_ruler_take(self, self->value + step, TRUE);
-    else if (dy > 0.0 || dx < 0.0)
-      waytator_color_ruler_take(self, self->value - step, TRUE);
-    return TRUE;
-  }
-
-  //a touchpad moves the ticks as a drag would
-  self->scroll_rest += (dx - dy) / WAYTATOR_RULER_PX * waytator_color_ruler_scale(self);
-  steps = (int) trunc(self->scroll_rest);
-  if (steps != 0) {
-    self->scroll_rest -= steps;
-    waytator_color_ruler_take(self, self->value + steps, FALSE);
-  }
+  if (steps != 0)
+    waytator_color_ruler_take(self, self->value + steps,
+                              gtk_event_controller_scroll_get_unit(controller) == GDK_SCROLL_UNIT_WHEEL);
   return TRUE;
 }
 
@@ -336,8 +364,6 @@ waytator_color_ruler_class_init(WaytatorColorRulerClass *klass)
   waytator_color_ruler_signals[RULER_VALUE_CHANGED] =
     g_signal_new("value-changed", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                  G_TYPE_NONE, 1, G_TYPE_INT);
-  waytator_color_ruler_signals[RULER_RESET] =
-    g_signal_new("reset", G_TYPE_FROM_CLASS(klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
 }
 
 static void
@@ -383,11 +409,12 @@ void
 waytator_color_ruler_set_range(WaytatorColorRuler *ruler,
                                int                 min,
                                int                 max,
-                               gboolean            centred)
+                               int                 reset_to)
 {
   ruler->min = min;
   ruler->max = MAX(min + 1, max);
-  ruler->centred = centred;
+  ruler->centred = ruler->min < 0 && ruler->max > 0;
+  ruler->reset_to = CLAMP(reset_to, ruler->min, ruler->max);
   ruler->value = CLAMP(ruler->value, ruler->min, ruler->max);
   ruler->scroll_rest = 0.0;
   waytator_color_ruler_update_accessible(ruler);
@@ -402,12 +429,6 @@ waytator_color_ruler_set_value(WaytatorColorRuler *ruler,
   ruler->value = CLAMP(value, ruler->min, ruler->max);
   waytator_color_ruler_glide_to(ruler, animate);
   waytator_color_ruler_update_accessible(ruler);
-}
-
-int
-waytator_color_ruler_get_value(WaytatorColorRuler *ruler)
-{
-  return ruler->value;
 }
 
 void
@@ -474,25 +495,11 @@ waytator_color_dial_scroll(GtkEventControllerScroll *controller,
                            gpointer                  user_data)
 {
   WaytatorColorDial *self = WAYTATOR_COLOR_DIAL(user_data);
-  const GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller));
-  const int step = (state & GDK_SHIFT_MASK) != 0 ? 10 : 1;
-  int steps;
-
-  if (gtk_event_controller_scroll_get_unit(controller) == GDK_SCROLL_UNIT_WHEEL) {
-    if (dy < 0.0 || (dy == 0.0 && dx > 0.0))
-      g_signal_emit(self, waytator_color_dial_signals[DIAL_STEP], 0, step);
-    else if (dy > 0.0 || dx < 0.0)
-      g_signal_emit(self, waytator_color_dial_signals[DIAL_STEP], 0, -step);
-    return TRUE;
-  }
-
   //a touchpad: a step every few pixels
-  self->scroll_rest += (dx - dy) / 4.0;
-  steps = (int) trunc(self->scroll_rest);
-  if (steps != 0) {
-    self->scroll_rest -= steps;
+  const int steps = waytator_color_scroll_steps(controller, dx, dy, &self->scroll_rest, 1.0 / 4.0);
+
+  if (steps != 0)
     g_signal_emit(self, waytator_color_dial_signals[DIAL_STEP], 0, steps);
-  }
   return TRUE;
 }
 
@@ -504,11 +511,8 @@ waytator_color_dial_append_circle(GtkSnapshot   *snapshot,
                                   const GdkRGBA *fill,
                                   GskStroke     *stroke)
 {
-  g_autoptr(GskPathBuilder) builder = gsk_path_builder_new();
-  g_autoptr(GskPath) path = NULL;
+  g_autoptr(GskPath) path = waytator_color_circle_path(x, y, radius);
 
-  gsk_path_builder_add_circle(builder, &GRAPHENE_POINT_INIT(x, y), radius);
-  path = gsk_path_builder_to_path(builder);
   if (stroke != NULL)
     gtk_snapshot_append_stroke(snapshot, path, stroke, fill);
   else
@@ -797,17 +801,6 @@ waytator_color_swatch_measure(GtkWidget      *widget,
   *minimum = *natural = self->diameter + 2 * self->margin;
 }
 
-static GskPath *
-waytator_color_swatch_circle(double x,
-                             double y,
-                             double radius)
-{
-  g_autoptr(GskPathBuilder) builder = gsk_path_builder_new();
-
-  gsk_path_builder_add_circle(builder, &GRAPHENE_POINT_INIT(x, y), radius);
-  return gsk_path_builder_to_path(builder);
-}
-
 static void
 waytator_color_swatch_snapshot(GtkWidget   *widget,
                                GtkSnapshot *snapshot)
@@ -847,13 +840,13 @@ waytator_color_swatch_snapshot(GtkWidget   *widget,
     gtk_snapshot_pop(snapshot);
 
     if (self->has_middle) {
-      g_autoptr(GskPath) middle = waytator_color_swatch_circle(x, y, radius - 4.0);
+      g_autoptr(GskPath) middle = waytator_color_circle_path(x, y, radius - 4.0);
 
       gtk_snapshot_append_fill(snapshot, middle, GSK_FILL_RULE_WINDING, &color);
     }
   } else {
-    g_autoptr(GskPath) dot = waytator_color_swatch_circle(x, y, radius);
-    g_autoptr(GskPath) rim = waytator_color_swatch_circle(x, y, radius - 0.5);
+    g_autoptr(GskPath) dot = waytator_color_circle_path(x, y, radius);
+    g_autoptr(GskPath) rim = waytator_color_circle_path(x, y, radius - 0.5);
     g_autoptr(GskStroke) hairline = gsk_stroke_new(1.0f);
 
     gtk_snapshot_append_fill(snapshot, dot, GSK_FILL_RULE_WINDING, &color);
@@ -862,7 +855,7 @@ waytator_color_swatch_snapshot(GtkWidget   *widget,
   }
 
   if (self->selected) {
-    g_autoptr(GskPath) ring = waytator_color_swatch_circle(x, y, radius + 3.0);
+    g_autoptr(GskPath) ring = waytator_color_circle_path(x, y, radius + 3.0);
     g_autoptr(GskStroke) stroke = gsk_stroke_new(2.0f);
 
     gtk_snapshot_append_stroke(snapshot, ring, stroke, &white);
@@ -1036,4 +1029,83 @@ waytator_fade_bin_set_fades(WaytatorFadeBin *bin,
   bin->start = start;
   bin->end = end;
   gtk_widget_queue_draw(GTK_WIDGET(bin));
+}
+
+typedef struct {
+  GtkScrolledWindow *scroller;
+  AdwAnimation *glide;
+  double from;
+  gboolean moved;
+} WaytatorDragScroll;
+
+static double
+waytator_drag_scroll_range(WaytatorDragScroll *drag)
+{
+  GtkAdjustment *adjustment = gtk_scrolled_window_get_hadjustment(drag->scroller);
+
+  return gtk_adjustment_get_upper(adjustment) - gtk_adjustment_get_page_size(adjustment);
+}
+
+static void
+waytator_drag_scroll_begin(GtkGestureDrag *gesture,
+                           double          x,
+                           double          y,
+                           gpointer        user_data)
+{
+  WaytatorDragScroll *drag = user_data;
+
+  (void) gesture;
+  (void) x;
+  (void) y;
+
+  drag->from = gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(drag->scroller));
+  drag->moved = FALSE;
+}
+
+static void
+waytator_drag_scroll_update(GtkGestureDrag *gesture,
+                            double          offset_x,
+                            double          offset_y,
+                            gpointer        user_data)
+{
+  WaytatorDragScroll *drag = user_data;
+
+  (void) offset_y;
+
+  //a row that fits has nowhere to go, the press stays a click
+  if (waytator_drag_scroll_range(drag) <= 0.0 || (!drag->moved && fabs(offset_x) < WAYTATOR_DRAG_SCROLL_SLOP))
+    return;
+
+  if (!drag->moved) {
+    drag->moved = TRUE;
+    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    adw_animation_reset(drag->glide);
+  }
+  gtk_adjustment_set_value(gtk_scrolled_window_get_hadjustment(drag->scroller), drag->from - offset_x);
+}
+
+GtkGesture *
+waytator_drag_scroll_new(GtkScrolledWindow *scroller,
+                         AdwAnimation      *glide)
+{
+  GtkGesture *gesture = gtk_gesture_drag_new();
+  WaytatorDragScroll *drag = g_new0(WaytatorDragScroll, 1);
+
+  drag->scroller = scroller;
+  drag->glide = glide;
+  g_object_set_data_full(G_OBJECT(gesture), "waytator-drag-scroll", drag, g_free);
+  //before the buttons, so it can take the press from them
+  gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(gesture), GTK_PHASE_CAPTURE);
+  g_signal_connect(gesture, "drag-begin", G_CALLBACK(waytator_drag_scroll_begin), drag);
+  g_signal_connect(gesture, "drag-update", G_CALLBACK(waytator_drag_scroll_update), drag);
+  gtk_widget_add_controller(GTK_WIDGET(scroller), GTK_EVENT_CONTROLLER(gesture));
+  return gesture;
+}
+
+gboolean
+waytator_drag_scroll_moved(GtkGesture *drag)
+{
+  WaytatorDragScroll *state = g_object_get_data(G_OBJECT(drag), "waytator-drag-scroll");
+
+  return state != NULL && state->moved;
 }

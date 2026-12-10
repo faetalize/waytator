@@ -141,13 +141,8 @@ waytator_chrome_apply(WaytatorWindow            *self,
   gtk_widget_set_margin_start(self->file_group, gap);
   gtk_widget_set_margin_end(self->file_group, gap);
   gtk_box_set_spacing(GTK_BOX(self->tool_group), folds->tight ? WAYTATOR_CHROME_TOOL_GAP_TIGHT : WAYTATOR_CHROME_TOOL_GAP);
-  if (folds->tight) {
-    gtk_widget_add_css_class(self->tool_group, "tight");
-    gtk_widget_add_css_class(self->settings_group, "tight");
-  } else {
-    gtk_widget_remove_css_class(self->tool_group, "tight");
-    gtk_widget_remove_css_class(self->settings_group, "tight");
-  }
+  waytator_widget_set_class(self->tool_group, "tight", folds->tight);
+  waytator_widget_set_class(self->settings_group, "tight", folds->tight);
 
   //a video can't be zoomed or moved out from under the top bar, so it is kept below it
   if (self->video_editor != NULL) {

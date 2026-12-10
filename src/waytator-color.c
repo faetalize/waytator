@@ -106,6 +106,17 @@ waytator_color_edit_init(WaytatorColorEdit *edit)
   edit->levels = WAYTATOR_COLOR_LEVELS_DEFAULT;
 }
 
+static gboolean
+waytator_color_adjust_is_identity(const WaytatorColorAdjust *adjust)
+{
+  return adjust->brightness == 0.0
+      && adjust->contrast == 0.0
+      && adjust->saturation == 0.0
+      && adjust->temperature == 0.0
+      && adjust->tint == 0.0
+      && adjust->hue == 0.0;
+}
+
 gboolean
 waytator_color_edit_is_default(const WaytatorColorEdit *edit)
 {
@@ -118,17 +129,6 @@ waytator_color_edit_is_default(const WaytatorColorEdit *edit)
   }
 
   return TRUE;
-}
-
-gboolean
-waytator_color_adjust_is_identity(const WaytatorColorAdjust *adjust)
-{
-  return adjust->brightness == 0.0
-      && adjust->contrast == 0.0
-      && adjust->saturation == 0.0
-      && adjust->temperature == 0.0
-      && adjust->tint == 0.0
-      && adjust->hue == 0.0;
 }
 
 gboolean
@@ -155,7 +155,7 @@ waytator_color_stage_is_identity(const WaytatorColorStage *stage)
       && waytator_color_matrix_is_identity(&stage->matrix);
 }
 
-void
+static void
 waytator_color_adjust_matrix(const WaytatorColorAdjust *adjust,
                              WaytatorColorMatrix       *matrix)
 {
@@ -217,7 +217,8 @@ waytator_color_adjust_matrix(const WaytatorColorAdjust *adjust,
   }
 }
 
-void
+//the look at full strength
+static void
 waytator_color_look_matrix(WaytatorColorLook    look,
                            WaytatorColorMatrix *matrix)
 {
@@ -297,7 +298,8 @@ waytator_color_histogram(cairo_surface_t *source,
       for (int channel = 0; channel < 3; channel++) {
         const guint value = (pixel >> (16 - 8 * channel)) & 0xff;
 
-        counts[channel][MIN(255u, (value * 255 + alpha / 2) / alpha)]++;
+        //nearly every pixel of a screenshot is opaque, and needs no unpremultiplying
+        counts[channel][alpha == 255 ? value : MIN(255u, (value * 255 + alpha / 2) / alpha)]++;
       }
       (*total)++;
     }
@@ -462,8 +464,12 @@ waytator_color_apply(cairo_surface_t          *source,
         continue;
       }
 
-      for (int i = 0; i < 3; i++)
-        in[i] = (float) ((pixel >> (16 - 8 * i)) & 0xff) / (float) alpha;
+      {
+        const float unpremultiply = 1.0f / (float) alpha;
+
+        for (int i = 0; i < 3; i++)
+          in[i] = (float) ((pixel >> (16 - 8 * i)) & 0xff) * unpremultiply;
+      }
 
       for (int i = 0; i < 3; i++) {
         value[i] = m[i][0] * in[0] + m[i][1] * in[1] + m[i][2] * in[2] + offset[i];
@@ -483,7 +489,26 @@ waytator_color_apply(cairo_surface_t          *source,
   return result;
 }
 
-void
+GdkTexture *
+waytator_color_apply_texture(cairo_surface_t          *source,
+                             const WaytatorColorStage *stage)
+{
+  cairo_surface_t *result = waytator_color_apply(source, stage);
+  const int height = cairo_image_surface_get_height(result);
+  const int stride = cairo_image_surface_get_stride(result);
+  g_autoptr(GBytes) bytes = NULL;
+
+  cairo_surface_flush(result);
+  //the texture keeps the surface rather than a copy of its pixels. GDK_MEMORY_DEFAULT is cairo's own ARGB32
+  bytes = g_bytes_new_with_free_func(cairo_image_surface_get_data(result),
+                                     (gsize) stride * height,
+                                     (GDestroyNotify) cairo_surface_destroy,
+                                     result);
+  return gdk_memory_texture_new(cairo_image_surface_get_width(result), height, GDK_MEMORY_DEFAULT, bytes, stride);
+}
+
+//the matrix the way gtk_snapshot_push_color_matrix takes it
+static void
 waytator_color_matrix_to_graphene(const WaytatorColorMatrix *matrix,
                                   graphene_matrix_t         *color_matrix,
                                   graphene_vec4_t           *color_offset)
@@ -514,6 +539,8 @@ struct _WaytatorColorPreview {
 #ifndef WAYTATOR_COLOR_GPU_STEPS
   //the stage worked out on the CPU, for the steps GSK can't draw before 4.20. made when first drawn
   GdkTexture *steps_texture;
+  //the texture's pixels, read back once for every stage after
+  cairo_surface_t *steps_source;
 #endif
 };
 
@@ -596,24 +623,18 @@ waytator_color_preview_snapshot_stage(WaytatorColorPreview *self,
 static GdkTexture *
 waytator_color_preview_cpu_texture(WaytatorColorPreview *self)
 {
-  const int width = gdk_texture_get_width(self->texture);
-  const int height = gdk_texture_get_height(self->texture);
-  cairo_surface_t *source = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
-  cairo_surface_t *result;
-  g_autoptr(GBytes) bytes = NULL;
-  GdkTexture *texture;
+  if (self->steps_source == NULL) {
+    self->steps_source = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+                                                    gdk_texture_get_width(self->texture),
+                                                    gdk_texture_get_height(self->texture));
+    //GDK_MEMORY_DEFAULT is cairo's own ARGB32
+    gdk_texture_download(self->texture,
+                         cairo_image_surface_get_data(self->steps_source),
+                         cairo_image_surface_get_stride(self->steps_source));
+    cairo_surface_mark_dirty(self->steps_source);
+  }
 
-  //GDK_MEMORY_DEFAULT is cairo's own ARGB32
-  gdk_texture_download(self->texture, cairo_image_surface_get_data(source), cairo_image_surface_get_stride(source));
-  cairo_surface_mark_dirty(source);
-  result = waytator_color_apply(source, &self->stage);
-  cairo_surface_flush(result);
-  bytes = g_bytes_new(cairo_image_surface_get_data(result),
-                      (gsize) cairo_image_surface_get_stride(result) * height);
-  texture = gdk_memory_texture_new(width, height, GDK_MEMORY_DEFAULT, bytes, cairo_image_surface_get_stride(result));
-  cairo_surface_destroy(source);
-  cairo_surface_destroy(result);
-  return texture;
+  return waytator_color_apply_texture(self->steps_source, &self->stage);
 }
 
 static void
@@ -690,6 +711,7 @@ waytator_color_preview_dispose(GObject *object)
   g_clear_object(&self->texture);
 #ifndef WAYTATOR_COLOR_GPU_STEPS
   g_clear_object(&self->steps_texture);
+  g_clear_pointer(&self->steps_source, cairo_surface_destroy);
 #endif
   G_OBJECT_CLASS(waytator_color_preview_parent_class)->dispose(object);
 }

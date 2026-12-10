@@ -117,8 +117,7 @@ waytator_window_sync_active_tool_colors(WaytatorWindow *self)
   self->updating_ui = FALSE;
 }
 
-//the same as the settings file writes them, eight bits a channel: the built-in colors aren't whole steps of it
-static gboolean
+gboolean
 waytator_window_same_color(const GdkRGBA *left,
                            const GdkRGBA *right)
 {
@@ -160,7 +159,6 @@ waytator_window_background_mode_label(WaytatorWindowBackgroundMode mode)
 }
 
 #define WAYTATOR_SHORTCUT_NONE "none"
-#define WAYTATOR_SHORTCUT_RIGHT_CLICK "right-click"
 
 #define WAYTATOR_TOOL_SHORTCUT(tool) (WAYTATOR_SHORTCUT_TOOL_FIRST + (tool))
 #define WAYTATOR_COLOR_SHORTCUT(index) (WAYTATOR_SHORTCUT_COLOR_FIRST + (index))
@@ -224,6 +222,14 @@ static const GdkRGBA waytator_default_palette[WAYTATOR_MAX_PALETTE_COLORS] = {
   { 1.0, 1.0, 1.0, 1.0 },
   { 1.0, 0.45, 0.7, 1.0 },
 };
+
+void
+waytator_window_first_pinned_color(WaytatorWindow *self,
+                                   GdkRGBA        *color)
+{
+  *color = self->n_palette_colors > 0 ? self->palette_colors[0] : waytator_default_palette[0];
+  color->alpha = 1.0;
+}
 
 static gboolean
 waytator_window_parse_accelerator(const char      *accelerator,
@@ -1490,13 +1496,12 @@ waytator_window_palette_color_changed(GObject    *object,
   waytator_window_change_pinned_color(self, index, rgba);
 }
 
-//after a pinned color was added or taken away: saved, and the toolbar and every window show it
-static void
+void
 waytator_window_palette_count_changed(WaytatorWindow *self)
 {
   waytator_window_rebuild_palette_rows(self);
+  //saving brings the other windows up to date
   waytator_window_save_preferences(self);
-  waytator_window_reload_preferences(gtk_window_get_application(GTK_WINDOW(self)), self);
   waytator_window_palette_rebuild(self);
   waytator_window_update_palette_preferences(self);
 }
@@ -3510,11 +3515,16 @@ waytator_window_update_history_buttons(WaytatorWindow *self)
     return;
   }
 
-  //sliders off 0 are the newest change: undo puts them back, and there is nothing to redo past them
+  //sliders off 0 are the newest change: undo puts them back
   gtk_widget_set_sensitive(GTK_WIDGET(self->undo_button),
                            has_image && (waytator_document_can_undo(self->document) || waytator_window_color_pending(self)));
-  gtk_widget_set_sensitive(GTK_WIDGET(self->redo_button),
-                           has_image && waytator_document_can_redo(self->document) && !waytator_window_color_pending(self));
+  gtk_widget_set_sensitive(GTK_WIDGET(self->redo_button), has_image && waytator_window_can_redo(self));
+}
+
+gboolean
+waytator_window_can_redo(WaytatorWindow *self)
+{
+  return waytator_document_can_redo(self->document) && !waytator_window_color_pending(self);
 }
 
 void
@@ -5912,7 +5922,6 @@ waytator_window_bind_template_children(GtkWidgetClass *widget_class)
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, zoom_group);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, fit_zoom_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, settings_group);
-  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, tool_options);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, palette_box);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, fill_color_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, width_scale);

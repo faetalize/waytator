@@ -1,26 +1,26 @@
 #pragma once
 
-#include <gtk/gtk.h>
+#include <adwaita.h>
 
 G_BEGIN_DECLS
 
 //the Color tool's ruler: ticks that slide under a fixed mark, with what it sets and its value above. a drag anywhere
-//on it, the wheel or the arrow keys change it, a double click asks for it to go back with "reset". "value-changed"
-//only comes from the person using it, never from setting it
+//on it, the wheel or the arrow keys change it, a double click puts it back where it starts. "value-changed" only
+//comes from the person using it, never from setting it
 #define WAYTATOR_TYPE_COLOR_RULER (waytator_color_ruler_get_type())
 G_DECLARE_FINAL_TYPE(WaytatorColorRuler, waytator_color_ruler, WAYTATOR, COLOR_RULER, GtkWidget)
 
 GtkWidget *waytator_color_ruler_new(void);
-//whole steps from min to max. centred marks 0 and gives a drag a small catch there
+//whole steps from min to max, and where a double click puts it. a range either side of 0 marks it and gives a drag
+//a small catch there
 void waytator_color_ruler_set_range(WaytatorColorRuler *ruler,
                                     int                 min,
                                     int                 max,
-                                    gboolean            centred);
+                                    int                 reset_to);
 //animate glides the ticks to the new place
 void waytator_color_ruler_set_value(WaytatorColorRuler *ruler,
                                     int                 value,
                                     gboolean            animate);
-int waytator_color_ruler_get_value(WaytatorColorRuler *ruler);
 void waytator_color_ruler_set_text(WaytatorColorRuler *ruler,
                                    const char         *name,
                                    const char         *value);
@@ -78,5 +78,12 @@ void waytator_fade_bin_set_child(WaytatorFadeBin *bin,
 void waytator_fade_bin_set_fades(WaytatorFadeBin *bin,
                                  gboolean         start,
                                  gboolean         end);
+
+//a drag along a row of buttons scrolled sideways moves it, once it goes further than a click's wobble: then it
+//claims the press, so the button under it never clicks, and stops the glide that would pull the row elsewhere
+GtkGesture *waytator_drag_scroll_new(GtkScrolledWindow *scroller,
+                                     AdwAnimation      *glide);
+//on "drag-end": whether that drag moved the row
+gboolean waytator_drag_scroll_moved(GtkGesture *drag);
 
 G_END_DECLS

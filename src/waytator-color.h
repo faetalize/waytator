@@ -83,12 +83,6 @@ typedef struct {
 void waytator_color_edit_init(WaytatorColorEdit *edit);
 //nothing switched on and every dial at 0
 gboolean waytator_color_edit_is_default(const WaytatorColorEdit *edit);
-gboolean waytator_color_adjust_is_identity(const WaytatorColorAdjust *adjust);
-void waytator_color_adjust_matrix(const WaytatorColorAdjust *adjust,
-                                  WaytatorColorMatrix       *matrix);
-//the look at full strength
-void waytator_color_look_matrix(WaytatorColorLook    look,
-                                WaytatorColorMatrix *matrix);
 //each channel stretched so its darkest and lightest bits reach black and white
 void waytator_color_auto_matrix(cairo_surface_t     *source,
                                 WaytatorColorMatrix *matrix);
@@ -101,10 +95,9 @@ gboolean waytator_color_stage_is_identity(const WaytatorColorStage *stage);
 //an ARGB32 image with the stage applied, a new surface
 cairo_surface_t *waytator_color_apply(cairo_surface_t          *source,
                                       const WaytatorColorStage *stage);
-//the matrix the way gtk_snapshot_push_color_matrix takes it
-void waytator_color_matrix_to_graphene(const WaytatorColorMatrix *matrix,
-                                       graphene_matrix_t         *color_matrix,
-                                       graphene_vec4_t           *color_offset);
+//the same, as a texture
+GdkTexture *waytator_color_apply_texture(cairo_surface_t          *source,
+                                         const WaytatorColorStage *stage);
 
 //draws a texture with a stage on top, for showing the Color tool on the image before it is applied
 #define WAYTATOR_TYPE_COLOR_PREVIEW (waytator_color_preview_get_type())

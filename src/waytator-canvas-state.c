@@ -38,11 +38,7 @@ waytator_tool_icon_name(WaytatorTool tool)
 static gboolean
 waytator_tool_has_size_control(WaytatorTool tool)
 {
-  return tool != WAYTATOR_TOOL_PAN
-      && tool != WAYTATOR_TOOL_SELECT
-      && tool != WAYTATOR_TOOL_CROP
-      && tool != WAYTATOR_TOOL_OCR
-      && tool != WAYTATOR_TOOL_COLOR;
+  return !waytator_tool_is_non_drawing(tool);
 }
 
 //text keeps its own spinner, everything else with a size gets thin, medium and thick
@@ -355,11 +351,8 @@ waytator_window_redo_clicked(GtkButton *button,
     return;
   }
 
-  //like any new change, the sliders leave nothing to redo past them. Apply makes them a step that clears it
-  if (waytator_window_color_pending(self))
-    return;
-
-  if (!waytator_document_can_redo(self->document))
+  //Apply makes the sliders a step, which clears what there was to redo
+  if (!waytator_window_can_redo(self))
     return;
 
   waytator_window_remember_selection(self, &selection_index, &n_strokes);
@@ -672,23 +665,14 @@ waytator_window_setup_tool_shortcut_hints(WaytatorWindow *self)
 {
   for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
     GtkButton *button = GTK_BUTTON(waytator_window_tool_button(self, tool));
-    GtkWidget *overlay = gtk_overlay_new();
-    GtkWidget *icon = gtk_button_get_child(button);
-    GtkWidget *hint = waytator_key_hint_new();
+    GtkWidget *icon = g_object_ref(gtk_button_get_child(button));
 
     //move the icon under the overlay so the key can sit on top of it
-    g_object_ref(icon);
     gtk_button_set_child(button, NULL);
-    gtk_overlay_set_child(GTK_OVERLAY(overlay), icon);
+    gtk_button_set_child(button, waytator_key_hint_wrap(icon, &self->tool_shortcut_hints[tool]));
     g_object_unref(icon);
-    gtk_widget_set_halign(hint, GTK_ALIGN_END);
-    gtk_widget_set_valign(hint, GTK_ALIGN_END);
-    gtk_widget_set_can_target(hint, FALSE);
-    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), hint);
-    gtk_button_set_child(button, overlay);
     //setting a child drops the class that keeps the button icon sized
     gtk_widget_add_css_class(GTK_WIDGET(button), "image-button");
-    self->tool_shortcut_hints[tool] = hint;
   }
 
   waytator_window_update_tool_shortcut_hints(self);
@@ -740,13 +724,7 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
                          self->texture != NULL && !is_pan_tool && !is_ocr_tool);
   gtk_widget_set_visible(self->crop_actions, is_crop_tool);
   gtk_widget_set_visible(self->color_panel, is_color_tool);
-  gtk_widget_set_visible(self->palette_box,
-                          !is_pan_tool &&
-                          !is_crop_tool &&
-                          !is_ocr_tool &&
-                          !is_color_tool &&
-                          self->active_tool != WAYTATOR_TOOL_ERASER &&
-                          self->active_tool != WAYTATOR_TOOL_BLUR);
+  gtk_widget_set_visible(self->palette_box, waytator_tool_has_stroke_color(self->active_tool));
   gtk_widget_set_visible(GTK_WIDGET(self->fill_color_button), has_fill_color);
   gtk_widget_set_visible(self->size_presets, waytator_tool_has_size_presets(self->active_tool));
   gtk_widget_set_visible(self->size_readout, waytator_tool_has_size_presets(self->active_tool));
@@ -758,10 +736,8 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
   gtk_widget_set_visible(GTK_WIDGET(self->blur_type_dropdown),
                          self->active_tool == WAYTATOR_TOOL_BLUR);
 
-  if (!is_pan_tool && !is_crop_tool && !is_ocr_tool && !is_color_tool && self->active_tool != WAYTATOR_TOOL_TEXT)
-    gtk_widget_add_css_class(GTK_WIDGET(self->settings_group), "has-slider");
-  else
-    gtk_widget_remove_css_class(GTK_WIDGET(self->settings_group), "has-slider");
+  waytator_widget_set_class(GTK_WIDGET(self->settings_group), "has-slider",
+                            waytator_tool_has_size_presets(self->active_tool));
 
   if (is_ocr_tool)
     waytator_window_maybe_start_ocr(self);

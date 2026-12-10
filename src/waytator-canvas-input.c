@@ -1816,7 +1816,7 @@ waytator_window_canvas_right_clicked(GtkGestureClick *gesture,
 
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
     if (!waytator_window_shortcut_is_active(self, i)
-        || g_strcmp0(waytator_window_shortcut_accel(self, i), "right-click") != 0)
+        || g_strcmp0(waytator_window_shortcut_accel(self, i), WAYTATOR_SHORTCUT_RIGHT_CLICK) != 0)
       continue;
 
     gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
@@ -1825,31 +1825,11 @@ waytator_window_canvas_right_clicked(GtkGestureClick *gesture,
   }
 }
 
-//letting go of the right button ends a shortcut that acts while it is held
+//letting go of the right button, or another gesture taking it, ends a shortcut that acts while it is held
 static void
-waytator_window_canvas_right_released(GtkGestureClick *gesture,
-                                      int              n_press,
-                                      double           x,
-                                      double           y,
-                                      gpointer         user_data)
+waytator_window_canvas_right_ended(WaytatorWindow *self)
 {
-  (void) gesture;
-  (void) n_press;
-  (void) x;
-  (void) y;
-
-  waytator_window_release_shortcut(WAYTATOR_WINDOW(user_data), 0, "right-click");
-}
-
-static void
-waytator_window_canvas_right_cancelled(GtkGesture       *gesture,
-                                       GdkEventSequence *sequence,
-                                       gpointer          user_data)
-{
-  (void) gesture;
-  (void) sequence;
-
-  waytator_window_release_shortcut(WAYTATOR_WINDOW(user_data), 0, "right-click");
+  waytator_window_release_shortcut(self, 0, WAYTATOR_SHORTCUT_RIGHT_CLICK);
 }
 
 void
@@ -1918,8 +1898,8 @@ waytator_window_setup_controllers(WaytatorWindow *self)
   right_click = gtk_gesture_click_new();
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(right_click), GDK_BUTTON_SECONDARY);
   g_signal_connect(right_click, "pressed", G_CALLBACK(waytator_window_canvas_right_clicked), self);
-  g_signal_connect(right_click, "released", G_CALLBACK(waytator_window_canvas_right_released), self);
-  g_signal_connect(right_click, "cancel", G_CALLBACK(waytator_window_canvas_right_cancelled), self);
+  g_signal_connect_swapped(right_click, "released", G_CALLBACK(waytator_window_canvas_right_ended), self);
+  g_signal_connect_swapped(right_click, "cancel", G_CALLBACK(waytator_window_canvas_right_ended), self);
   gtk_widget_add_controller(GTK_WIDGET(self->canvas_view), GTK_EVENT_CONTROLLER(right_click));
 
   palm_rejection = gtk_event_controller_legacy_new();

@@ -20,35 +20,13 @@
 #define WAYTATOR_PALETTE_EXPAND_ROOM 26
 //how much of a touchpad's scroll moves the rail one circle
 #define WAYTATOR_PALETTE_SWIPE 50.0
-#define WAYTATOR_PALETTE_DRAG_SLOP 5.0
 
-//the first of the built-in pinned colors, for when none are pinned
-static const GdkRGBA waytator_palette_fallback = { 0.96, 0.2, 0.28, 1.0 };
-
-//the same color as far as eight bits tell, alpha left out: the highlighter has its own
-static gboolean
-waytator_palette_same(const GdkRGBA *left,
-                      const GdkRGBA *right)
-{
-  return fabs(left->red - right->red) < 1.0 / 512.0
-      && fabs(left->green - right->green) < 1.0 / 512.0
-      && fabs(left->blue - right->blue) < 1.0 / 512.0;
-}
-
-void
-waytator_window_first_pinned_color(WaytatorWindow *self,
-                                   GdkRGBA        *color)
-{
-  *color = self->n_palette_colors > 0 ? self->palette_colors[0] : waytator_palette_fallback;
-  color->alpha = 1.0;
-}
-
-//the pinned color the tool in use draws with, or -1 for another one
+//the pinned color the tool in use draws with, or -1 for another one. alpha is left out: the highlighter has its own
 static int
 waytator_window_palette_current(WaytatorWindow *self)
 {
   for (guint i = 0; i < self->n_palette_colors; i++) {
-    if (waytator_palette_same(&self->palette_colors[i], &self->tool_colors[self->active_tool]))
+    if (waytator_window_same_color(&self->palette_colors[i], &self->tool_colors[self->active_tool]))
       return i;
   }
   return -1;
@@ -89,6 +67,12 @@ waytator_tool_shares_color(WaytatorTool tool)
   default:
     return FALSE;
   }
+}
+
+gboolean
+waytator_tool_has_stroke_color(WaytatorTool tool)
+{
+  return waytator_tool_shares_color(tool) || tool == WAYTATOR_TOOL_MARKER;
 }
 
 //a remembered tool saved when each tool kept a color of its own: the tools sharing one take the color of the tool in
@@ -136,7 +120,7 @@ waytator_window_palette_max(WaytatorWindow *self)
 static int
 waytator_window_palette_first(WaytatorWindow *self)
 {
-  if (self->palette_first >= 0)
+  if (adw_animation_get_state(self->palette_scroll_glide) == ADW_ANIMATION_PLAYING)
     return self->palette_first;
 
   return (int) lround(gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(self->palette_rail))
@@ -161,7 +145,6 @@ waytator_window_palette_glide_to(WaytatorWindow *self,
   if (!gtk_widget_get_mapped(GTK_WIDGET(self->palette_rail))) {
     adw_animation_reset(self->palette_scroll_glide);
     gtk_adjustment_set_value(adjustment, target);
-    self->palette_first = -1;
     return;
   }
 
@@ -176,10 +159,12 @@ waytator_window_palette_reveal(WaytatorWindow *self,
                                int             index)
 {
   const int count = MAX(1, (int) floor((self->palette_width_to + 2.0) / WAYTATOR_PALETTE_STEP));
-  const int first = waytator_window_palette_first(self);
+  int first;
 
   if (index < 0 || self->palette_rail == NULL)
     return;
+
+  first = waytator_window_palette_first(self);
 
   if (index < first)
     waytator_window_palette_glide_to(self, index);
@@ -193,7 +178,7 @@ waytator_window_apply_palette_color(WaytatorWindow *self,
 {
   GdkRGBA color;
 
-  if (index >= self->n_palette_colors || !gtk_widget_get_visible(self->palette_box))
+  if (index >= self->n_palette_colors || !waytator_tool_has_stroke_color(self->active_tool))
     return;
 
   color = self->palette_colors[index];
@@ -223,15 +208,6 @@ waytator_window_palette_update_fades(GtkAdjustment *adjustment,
   waytator_fade_bin_set_fades(WAYTATOR_FADE_BIN(self->palette_fade),
                               value > 1.0 && waytator_palette_cuts(value),
                               value + page < upper - 1.0 && waytator_palette_cuts(value + page + 2.0));
-}
-
-static void
-waytator_window_palette_scroll_done(AdwAnimation *animation,
-                                    gpointer      user_data)
-{
-  (void) animation;
-
-  WAYTATOR_WINDOW(user_data)->palette_first = -1;
 }
 
 static void
@@ -284,10 +260,15 @@ waytator_window_palette_fit(WaytatorWindow *self)
        - gtk_widget_get_margin_start(self->bottom_bar)
        - gtk_widget_get_margin_end(self->bottom_bar);
 
-  //everything in the pill but the circles, measured without the chevron, which then takes room of its own
-  gtk_widget_set_visible(self->palette_expand, FALSE);
+  //everything in the pill but the circles and the chevron, which takes room of its own when it shows
   gtk_widget_measure(self->settings_group, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &natural, NULL, NULL);
   base = natural - (int) lround(self->palette_width);
+  if (gtk_widget_get_visible(self->palette_expand)) {
+    int chevron = 0;
+
+    gtk_widget_measure(self->palette_expand, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &chevron, NULL, NULL);
+    base -= chevron + gtk_box_get_spacing(GTK_BOX(self->palette_box));
+  }
   //offered only when showing them all would show more than four
   more = count > WAYTATOR_PALETTE_FEW
       && (base + WAYTATOR_PALETTE_EXPAND_ROOM + all <= room
@@ -301,10 +282,7 @@ waytator_window_palette_fit(WaytatorWindow *self)
            + WAYTATOR_PALETTE_PEEK;
 
   gtk_widget_set_visible(self->palette_expand, more);
-  if (self->palette_expanded)
-    gtk_widget_add_css_class(self->palette_expand, "open");
-  else
-    gtk_widget_remove_css_class(self->palette_expand, "open");
+  waytator_widget_set_class(self->palette_expand, "open", self->palette_expanded);
   {
     g_autofree char *tooltip = self->palette_expanded
                              ? g_strdup("Show fewer pinned colors")
@@ -532,6 +510,14 @@ waytator_window_palette_rebuild(WaytatorWindow *self)
   if (self->palette_row == NULL)
     return;
 
+  //as many as before: at most their colors changed, in another window say
+  if (self->palette_built > 0 && self->palette_built == self->n_palette_colors) {
+    for (guint i = 0; i < self->palette_built; i++)
+      waytator_color_swatch_set_color(WAYTATOR_COLOR_SWATCH(self->palette_swatches[i]), &self->palette_colors[i]);
+    waytator_window_palette_sync(self);
+    return;
+  }
+
   for (guint i = 0; i < self->palette_built; i++) {
     gtk_box_remove(GTK_BOX(self->palette_row), self->palette_buttons[i]);
     self->palette_buttons[i] = NULL;
@@ -541,17 +527,11 @@ waytator_window_palette_rebuild(WaytatorWindow *self)
 
   for (guint i = 0; i < self->n_palette_colors; i++) {
     GtkWidget *button = gtk_button_new();
-    GtkWidget *overlay = gtk_overlay_new();
     GtkWidget *swatch = waytator_color_swatch_new(20, 6);
-    GtkWidget *hint = waytator_key_hint_new();
+    GtkWidget *hint;
 
     waytator_color_swatch_set_color(WAYTATOR_COLOR_SWATCH(swatch), &self->palette_colors[i]);
-    gtk_overlay_set_child(GTK_OVERLAY(overlay), swatch);
-    gtk_widget_set_halign(hint, GTK_ALIGN_END);
-    gtk_widget_set_valign(hint, GTK_ALIGN_END);
-    gtk_widget_set_can_target(hint, FALSE);
-    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), hint);
-    gtk_button_set_child(GTK_BUTTON(button), overlay);
+    gtk_button_set_child(GTK_BUTTON(button), waytator_key_hint_wrap(swatch, &hint));
     gtk_widget_add_css_class(button, "flat");
     gtk_widget_add_css_class(button, "palette-swatch");
     gtk_widget_set_focus_on_click(button, FALSE);
@@ -584,13 +564,13 @@ waytator_window_change_pinned_color(WaytatorWindow *self,
 
   old = self->palette_colors[index];
   whole.alpha = 1.0;
-  if (waytator_palette_same(&old, &whole))
+  if (waytator_window_same_color(&old, &whole))
     return;
 
   self->palette_colors[index] = whole;
   //a tool drawing with it keeps drawing with it, in its own transparency
   for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
-    if (waytator_palette_same(&self->tool_colors[tool], &old)) {
+    if (waytator_window_same_color(&self->tool_colors[tool], &old)) {
       self->tool_colors[tool].red = whole.red;
       self->tool_colors[tool].green = whole.green;
       self->tool_colors[tool].blue = whole.blue;
@@ -598,7 +578,6 @@ waytator_window_change_pinned_color(WaytatorWindow *self,
   }
 
   waytator_window_save_preferences(self);
-  waytator_window_reload_preferences(gtk_window_get_application(GTK_WINDOW(self)), self);
   if (index < self->palette_built)
     waytator_color_swatch_set_color(WAYTATOR_COLOR_SWATCH(self->palette_swatches[index]), &whole);
   waytator_window_palette_sync(self);
@@ -618,10 +597,7 @@ waytator_window_pin_color(WaytatorWindow *self,
   self->palette_colors[index] = *color;
   self->palette_colors[index].alpha = 1.0;
   self->n_palette_colors++;
-  waytator_window_save_preferences(self);
-  waytator_window_reload_preferences(gtk_window_get_application(GTK_WINDOW(self)), self);
-  waytator_window_palette_rebuild(self);
-  waytator_window_update_palette_preferences(self);
+  waytator_window_palette_count_changed(self);
   return TRUE;
 }
 
@@ -666,47 +642,6 @@ waytator_window_palette_scroll(GtkEventControllerScroll *controller,
   return TRUE;
 }
 
-static void
-waytator_window_palette_drag_begin(GtkGestureDrag *gesture,
-                                   double          x,
-                                   double          y,
-                                   gpointer        user_data)
-{
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-
-  (void) gesture;
-  (void) x;
-  (void) y;
-
-  self->palette_drag_from = gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(self->palette_rail));
-  self->palette_dragged = FALSE;
-}
-
-static void
-waytator_window_palette_drag_update(GtkGestureDrag *gesture,
-                                    double          offset_x,
-                                    double          offset_y,
-                                    gpointer        user_data)
-{
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-
-  (void) offset_y;
-
-  if (waytator_window_palette_max(self) <= 0.0
-      || (!self->palette_dragged && fabs(offset_x) < WAYTATOR_PALETTE_DRAG_SLOP))
-    return;
-
-  //from here it is a drag: claiming the press takes it from the circle's button, which then never clicks
-  if (!self->palette_dragged) {
-    self->palette_dragged = TRUE;
-    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-    adw_animation_reset(self->palette_scroll_glide);
-    self->palette_first = -1;
-  }
-  gtk_adjustment_set_value(gtk_scrolled_window_get_hadjustment(self->palette_rail),
-                           self->palette_drag_from - offset_x);
-}
-
 //let go of, it settles on the nearest whole circle
 static void
 waytator_window_palette_drag_end(GtkGestureDrag *gesture,
@@ -717,13 +652,11 @@ waytator_window_palette_drag_end(GtkGestureDrag *gesture,
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
   const double value = gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(self->palette_rail));
 
-  (void) gesture;
   (void) offset_x;
   (void) offset_y;
 
-  if (self->palette_dragged)
+  if (waytator_drag_scroll_moved(GTK_GESTURE(gesture)))
     waytator_window_palette_glide_to(self, (int) lround(value / WAYTATOR_PALETTE_STEP));
-  self->palette_dragged = FALSE;
 }
 
 void
@@ -731,11 +664,9 @@ waytator_window_setup_palette(WaytatorWindow *self)
 {
   GtkWidget *rail = gtk_scrolled_window_new();
   GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
-  GtkGesture *drag = gtk_gesture_drag_new();
-  GtkAdjustment *adjustment;
-  GtkWidget *overlay = gtk_overlay_new();
+  GtkAdjustment *adjustment = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(rail));
+  GtkGesture *drag;
 
-  self->palette_first = -1;
   self->palette_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(rail), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
   gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(rail), TRUE);
@@ -745,24 +676,18 @@ waytator_window_setup_palette(WaytatorWindow *self)
   gtk_event_controller_set_propagation_phase(scroll, GTK_PHASE_CAPTURE);
   g_signal_connect(scroll, "scroll", G_CALLBACK(waytator_window_palette_scroll), self);
   gtk_widget_add_controller(rail, scroll);
-  gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), GTK_PHASE_CAPTURE);
-  gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), GDK_BUTTON_PRIMARY);
-  g_signal_connect(drag, "drag-begin", G_CALLBACK(waytator_window_palette_drag_begin), self);
-  g_signal_connect(drag, "drag-update", G_CALLBACK(waytator_window_palette_drag_update), self);
+  self->palette_scroll_glide = adw_timed_animation_new(rail, 0.0, 0.0, 220,
+                                                       adw_property_animation_target_new(G_OBJECT(adjustment), "value"));
+  adw_timed_animation_set_easing(ADW_TIMED_ANIMATION(self->palette_scroll_glide), ADW_EASE_OUT_CUBIC);
+  drag = waytator_drag_scroll_new(self->palette_rail, self->palette_scroll_glide);
   g_signal_connect(drag, "drag-end", G_CALLBACK(waytator_window_palette_drag_end), self);
-  gtk_widget_add_controller(rail, GTK_EVENT_CONTROLLER(drag));
 
   self->palette_fade = waytator_fade_bin_new(WAYTATOR_PALETTE_PEEK + 2.0);
   waytator_fade_bin_set_child(WAYTATOR_FADE_BIN(self->palette_fade), rail);
   gtk_box_append(GTK_BOX(self->palette_box), self->palette_fade);
 
-  adjustment = gtk_scrolled_window_get_hadjustment(self->palette_rail);
   g_signal_connect(adjustment, "value-changed", G_CALLBACK(waytator_window_palette_update_fades), self);
   g_signal_connect(adjustment, "changed", G_CALLBACK(waytator_window_palette_update_fades), self);
-  self->palette_scroll_glide = adw_timed_animation_new(rail, 0.0, 0.0, 220,
-                                                       adw_property_animation_target_new(G_OBJECT(adjustment), "value"));
-  adw_timed_animation_set_easing(ADW_TIMED_ANIMATION(self->palette_scroll_glide), ADW_EASE_OUT_CUBIC);
-  g_signal_connect(self->palette_scroll_glide, "done", G_CALLBACK(waytator_window_palette_scroll_done), self);
   self->palette_width_glide = adw_timed_animation_new(self->palette_fade, 0.0, 0.0, 260,
                                                       adw_callback_animation_target_new(waytator_window_palette_width_step,
                                                                                         self, NULL));
@@ -780,8 +705,7 @@ waytator_window_setup_palette(WaytatorWindow *self)
   self->palette_custom = gtk_button_new();
   self->palette_custom_swatch = waytator_color_swatch_new(20, 6);
   waytator_color_swatch_set_rainbow(WAYTATOR_COLOR_SWATCH(self->palette_custom_swatch), NULL);
-  gtk_overlay_set_child(GTK_OVERLAY(overlay), self->palette_custom_swatch);
-  gtk_button_set_child(GTK_BUTTON(self->palette_custom), overlay);
+  gtk_button_set_child(GTK_BUTTON(self->palette_custom), self->palette_custom_swatch);
   gtk_widget_add_css_class(self->palette_custom, "flat");
   gtk_widget_add_css_class(self->palette_custom, "palette-swatch");
   gtk_widget_set_focus_on_click(self->palette_custom, FALSE);

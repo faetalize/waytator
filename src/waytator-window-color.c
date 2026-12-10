@@ -62,8 +62,6 @@ static const struct {
 //how long the ruler takes to slide in or out and the tabs' rows to change height, the same for both so the pill
 //moves one way when both happen at once
 #define WAYTATOR_COLOR_MORPH 260
-//how far a drag over the looks has to go before it moves them instead of being a click
-#define WAYTATOR_COLOR_DRAG_SLOP 5.0
 
 static double *
 waytator_window_color_field(WaytatorWindow *self,
@@ -84,16 +82,23 @@ waytator_window_color_pending(WaytatorWindow *self)
   return self->texture != NULL && !waytator_color_edit_is_default(&self->color_edit);
 }
 
-static void
-waytator_window_color_stage(WaytatorWindow     *self,
-                            WaytatorColorStage *stage)
+//Auto's matrix for the image, worked out the first time Auto is on. NULL while it is off
+static const WaytatorColorMatrix *
+waytator_window_color_auto(WaytatorWindow *self)
 {
   if (self->color_edit.automatic && !self->color_auto_ready && self->image_surface != NULL) {
     waytator_color_auto_matrix(self->image_surface, &self->color_auto_matrix);
     self->color_auto_ready = TRUE;
   }
 
-  waytator_color_edit_stage(&self->color_edit, self->color_auto_ready ? &self->color_auto_matrix : NULL, stage);
+  return self->color_auto_ready ? &self->color_auto_matrix : NULL;
+}
+
+static void
+waytator_window_color_stage(WaytatorWindow     *self,
+                            WaytatorColorStage *stage)
+{
+  waytator_color_edit_stage(&self->color_edit, waytator_window_color_auto(self), stage);
 }
 
 //the image, drawn through the preview while something is set
@@ -162,19 +167,21 @@ waytator_window_color_update_ruler(WaytatorWindow *self)
 
   switch (self->color_tab) {
   case WAYTATOR_COLOR_TAB_LOOKS:
-    waytator_color_ruler_set_range(ruler, 0, 100, FALSE);
+    waytator_color_ruler_set_range(ruler, 0, 100, 100);
     waytator_color_ruler_set_value(ruler, edit->strength, TRUE);
     value = g_strdup_printf("%d%%", edit->strength);
     waytator_color_ruler_set_text(ruler, waytator_color_look_names[edit->look], value);
     return;
   case WAYTATOR_COLOR_TAB_EFFECTS:
     if (self->color_effect == WAYTATOR_COLOR_EFFECT_BLACK_WHITE) {
-      waytator_color_ruler_set_range(ruler, WAYTATOR_COLOR_THRESHOLD_MIN, WAYTATOR_COLOR_THRESHOLD_MAX, FALSE);
+      waytator_color_ruler_set_range(ruler, WAYTATOR_COLOR_THRESHOLD_MIN, WAYTATOR_COLOR_THRESHOLD_MAX,
+                                     WAYTATOR_COLOR_THRESHOLD_DEFAULT);
       waytator_color_ruler_set_value(ruler, edit->threshold, TRUE);
       value = g_strdup_printf("%d%%", edit->threshold);
       name = g_strdup_printf("%s · Threshold", waytator_color_effects[WAYTATOR_COLOR_EFFECT_BLACK_WHITE].name);
     } else {
-      waytator_color_ruler_set_range(ruler, WAYTATOR_COLOR_LEVELS_MIN, WAYTATOR_COLOR_LEVELS_MAX, FALSE);
+      waytator_color_ruler_set_range(ruler, WAYTATOR_COLOR_LEVELS_MIN, WAYTATOR_COLOR_LEVELS_MAX,
+                                     WAYTATOR_COLOR_LEVELS_DEFAULT);
       waytator_color_ruler_set_value(ruler, edit->levels, TRUE);
       value = g_strdup_printf("%d", edit->levels);
       name = g_strdup_printf("%s · Levels", waytator_color_effects[WAYTATOR_COLOR_EFFECT_POSTERIZE].name);
@@ -185,24 +192,13 @@ waytator_window_color_update_ruler(WaytatorWindow *self)
     const int limit = waytator_color_dials[self->color_dial].limit;
     const double dial_value = *waytator_window_color_field(self, self->color_dial);
 
-    waytator_color_ruler_set_range(ruler, -limit, limit, TRUE);
+    waytator_color_ruler_set_range(ruler, -limit, limit, 0);
     waytator_color_ruler_set_value(ruler, (int) dial_value, TRUE);
     value = waytator_window_color_dial_text(self->color_dial, dial_value);
     waytator_color_ruler_set_text(ruler, waytator_color_dials[self->color_dial].name, value);
     return;
   }
   }
-}
-
-static void
-waytator_window_color_set_class(GtkWidget  *widget,
-                                const char *name,
-                                gboolean    set)
-{
-  if (set)
-    gtk_widget_add_css_class(widget, name);
-  else
-    gtk_widget_remove_css_class(widget, name);
 }
 
 //a picture of each look over everything else that is set, made on the CPU from a small copy of the image
@@ -237,53 +233,47 @@ waytator_window_color_make_thumbs(gpointer user_data)
     cairo_destroy(cr);
   }
 
-  if (self->color_edit.automatic && !self->color_auto_ready) {
-    waytator_color_auto_matrix(self->image_surface, &self->color_auto_matrix);
-    self->color_auto_ready = TRUE;
-  }
-
   edit.strength = 100;
   for (int look = 0; look < WAYTATOR_COLOR_N_LOOKS; look++) {
     WaytatorColorStage stage;
-    cairo_surface_t *surface;
-    g_autoptr(GBytes) bytes = NULL;
     g_autoptr(GdkTexture) texture = NULL;
 
     edit.look = look;
-    waytator_color_edit_stage(&edit, self->color_auto_ready ? &self->color_auto_matrix : NULL, &stage);
-    surface = waytator_color_apply(self->color_thumb, &stage);
-    cairo_surface_flush(surface);
-    bytes = g_bytes_new(cairo_image_surface_get_data(surface),
-                        (gsize) cairo_image_surface_get_stride(surface) * WAYTATOR_COLOR_THUMB_HEIGHT);
-    texture = gdk_memory_texture_new(WAYTATOR_COLOR_THUMB_WIDTH,
-                                     WAYTATOR_COLOR_THUMB_HEIGHT,
-                                     GDK_MEMORY_DEFAULT,
-                                     bytes,
-                                     cairo_image_surface_get_stride(surface));
+    waytator_color_edit_stage(&edit, waytator_window_color_auto(self), &stage);
+    texture = waytator_color_apply_texture(self->color_thumb, &stage);
     waytator_color_thumb_set_texture(WAYTATOR_COLOR_THUMB(self->color_look_pictures[look]), texture);
-    cairo_surface_destroy(surface);
   }
 
   self->color_thumbs_edit = edit;
-  self->color_thumbs_ready = TRUE;
   return G_SOURCE_REMOVE;
 }
 
-//the pictures only change with what is set outside the look, and are only made while they can be seen
+//the pictures only change with what is set outside the look, and are only made while they can be seen: an undo in
+//another tool leaves them until the Looks tab shows again
 static void
 waytator_window_color_queue_thumbs(WaytatorWindow *self)
 {
   WaytatorColorEdit edit = self->color_edit;
 
-  if (self->color_tab != WAYTATOR_COLOR_TAB_LOOKS || self->image_surface == NULL || self->color_thumbs_id != 0)
+  if (!gtk_widget_get_mapped(GTK_WIDGET(self->color_looks_scroller)) || self->image_surface == NULL
+      || self->color_thumbs_id != 0)
     return;
 
   edit.strength = 100;
   edit.look = self->color_thumbs_edit.look;
-  if (self->color_thumbs_ready && memcmp(&edit, &self->color_thumbs_edit, sizeof edit) == 0)
+  if (self->color_thumb != NULL && memcmp(&edit, &self->color_thumbs_edit, sizeof edit) == 0)
     return;
 
   self->color_thumbs_id = g_idle_add(waytator_window_color_make_thumbs, self);
+}
+
+static void
+waytator_window_color_looks_shown(GtkWidget *scroller,
+                                  gpointer   user_data)
+{
+  (void) scroller;
+
+  waytator_window_color_queue_thumbs(WAYTATOR_WINDOW(user_data));
 }
 
 static void
@@ -342,15 +332,15 @@ waytator_window_color_sync(WaytatorWindow *self)
   }
 
   for (int look = 0; look < WAYTATOR_COLOR_N_LOOKS; look++)
-    waytator_window_color_set_class(self->color_look_buttons[look], "selected", look == (int) edit->look);
+    waytator_widget_set_class(self->color_look_buttons[look], "selected", look == (int) edit->look);
 
   for (int effect = 0; effect < WAYTATOR_COLOR_N_EFFECTS; effect++)
     with_setting += edit->effects[effect] && waytator_color_effect_has_setting(effect);
   for (int effect = 0; effect < WAYTATOR_COLOR_N_EFFECTS; effect++) {
-    waytator_window_color_set_class(self->color_effect_buttons[effect], "on", edit->effects[effect]);
+    waytator_widget_set_class(self->color_effect_buttons[effect], "on", edit->effects[effect]);
     //with two on that have a setting, the one on the ruler is marked
-    waytator_window_color_set_class(self->color_effect_buttons[effect], "ruled",
-                                    with_setting > 1 && effect == self->color_effect);
+    waytator_widget_set_class(self->color_effect_buttons[effect], "ruled",
+                              with_setting > 1 && effect == self->color_effect);
   }
 
   waytator_window_color_update_ruler(self);
@@ -409,7 +399,6 @@ void
 waytator_window_color_image_changed(WaytatorWindow *self)
 {
   self->color_auto_ready = FALSE;
-  self->color_thumbs_ready = FALSE;
   self->color_comparing = FALSE;
   g_clear_pointer(&self->color_thumb, cairo_surface_destroy);
   //the picture was given the new image already
@@ -473,33 +462,6 @@ waytator_window_color_ruler_changed(WaytatorColorRuler *ruler,
     break;
   default:
     *waytator_window_color_field(self, self->color_dial) = value;
-    break;
-  }
-
-  waytator_window_color_edit_changed(self);
-}
-
-//a double click puts it back: a dial to 0, a look to full strength, an effect's setting to where it starts
-static void
-waytator_window_color_ruler_reset(WaytatorColorRuler *ruler,
-                                  gpointer            user_data)
-{
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-
-  (void) ruler;
-
-  switch (self->color_tab) {
-  case WAYTATOR_COLOR_TAB_LOOKS:
-    self->color_edit.strength = 100;
-    break;
-  case WAYTATOR_COLOR_TAB_EFFECTS:
-    if (self->color_effect == WAYTATOR_COLOR_EFFECT_BLACK_WHITE)
-      self->color_edit.threshold = WAYTATOR_COLOR_THRESHOLD_DEFAULT;
-    else if (self->color_effect == WAYTATOR_COLOR_EFFECT_POSTERIZE)
-      self->color_edit.levels = WAYTATOR_COLOR_LEVELS_DEFAULT;
-    break;
-  default:
-    *waytator_window_color_field(self, self->color_dial) = 0.0;
     break;
   }
 
@@ -626,31 +588,11 @@ waytator_window_color_compare_pressed(GtkGestureClick *gesture,
   waytator_window_color_compare(self, TRUE);
 }
 
+//let go of, or another gesture took the press, a drag over the image say
 static void
-waytator_window_color_compare_released(GtkGestureClick *gesture,
-                                       int              n_press,
-                                       double           x,
-                                       double           y,
-                                       gpointer         user_data)
+waytator_window_color_compare_ended(WaytatorWindow *self)
 {
-  (void) gesture;
-  (void) n_press;
-  (void) x;
-  (void) y;
-
-  waytator_window_color_compare(WAYTATOR_WINDOW(user_data), FALSE);
-}
-
-//another gesture took the press, a drag over the image say
-static void
-waytator_window_color_compare_cancelled(GtkGesture       *gesture,
-                                        GdkEventSequence *sequence,
-                                        gpointer          user_data)
-{
-  (void) gesture;
-  (void) sequence;
-
-  waytator_window_color_compare(WAYTATOR_WINDOW(user_data), FALSE);
+  waytator_window_color_compare(self, FALSE);
 }
 
 static void
@@ -663,8 +605,8 @@ waytator_window_color_hold_to_compare(WaytatorWindow *self,
   gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(hold), GTK_PHASE_CAPTURE);
   g_signal_connect(hold, "pressed", G_CALLBACK(waytator_window_color_compare_pressed), self);
   //not "stopped": that comes once the double click time has gone by, with the button still held
-  g_signal_connect(hold, "released", G_CALLBACK(waytator_window_color_compare_released), self);
-  g_signal_connect(hold, "cancel", G_CALLBACK(waytator_window_color_compare_cancelled), self);
+  g_signal_connect_swapped(hold, "released", G_CALLBACK(waytator_window_color_compare_ended), self);
+  g_signal_connect_swapped(hold, "cancel", G_CALLBACK(waytator_window_color_compare_ended), self);
   gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(hold));
 }
 
@@ -685,45 +627,6 @@ waytator_window_color_looks_scroll(GtkEventControllerScroll *controller,
   adw_animation_reset(self->color_looks_glide);
   gtk_adjustment_set_value(adjustment, gtk_adjustment_get_value(adjustment) + dy * step);
   return TRUE;
-}
-
-static void
-waytator_window_color_looks_drag_begin(GtkGestureDrag *gesture,
-                                       double          x,
-                                       double          y,
-                                       gpointer        user_data)
-{
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-
-  (void) gesture;
-  (void) x;
-  (void) y;
-
-  self->color_looks_drag_from = gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(self->color_looks_scroller));
-  self->color_looks_dragged = FALSE;
-}
-
-static void
-waytator_window_color_looks_drag_update(GtkGestureDrag *gesture,
-                                        double          offset_x,
-                                        double          offset_y,
-                                        gpointer        user_data)
-{
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-
-  (void) offset_y;
-
-  if (!self->color_looks_dragged && fabs(offset_x) < WAYTATOR_COLOR_DRAG_SLOP)
-    return;
-
-  //from here it is a drag: claiming the press takes it from the look's button, which then never clicks
-  if (!self->color_looks_dragged) {
-    self->color_looks_dragged = TRUE;
-    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-  }
-  adw_animation_reset(self->color_looks_glide);
-  gtk_adjustment_set_value(gtk_scrolled_window_get_hadjustment(self->color_looks_scroller),
-                           self->color_looks_drag_from - offset_x);
 }
 
 static void
@@ -795,19 +698,14 @@ waytator_window_color_build_header(WaytatorWindow *self)
 
   //its key in the corner like a tool's, see waytator_window_update_tool_shortcut_hints
   {
-    GtkWidget *overlay = gtk_overlay_new();
+    GtkWidget *overlay = waytator_key_hint_wrap(gtk_image_new_from_icon_name("waytator-color-compare-symbolic"),
+                                                &self->color_compare_hint);
 
     self->color_compare_button = waytator_window_color_icon_button(NULL, "Hold to compare with the original", NULL);
     //24 px in the middle of the button, as a tool's icon is, so the key sits in the same place as theirs
     gtk_widget_set_size_request(overlay, 24, 24);
     gtk_widget_set_halign(overlay, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(overlay, GTK_ALIGN_CENTER);
-    gtk_overlay_set_child(GTK_OVERLAY(overlay), gtk_image_new_from_icon_name("waytator-color-compare-symbolic"));
-    self->color_compare_hint = waytator_key_hint_new();
-    gtk_widget_set_halign(self->color_compare_hint, GTK_ALIGN_END);
-    gtk_widget_set_valign(self->color_compare_hint, GTK_ALIGN_END);
-    gtk_widget_set_can_target(self->color_compare_hint, FALSE);
-    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), self->color_compare_hint);
     gtk_button_set_child(GTK_BUTTON(self->color_compare_button), overlay);
   }
   waytator_window_color_hold_to_compare(self, self->color_compare_button);
@@ -855,8 +753,7 @@ waytator_window_color_build_looks(WaytatorWindow *self)
   GtkWidget *scroller = gtk_scrolled_window_new();
   GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
-  GtkGesture *drag = gtk_gesture_drag_new();
-  GtkAdjustment *adjustment;
+  GtkAdjustment *adjustment = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(scroller));
 
   gtk_widget_add_css_class(row, "color-looks");
   for (int look = 0; look < WAYTATOR_COLOR_N_LOOKS; look++) {
@@ -885,10 +782,11 @@ waytator_window_color_build_looks(WaytatorWindow *self)
   gtk_event_controller_set_propagation_phase(scroll, GTK_PHASE_CAPTURE);
   g_signal_connect(scroll, "scroll", G_CALLBACK(waytator_window_color_looks_scroll), self);
   gtk_widget_add_controller(scroller, scroll);
-  gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), GTK_PHASE_CAPTURE);
-  g_signal_connect(drag, "drag-begin", G_CALLBACK(waytator_window_color_looks_drag_begin), self);
-  g_signal_connect(drag, "drag-update", G_CALLBACK(waytator_window_color_looks_drag_update), self);
-  gtk_widget_add_controller(scroller, GTK_EVENT_CONTROLLER(drag));
+  self->color_looks_glide = adw_timed_animation_new(overlay, 0.0, 0.0, 250,
+                                                    adw_property_animation_target_new(G_OBJECT(adjustment), "value"));
+  adw_timed_animation_set_easing(ADW_TIMED_ANIMATION(self->color_looks_glide), ADW_EASE_OUT_CUBIC);
+  waytator_drag_scroll_new(GTK_SCROLLED_WINDOW(scroller), self->color_looks_glide);
+  g_signal_connect(scroller, "map", G_CALLBACK(waytator_window_color_looks_shown), self);
   self->color_looks_scroller = GTK_SCROLLED_WINDOW(scroller);
   gtk_overlay_set_child(GTK_OVERLAY(overlay), scroller);
 
@@ -910,12 +808,8 @@ waytator_window_color_build_looks(WaytatorWindow *self)
       self->color_looks_forward = edge;
   }
 
-  adjustment = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(scroller));
   g_signal_connect(adjustment, "value-changed", G_CALLBACK(waytator_window_color_looks_moved), self);
   g_signal_connect(adjustment, "changed", G_CALLBACK(waytator_window_color_looks_moved), self);
-  self->color_looks_glide = adw_timed_animation_new(overlay, 0.0, 0.0, 250,
-                                                    adw_property_animation_target_new(G_OBJECT(adjustment), "value"));
-  adw_timed_animation_set_easing(ADW_TIMED_ANIMATION(self->color_looks_glide), ADW_EASE_OUT_CUBIC);
   return overlay;
 }
 
@@ -984,7 +878,6 @@ waytator_window_setup_color(WaytatorWindow *self)
 
   self->color_ruler = waytator_color_ruler_new();
   g_signal_connect(self->color_ruler, "value-changed", G_CALLBACK(waytator_window_color_ruler_changed), self);
-  g_signal_connect(self->color_ruler, "reset", G_CALLBACK(waytator_window_color_ruler_reset), self);
   self->color_ruler_revealer = GTK_REVEALER(gtk_revealer_new());
   gtk_revealer_set_transition_type(self->color_ruler_revealer, GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
   gtk_revealer_set_transition_duration(self->color_ruler_revealer, WAYTATOR_COLOR_MORPH);
@@ -1006,5 +899,4 @@ waytator_window_setup_color(WaytatorWindow *self)
   waytator_window_color_hold_to_compare(self, GTK_WIDGET(self->drawing_area));
 
   waytator_window_color_sync(self);
-  waytator_window_update_tool_shortcut_hints(self);
 }

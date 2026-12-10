@@ -132,7 +132,9 @@ button.toggle.overlay-button:checked:hover {
 .overlay-action-group button,
 .app-chrome-group button,
 .zoom-group button,
-.settings-group menubutton > button {
+.settings-group menubutton > button,
+.settings-group .color-header > button,
+.settings-group button.palette-swatch {
   min-width: 32px;
   min-height: 32px;
   padding: 0;
@@ -172,7 +174,9 @@ button.toggle.overlay-button:checked:hover {
 .overlay-action-group button:hover,
 .app-chrome-group button:hover,
 .zoom-group button:hover,
-.settings-group menubutton > button:hover {
+.settings-group menubutton > button:hover,
+.settings-group .color-header > button.flat:hover,
+.settings-group button.palette-swatch:hover {
   background: alpha(white, 0.08);
 }
 
@@ -900,18 +904,6 @@ colorruler {
   background: @waytator_picked;
 }
 
-.color-header > button {
-  min-width: 32px;
-  min-height: 32px;
-  padding: 0;
-  border-radius: 10px;
-  color: white;
-}
-
-.color-header > button.flat:hover {
-  background: alpha(white, 0.08);
-}
-
 .color-header > button:disabled {
   opacity: 0.3;
 }
@@ -937,10 +929,6 @@ colorruler:focus-visible {
   outline: 2px solid alpha(white, 0.25);
   outline-offset: -2px;
   border-radius: 10px;
-}
-
-.color-dials {
-  padding: 0;
 }
 
 .color-dials > separator {
@@ -1022,10 +1010,6 @@ button.color-looks-edge image {
   -gtk-icon-size: 12px;
 }
 
-.color-effects {
-  padding: 0;
-}
-
 .color-effects > button.color-effect {
   min-height: 56px;
   padding: 0 4px;
@@ -1071,21 +1055,6 @@ button.color-looks-edge image {
 
 /* the stroke's pinned colors: a circle each with its key in the corner like a tool, the chevron that shows them all,
    and the rainbow circle for any other color */
-.palette > fadebin button.palette-swatch,
-.palette > button.palette-swatch {
-  min-width: 32px;
-  min-height: 32px;
-  padding: 0;
-  border-radius: 10px;
-  color: white;
-  background: transparent;
-  box-shadow: none;
-}
-
-.palette button.palette-swatch:hover {
-  background: alpha(white, 0.08);
-}
-
 .palette button.palette-swatch .tool-shortcut-hint {
   margin: 0 1px 0 0;
 }

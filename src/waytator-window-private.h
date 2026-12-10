@@ -13,6 +13,20 @@
 #include "waytator-video-copy.h"
 #include "waytator-window.h"
 
+//a shortcut on the right mouse button, as the settings file keeps it
+#define WAYTATOR_SHORTCUT_RIGHT_CLICK "right-click"
+
+static inline void
+waytator_widget_set_class(GtkWidget  *widget,
+                          const char *name,
+                          gboolean    set)
+{
+  if (set)
+    gtk_widget_add_css_class(widget, name);
+  else
+    gtk_widget_remove_css_class(widget, name);
+}
+
 //how far the floating controls have folded to fit the window, see waytator-chrome-layout.c
 typedef enum {
   WAYTATOR_ZOOM_FULL,
@@ -168,7 +182,6 @@ struct _WaytatorWindow {
   GtkWidget *settings_group;
   //the stroke's pinned colors on the toolbar, see waytator-window-palette.c: at most four, or all of them once the
   //chevron after them is clicked, on a rail when the window has no room for them all
-  GtkWidget *tool_options;
   GtkWidget *palette_box;
   GtkWidget *palette_fade;
   GtkScrolledWindow *palette_rail;
@@ -187,11 +200,9 @@ struct _WaytatorWindow {
   double palette_width_to;
   AdwAnimation *palette_width_glide;
   AdwAnimation *palette_scroll_glide;
-  //the whole circle the rail is gliding to put first, -1 while it isn't gliding
+  //the whole circle the rail is gliding to put first, while it is
   int palette_first;
   double palette_wheel_rest;
-  double palette_drag_from;
-  gboolean palette_dragged;
   GtkColorDialogButton *fill_color_button;
   GtkRevealer *size_drawer;
   GtkScale *width_scale;
@@ -259,11 +270,7 @@ struct _WaytatorWindow {
   //a small copy of the image for the looks' pictures, and the edit they were last made for
   cairo_surface_t *color_thumb;
   WaytatorColorEdit color_thumbs_edit;
-  gboolean color_thumbs_ready;
   guint color_thumbs_id;
-  //a drag over the looks moves them once it has gone far enough to not be a click
-  double color_looks_drag_from;
-  gboolean color_looks_dragged;
   WaytatorStroke *current_stroke;
   //what the select tool has picked. it lives in the document's list, so it is dropped whenever that is swapped
   WaytatorStroke *selected_stroke;
@@ -447,6 +454,8 @@ void waytator_window_queue_chrome_layout(WaytatorWindow *self);
 void waytator_window_update_chrome_layout(WaytatorWindow *self);
 void waytator_window_flash_zoom_readout(WaytatorWindow *self);
 void waytator_window_update_history_buttons(WaytatorWindow *self);
+//something to redo, which the Color tool's sliders off 0 leave nothing of, as any new change does
+gboolean waytator_window_can_redo(WaytatorWindow *self);
 void waytator_window_clear_history(WaytatorWindow *self);
 void waytator_window_record_undo_step(WaytatorWindow *self);
 void waytator_window_maybe_auto_copy_latest_change(WaytatorWindow *self);
@@ -481,10 +490,19 @@ void waytator_window_palette_rebuild(WaytatorWindow *self);
 void waytator_window_palette_sync(WaytatorWindow *self);
 //as many circles as fit beside the rest, see waytator-chrome-layout.c. TRUE when the width changed
 gboolean waytator_window_palette_fit(WaytatorWindow *self);
-//the tool in use draws with this color from now on
+//the tools the pinned colors are for
+gboolean waytator_tool_has_stroke_color(WaytatorTool tool);
+//one color for the tools sharing it, and one fill, after a remembered tool brought back one each
 void waytator_window_share_tool_colors(WaytatorWindow *self);
+//the tool in use draws with this color from now on
 void waytator_window_set_stroke_color(WaytatorWindow *self,
                                       const GdkRGBA  *color);
+//the same as the settings file writes them, eight bits a channel, alpha left out: the built-in colors aren't whole
+//steps of it
+gboolean waytator_window_same_color(const GdkRGBA *left,
+                                    const GdkRGBA *right);
+//after a pinned color was added or taken away: saved, and the toolbar and every window show it
+void waytator_window_palette_count_changed(WaytatorWindow *self);
 //a pinned color changed: the tools drawing with it follow, the toolbar and Preferences show it, and it is saved
 void waytator_window_change_pinned_color(WaytatorWindow *self,
                                          guint           index,
