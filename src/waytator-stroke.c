@@ -408,8 +408,10 @@ waytator_pressure_hull(const WaytatorPoint *from,
   return hull;
 }
 
-//the tangents and chords make a quad, the centre that lies outside it is added so the hull reaches both centres.
-//around each centre it then covers a whole sector of its disc, see waytator_pressure_add_joint
+//both tangents and both centres, so around each centre the hull covers exactly a sector of its disc and shares its
+//edges with the wedges there, see waytator_pressure_add_joint. the centres are corners even where the chord between
+//the tangents' ends would cover them: cairo rounds corners to 1/256 px, so a chord passing right by a centre, as it
+//does when the width stays the same, can end up short of it and leave a seam
 static void
 waytator_pressure_add_hull(cairo_t                    *cr,
                            const WaytatorPressureHull *hull,
@@ -418,36 +420,16 @@ waytator_pressure_add_hull(cairo_t                    *cr,
                            const WaytatorPoint        *to,
                            double                      to_radius)
 {
-  double corners[6][2];
-  int n_corners = 0;
-  double area = 0.0;
+  const double left = hull->base - hull->spread;
+  const double right = hull->base + hull->spread;
 
-  corners[n_corners][0] = from->x + from_radius * cos(hull->base + hull->spread);
-  corners[n_corners++][1] = from->y + from_radius * sin(hull->base + hull->spread);
-  corners[n_corners][0] = to->x + to_radius * cos(hull->base + hull->spread);
-  corners[n_corners++][1] = to->y + to_radius * sin(hull->base + hull->spread);
-  if (hull->spread > G_PI / 2.0) {
-    corners[n_corners][0] = to->x;
-    corners[n_corners++][1] = to->y;
-  }
-  corners[n_corners][0] = to->x + to_radius * cos(hull->base - hull->spread);
-  corners[n_corners++][1] = to->y + to_radius * sin(hull->base - hull->spread);
-  corners[n_corners][0] = from->x + from_radius * cos(hull->base - hull->spread);
-  corners[n_corners++][1] = from->y + from_radius * sin(hull->base - hull->spread);
-  if (hull->spread < G_PI / 2.0) {
-    corners[n_corners][0] = from->x;
-    corners[n_corners++][1] = from->y;
-  }
-
-  for (int i = 0; i < n_corners; i++)
-    area += corners[i][0] * corners[(i + 1) % n_corners][1] - corners[(i + 1) % n_corners][0] * corners[i][1];
-
-  cairo_new_sub_path(cr);
-  for (int i = 0; i < n_corners; i++) {
-    const int corner = area >= 0.0 ? i : n_corners - 1 - i;
-
-    cairo_line_to(cr, corners[corner][0], corners[corner][1]);
-  }
+  //in this order it winds with a positive area, like the discs
+  cairo_move_to(cr, from->x, from->y);
+  cairo_line_to(cr, from->x + from_radius * cos(left), from->y + from_radius * sin(left));
+  cairo_line_to(cr, to->x + to_radius * cos(left), to->y + to_radius * sin(left));
+  cairo_line_to(cr, to->x, to->y);
+  cairo_line_to(cr, to->x + to_radius * cos(right), to->y + to_radius * sin(right));
+  cairo_line_to(cr, from->x + from_radius * cos(right), from->y + from_radius * sin(right));
   cairo_close_path(cr);
 }
 
