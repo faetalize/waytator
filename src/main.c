@@ -2,6 +2,8 @@
 #define _DEFAULT_SOURCE
 
 #include <adwaita.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <gio/gunixinputstream.h>
 #include <stdarg.h>
 #include <sys/stat.h>
@@ -26,6 +28,8 @@
 
 //what a launch tells the command it hands over: whether its stderr is a terminal someone is reading
 #define APP_STDERR_TERMINAL_KEY "waytator-stderr-terminal"
+//and which process it is, so that --stdout can write to the stdout of the launch and not of the one handling it
+#define APP_LAUNCH_PID_KEY "waytator-launch-pid"
 
 //a pipe or a file redirected in, not a terminal and not /dev/null
 static gboolean
@@ -86,6 +90,7 @@ app_add_platform_data(GApplication    *app,
     app_parent_add_platform_data(app, builder);
 
   g_variant_builder_add(builder, "{sv}", APP_STDERR_TERMINAL_KEY, g_variant_new_boolean(app_stderr_is_watched()));
+  g_variant_builder_add(builder, "{sv}", APP_LAUNCH_PID_KEY, g_variant_new_uint32((guint32) getpid()));
 }
 
 static void
@@ -112,6 +117,43 @@ app_command_line_has_terminal(GApplicationCommandLine *command_line)
   if (data != NULL)
     g_variant_lookup(data, APP_STDERR_TERMINAL_KEY, "b", &terminal);
   return terminal;
+}
+
+//the stdout of the launch that sent this command, which may be another process than this one. a pipe or a file is opened again through /proc, a terminal or anything that cannot be opened is refused. -1 with the reason printed
+static int
+app_open_launch_stdout(GApplicationCommandLine *command_line)
+{
+  g_autoptr(GVariant) data = NULL;
+  g_autofree char *path = NULL;
+  guint32 pid = (guint32) getpid();
+  int fd;
+
+  if (g_application_command_line_get_is_remote(command_line)) {
+    data = g_application_command_line_get_platform_data(command_line);
+    if (data == NULL || !g_variant_lookup(data, APP_LAUNCH_PID_KEY, "u", &pid)) {
+      g_application_command_line_printerr(command_line,
+                                          "--stdout needs the launch to say where its stdout is, "
+                                          "which a waytator this old cannot. Quit it and try again\n");
+      return -1;
+    }
+  }
+
+  path = g_strdup_printf("/proc/%u/fd/%d", pid, STDOUT_FILENO);
+  fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+  if (fd < 0) {
+    g_application_command_line_printerr(command_line, "Could not reach the stdout of this command: %s\n",
+                                        g_strerror(errno));
+    return -1;
+  }
+
+  if (isatty(fd)) {
+    close(fd);
+    g_application_command_line_printerr(command_line,
+                                        "--stdout writes a PNG image, pipe it into a program or redirect it to a file\n");
+    return -1;
+  }
+
+  return fd;
 }
 
 //a command started from a compositor keybind has nowhere to show stderr, so the mistake also comes up as a
@@ -281,6 +323,10 @@ app_open(GApplication  *app,
   "                                          one. Exits with 1 if none is\n" \
   "  --screen NAME                           With --screenshot or --record: use this\n" \
   "                                          screen, e.g. DP-1. Doesn't support GNOME\n" \
+  "  --stdout                                With --screenshot: write the screenshot to\n" \
+  "                                          stdout as a PNG instead of opening the\n" \
+  "                                          editor. Cannot be used with --notify or\n" \
+  "                                          --save-path or in recording mode\n" \
   "  --notify                                Use with --screenshot or --record. Shows\n" \
   "                                          a notification after the capture that\n" \
   "                                          lets you edit it, instead of opening the\n" \
@@ -647,6 +693,7 @@ app_command_line(GApplication            *app,
   gboolean screenshot = FALSE;
   gboolean record = FALSE;
   gboolean notify = FALSE;
+  gboolean to_stdout = FALSE;
   WaytatorCaptureMode capture_mode = WAYTATOR_CAPTURE_AREA;
   const char *capture_screen = NULL;
   //the mode as it was written, when it was
@@ -788,6 +835,11 @@ app_command_line(GApplication            *app,
       continue;
     }
 
+    if (g_strcmp0(arguments[i], "--stdout") == 0) {
+      to_stdout = TRUE;
+      continue;
+    }
+
     if (g_strcmp0(arguments[i], "--delay") == 0) {
       if (i + 1 >= argc) {
         app_command_line_fail(app, command_line,
@@ -877,6 +929,24 @@ app_command_line(GApplication            *app,
     }
   }
 
+  if (to_stdout) {
+    const char *conflict = notify ? "--notify" : save_arg != NULL ? "--save-path" : NULL;
+
+    if (conflict != NULL) {
+      app_command_line_fail(app, command_line, "--stdout cannot be used with %s", conflict);
+      status = 1;
+      goto done;
+    }
+
+    if (!screenshot) {
+      app_command_line_fail(app, command_line,
+                            record ? "--stdout only works with --screenshot, not --record"
+                                   : "--stdout only works with --screenshot");
+      status = 1;
+      goto done;
+    }
+  }
+
   if (screenshot && record) {
     app_command_line_fail(app, command_line,
                           "--screenshot and --record cannot be used together");
@@ -955,6 +1025,33 @@ app_command_line(GApplication            *app,
     app_command_line_fail(app, command_line,
                           "--notify only works with --screenshot or --record");
     status = 1;
+    goto done;
+  }
+
+  //the image goes to the stdout of the launch and nowhere else, so no folder, clipboard, notification or editor
+  if (to_stdout) {
+    int out_fd;
+
+    //gnome's screenshot tool saves and copies what it takes by itself, which is what --stdout is for avoiding
+    if (waytator_capture_uses_gnome_ui()) {
+      app_command_line_fail(app, command_line, "--stdout doesn't support gnome");
+      status = 1;
+      goto done;
+    }
+
+    if (waytator_window_capture_busy(GTK_APPLICATION(app))) {
+      app_command_line_fail(app, command_line, "Another capture is still going on");
+      status = 1;
+      goto done;
+    }
+
+    out_fd = app_open_launch_stdout(command_line);
+    if (out_fd < 0) {
+      status = 1;
+      goto done;
+    }
+
+    waytator_screenshot_capture_to_fd(app, capture_mode, capture_screen, delay_seconds, out_fd, command_line);
     goto done;
   }
 
