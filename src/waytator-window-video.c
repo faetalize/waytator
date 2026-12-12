@@ -7,6 +7,7 @@
 
 #include "waytator-choice-list.h"
 #include "waytator-clipboard.h"
+#include "waytator-recording.h"
 #include "waytator-video-cache.h"
 #include "waytator-video-copy.h"
 #include "waytator-video-editor.h"
@@ -148,11 +149,16 @@ gboolean
 waytator_window_open_video(WaytatorWindow *self,
                            GFile          *file)
 {
+  g_autofree char *path = g_file_get_path(file);
+
   waytator_video_editor_open_async(WAYTATOR_VIDEO_EDITOR(self->video_editor),
                                    file,
                                    NULL,
                                    waytator_window_video_opened,
                                    g_object_ref(self));
+  //a recording that was not saved or copied goes with the video, until user saves or copies it's file path
+  if (path != NULL && waytator_recording_take_unsaved(path))
+    waytator_video_editor_set_discard_file(WAYTATOR_VIDEO_EDITOR(self->video_editor), TRUE);
   waytator_window_sync_state(self);
   return TRUE;
 }
@@ -779,11 +785,31 @@ waytator_window_video_save(WaytatorWindow          *self,
   if (waytator_video_editor_get_edit(editor) == NULL || waytator_video_editor_is_exporting(editor))
     return;
 
+  //Copy of a recording that was not saved copies the recording itself, where it is in the recordings folder, and that keeps it. with edits it still makes a copy of its own in the cache, which leaves the recording unsaved
+  if (!plan.ask && waytator_video_editor_get_discard_file(editor)
+      && !waytator_video_editor_has_unsaved_changes(editor)
+      && waytator_video_editor_get_file(editor) != NULL) {
+    waytator_video_editor_set_discard_file(editor, FALSE);
+    waytator_window_video_copy_again(self, waytator_video_editor_get_file(editor), &plan);
+    waytator_window_update_video_save_menu(self);
+    return;
+  }
+
   //Copy goes straight through its own profile, it needs a file of its own
   if (!plan.ask) {
     waytator_window_video_start(self,
                                 waytator_window_video_default_profile(self, profiles),
                                 NULL, &plan, NULL);
+    return;
+  }
+
+  //a recording that was not saved is already in the recordings folder, so the first save only keeps it. from then on saving asks for a copy or a replacement
+  if (waytator_video_editor_get_discard_file(editor)) {
+    waytator_video_editor_set_discard_file(editor, FALSE);
+    waytator_window_begin_save_feedback(self);
+    self->save_in_progress = FALSE;
+    waytator_window_finish_save_feedback(self);
+    waytator_window_update_video_save_menu(self);
     return;
   }
 
@@ -816,7 +842,9 @@ waytator_window_video_save(WaytatorWindow          *self,
 void
 waytator_window_update_video_save_menu(WaytatorWindow *self)
 {
-  gtk_widget_set_tooltip_text(GTK_WIDGET(self->save_as_button), "Export");
+  gtk_widget_set_tooltip_text(GTK_WIDGET(self->save_as_button),
+                              waytator_video_editor_get_discard_file(WAYTATOR_VIDEO_EDITOR(self->video_editor))
+                              ? "Save" : "Export");
   gtk_widget_set_visible(GTK_WIDGET(self->save_as_button), self->folds.save);
   gtk_widget_set_visible(GTK_WIDGET(self->save_button), FALSE);
   if (self->save_menu_key == NULL || *self->save_menu_key != '\0') {
