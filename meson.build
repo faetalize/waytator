@@ -36,7 +36,10 @@ gio_unix_dep = dependency('gio-unix-2.0')
 #the recorder asks the gpu which of its buffers it can take, to tell the compositor which to send
 gbm_dep = dependency('gbm')
 egl_dep = dependency('egl')
-video_deps = [avformat_dep, avcodec_dep, avfilter_dep, avutil_dep, swscale_dep, swresample_dep, libdrm_dep, libva_dep, pipewire_dep, rubberband_dep, gio_unix_dep, gbm_dep, egl_dep]
+#draws those buffers into pictures for the encoders that can't take them, on the cpu and nvidia's
+opengl_dep = dependency('opengl')
+dl_dep = dependency('dl')
+video_deps = [avformat_dep, avcodec_dep, avfilter_dep, avutil_dep, swscale_dep, swresample_dep, libdrm_dep, libva_dep, pipewire_dep, rubberband_dep, gio_unix_dep, gbm_dep, egl_dep, opengl_dep, dl_dep]
 cc = meson.get_compiler('c')
 m_dep = cc.find_library('m', required: false)
 

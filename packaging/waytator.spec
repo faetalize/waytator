@@ -34,6 +34,7 @@ BuildRequires:  pkgconfig(libpipewire-0.3) >= 0.3.50
 BuildRequires:  pkgconfig(rubberband) >= 3.0
 BuildRequires:  pkgconfig(gbm)
 BuildRequires:  pkgconfig(egl)
+BuildRequires:  pkgconfig(opengl)
 #the tests that use a session bus start their own
 BuildRequires:  dbus-daemon
 

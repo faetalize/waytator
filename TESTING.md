@@ -42,6 +42,7 @@ run a private copy of the real service. Either way, it belongs to the test alone
 | PipeWire | A `pipewire` daemon of the test's own in a temporary runtime directory, with a test producer sending real frames, DMA-BUFs included | `tests/record-test-pipewire.c` |
 | Sound devices | A private PipeWire and WirePlumber with every hardware device switched off, plus null sinks and sources | `tests/test-record-audio.c` |
 | Videos to open | Made by the test with FFmpeg, then decoded and checked | `tests/test-video-export.c` |
+| An NVIDIA GPU | A `libcuda` and `libnvidia-encode` of the tests' own, which FFmpeg loads as if they were NVIDIA's. Needs `ffnvcodec-headers` to build, or the tests for it are left out | `tests/fake-nvidia/fake-nvidia.c` |
 
 A stand-in is only as right as what it assumes about the real thing. Say in a comment what the model assumes, such as "the compositor puts the bar where it was asked at the start of every frame". We need to keep track of this.
 
@@ -140,6 +141,7 @@ Before a release, try what only a real desktop has:
 - the portal's own dialog, and whether it remembers a screen
 - recording with real sound, including keeping it in time with the picture
 - GPU buffers from the real compositor
+- recording and exporting on a real NVIDIA GPU, which the stand-in driver only imitates
 - the recording bar and overlay on niri, and on GNOME where layer-shell is missing
 
 No pinned baseline stands in for every desktop. (TO BE DONE: make a checklist.)

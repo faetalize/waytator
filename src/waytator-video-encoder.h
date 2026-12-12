@@ -11,6 +11,12 @@ G_BEGIN_DECLS
 //here works with va-api. decoding opens its device the same way
 AVBufferRef *waytator_video_encoder_open_device(void);
 
+//the file that shows nvidia's driver is loaded, for a test that brings a driver of its own. path is kept
+void waytator_video_encoder_set_nvidia_driver(const char *path);
+
+//the pixel format of pictures on device, AV_PIX_FMT_NONE for NULL
+enum AVPixelFormat waytator_video_encoder_device_format(AVBufferRef *device);
+
 //a pool of pool_size pictures on the gpu of device, holding sw_format pixels, for an encoder or a filter to
 //fill. NULL when the gpu can't hold them
 AVBufferRef *waytator_video_encoder_new_frames(AVBufferRef       *device,
@@ -30,7 +36,7 @@ typedef enum {
 //the encoder a video is made with
 typedef struct {
   const AVCodec *codec;
-  //the gpu it encodes on, NULL for an encoder on the cpu
+  //the gpu it encodes on, NULL for an encoder on the cpu. a va-api device, or a cuda one for NVENC
   AVBufferRef *device;
 } WaytatorVideoEncoderChoice;
 
@@ -50,8 +56,10 @@ const char *waytator_video_encoder_find_software(WaytatorVideoCodec codec,
                                                  const char        *after,
                                                  gboolean         (*has_encoder)(const char *name));
 
-//for each encoder in names, whether the gpu really encodes with it, into works. opens the gpu and an encoder
-//for each, so it takes a while: call it from a worker thread
+//for each encoder in names, whether the gpu really encodes with it, into works. one whose format an encoder
+//before it already makes isn't tried and counts as FALSE, as nothing would pick it and trying it can wake a
+//second gpu that sleeps. opens the gpu and an encoder for each, so it takes a while: call it from a worker
+//thread
 void waytator_video_encoder_probe_hardware(const char *const *names,
                                            gboolean          *works);
 
@@ -95,8 +103,8 @@ void waytator_video_encoder_choice_clear(WaytatorVideoEncoderChoice *choice);
 
 //sets how good and how fast on an encoder that has its codec, size, pixel format and frame rate but isn't
 //open yet: a full picture every keyframe_seconds, quality from 0 to 100 as a profile has it, and the
-//presets for speed. a quality below 0 leaves it out, for a caller that aims for a size with a bit rate
-//instead
+//presets for speed. a quality below 0 leaves it out, for a caller that aims for a size with the bit rate it
+//set instead
 void waytator_video_encoder_configure(AVCodecContext          *encoder,
                                       int                      quality,
                                       double                   keyframe_seconds,

@@ -193,6 +193,7 @@ test_record_writer = executable(
   'test-record-writer',
   'test-record-writer.c',
   files(
+    '../src/waytator-record-draw.c',
     '../src/waytator-record-writer.c',
     '../src/waytator-video-cache.c',
     '../src/waytator-video-encoder.c',
@@ -201,6 +202,48 @@ test_record_writer = executable(
   dependencies: [gio_unix_dep, m_dep, video_deps],
 )
 test('record-writer', test_record_writer, timeout: 300)
+#pictures in dma-bufs for the encoder on the cpu where va-api can't read them, with no more OpenGL than the
+#oldest gpus that can draw them have
+test(
+  'record-writer-no-vaapi',
+  test_record_writer,
+  args: ['--no-vaapi'],
+  env: {'MESA_GL_VERSION_OVERRIDE': '3.0', 'MESA_GLSL_VERSION_OVERRIDE': '130'},
+  timeout: 300,
+)
+
+#the same on a stand-in for nvidia's driver, which takes nvidia's headers to make
+ffnvcodec_dep = dependency('ffnvcodec', required: false)
+if ffnvcodec_dep.found()
+  subdir('fake-nvidia')
+  #the tests load the stand-in rather than link it, so meson has to be told to build it first
+  test(
+    'record-writer-nvidia',
+    test_record_writer,
+    args: ['--nvidia'],
+    env: fake_nvidia_env,
+    depends: fake_nvidia,
+    timeout: 300,
+  )
+  #cuda that won't share pictures with OpenGL, as when they are on different gpus
+  test(
+    'record-writer-nvidia-unshared',
+    test_record_writer,
+    args: ['--nvidia'],
+    env: fake_nvidia_unshared_env,
+    depends: fake_nvidia,
+    timeout: 300,
+  )
+  test('video-encoder-nvidia', test_video_encoder, args: ['--nvidia'], env: fake_nvidia_env, depends: fake_nvidia)
+  test(
+    'video-export-nvidia',
+    test_video_export,
+    args: ['--nvidia'],
+    env: fake_nvidia_env,
+    depends: fake_nvidia,
+    timeout: 300,
+  )
+endif
 
 #a PipeWire daemon of its own stands in for the compositor, sending pictures in memory and on the gpu
 test_record_stream = executable(
@@ -453,6 +496,7 @@ test_record_recorder = executable(
     '../src/waytator-record-portal.c',
     '../src/waytator-record-stream.c',
     '../src/waytator-file-name.c',
+    '../src/waytator-record-draw.c',
     '../src/waytator-record-writer.c',
     '../src/waytator-recorder.c',
     '../src/waytator-video-cache.c',

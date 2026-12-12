@@ -25,6 +25,7 @@ Build-Depends:
  libdrm-dev,
  libgbm-dev,
  libegl-dev,
+ libopengl-dev,
  libpipewire-0.3-dev,
  librubberband-dev (>= 3.0),
  dbus <!nocheck>,
