@@ -316,6 +316,29 @@ waytator_test_assert_exact(WaytatorStroke *stroke)
   cairo_surface_destroy(surface);
 }
 
+//random lines, from the test's seed so a failure can be run again with --seed
+static void
+waytator_test_random_lines(gboolean steady)
+{
+  for (int s = 0; s < 30; s++) {
+    WaytatorStroke *stroke = waytator_test_stroke_new(1.0);
+    const int n_points = g_test_rand_int_range(2, 16);
+    const double step = g_test_rand_double_range(1.0, 40.0);
+    const double pressure = steady ? g_test_rand_double_range(0.2, 1.0) : 0.0;
+    double x = g_test_rand_double_range(30.0, CANVAS_WIDTH - 30.0);
+    double y = g_test_rand_double_range(30.0, CANVAS_HEIGHT - 30.0);
+
+    for (int i = 0; i < n_points; i++) {
+      waytator_stroke_add_pressure_point(stroke, x, y, steady ? pressure : g_test_rand_double());
+      x = CLAMP(x + g_test_rand_double_range(-step, step), 12.0, CANVAS_WIDTH - 12.0);
+      y = CLAMP(y + g_test_rand_double_range(-step, step), 12.0, CANVAS_HEIGHT - 12.0);
+    }
+
+    waytator_test_assert_exact(stroke);
+    waytator_stroke_free(stroke);
+  }
+}
+
 static void
 test_shape_is_exact(void)
 {
@@ -348,23 +371,38 @@ test_shape_is_exact(void)
     waytator_stroke_free(stroke);
   }
 
-  //random lines, from the test's seed so a failure can be run again with --seed
-  for (int s = 0; s < 30; s++) {
-    WaytatorStroke *stroke = waytator_test_stroke_new(1.0);
-    const int n_points = g_test_rand_int_range(2, 16);
-    const double step = g_test_rand_double_range(1.0, 40.0);
-    double x = g_test_rand_double_range(30.0, CANVAS_WIDTH - 30.0);
-    double y = g_test_rand_double_range(30.0, CANVAS_HEIGHT - 30.0);
+  waytator_test_random_lines(FALSE);
+}
 
-    for (int i = 0; i < n_points; i++) {
-      waytator_stroke_add_pressure_point(stroke, x, y, g_test_rand_double());
-      x = CLAMP(x + g_test_rand_double_range(-step, step), 12.0, CANVAS_WIDTH - 12.0);
-      y = CLAMP(y + g_test_rand_double_range(-step, step), 12.0, CANVAS_HEIGHT - 12.0);
-    }
+//where the width barely changes along a segment, the ends of its hull pass right by the points, and cairo rounds
+//every corner to 1/256 px. an end landing short of its point would leave a seam between the hull and the wedges there
+static void
+test_steady_pressure_leaves_no_seam(void)
+{
+  const struct {
+    double x;
+    double y;
+    double pressure;
+  } shapes[][3] = {
+    //from seed R02S24fb96e8059127b7185414f51ca269e3 of the random lines above, nearly the same width at both ends
+    { { 129.44821054065355, 55.182115986855422, 0.58431755897283177 },
+      { 107.25159530193783, 44.975805984513627, 0.58394827903661384 },
+      { 126.36791886871995, 58.463263856452301, 0.43026868119188277 } },
+    //a pen pressed to its limit all the way
+    { { 28.9, 26.0, 1.0 }, { 51.6, 66.3, 1.0 }, { 129.1, 26.1, 1.0 } },
+  };
+
+  for (guint s = 0; s < G_N_ELEMENTS(shapes); s++) {
+    WaytatorStroke *stroke = waytator_test_stroke_new(1.0);
+
+    for (guint i = 0; i < G_N_ELEMENTS(shapes[s]); i++)
+      waytator_stroke_add_pressure_point(stroke, shapes[s][i].x, shapes[s][i].y, shapes[s][i].pressure);
 
     waytator_test_assert_exact(stroke);
     waytator_stroke_free(stroke);
   }
+
+  waytator_test_random_lines(TRUE);
 }
 
 //a stroke turned a quarter is drawn, erased and boxed where it now is, about the middle of its ink
@@ -523,6 +561,7 @@ main(int argc, char **argv)
   g_test_add_func("/stroke/pressing-in-place-widens", test_pressing_in_place_widens);
   g_test_add_func("/stroke/eraser-follows-pressure", test_eraser_follows_pressure);
   g_test_add_func("/stroke/shape-is-exact", test_shape_is_exact);
+  g_test_add_func("/stroke/steady-pressure-leaves-no-seam", test_steady_pressure_leaves_no_seam);
   g_test_add_func("/stroke/release-leaves-no-stub", test_release_leaves_no_stub);
   g_test_add_func("/stroke/mouse-release-ends-line", test_mouse_release_ends_line);
   g_test_add_func("/stroke/turned-stroke-stands-upright", test_turned_stroke_stands_upright);
