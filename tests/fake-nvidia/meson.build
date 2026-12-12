@@ -1,6 +1,7 @@
 #under the names FFmpeg looks for, in a folder of their own that only the tests for them look in
+fake_nvidia = []
 foreach name : ['cuda', 'nvidia-encode']
-  shared_library(
+  fake_nvidia += shared_library(
     name,
     'fake-nvidia.c',
     c_args: ['-D_GNU_SOURCE'],

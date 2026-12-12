@@ -209,16 +209,32 @@ test('record-writer-no-vaapi', test_record_writer, args: ['--no-vaapi'], timeout
 ffnvcodec_dep = dependency('ffnvcodec', required: false)
 if ffnvcodec_dep.found()
   subdir('fake-nvidia')
-  test('record-writer-nvidia', test_record_writer, args: ['--nvidia'], env: fake_nvidia_env, timeout: 300)
+  #the tests load the stand-in rather than link it, so meson has to be told to build it first
+  test(
+    'record-writer-nvidia',
+    test_record_writer,
+    args: ['--nvidia'],
+    env: fake_nvidia_env,
+    depends: fake_nvidia,
+    timeout: 300,
+  )
   #cuda that won't share pictures with OpenGL, as when they are on different gpus
   test(
     'record-writer-nvidia-unshared',
     test_record_writer,
     args: ['--nvidia'],
     env: fake_nvidia_unshared_env,
+    depends: fake_nvidia,
     timeout: 300,
   )
-  test('video-export-nvidia', test_video_export, args: ['--nvidia'], env: fake_nvidia_env, timeout: 300)
+  test(
+    'video-export-nvidia',
+    test_video_export,
+    args: ['--nvidia'],
+    env: fake_nvidia_env,
+    depends: fake_nvidia,
+    timeout: 300,
+  )
 endif
 
 #a PipeWire daemon of its own stands in for the compositor, sending pictures in memory and on the gpu
