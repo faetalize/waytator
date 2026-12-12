@@ -864,6 +864,7 @@ videotimeline > accent {
   color: alpha(white, 0.8);
 }
 
+<<<<<<< HEAD
 /* the Color tool's options: tabs and icon buttons, a ruler that slides in, and the tab's row */
 /* the same 4 px between the rows as between the effects, and the same 6 px all round the edge, the pill's own
    padding included */
@@ -1091,4 +1092,12 @@ preferencesgroup {
 preferencesgroup.flash {
   border-radius: 12px;
   box-shadow: 0 0 0 3px alpha(@accent_color, 0.55);
+}
+
+/* the action container have no padding of their own, its size is determined from the buttons */
+flowbox.actions-flow > flowboxchild {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
 }

@@ -42,14 +42,16 @@ typedef struct {
   WaytatorZoomFold zoom;
   gboolean save;
   gboolean keep_open;
+  //the Actions button beside Copy
+  gboolean actions;
   gboolean tight;
 } WaytatorChromeFolds;
 
 //natural widths of the bars for each way of folding them, -1 until measured
 typedef struct {
   //indexed by tight, open_menu, save and keep_open as bits
-  int start[16];
-  int end[16];
+  int start[32];
+  int end[32];
   int zoom[3];
   //the tools and the options above them, at the normal spacing
   int dock;
@@ -168,6 +170,13 @@ struct _WaytatorWindow {
   GtkImage *save_success_icon;
   GtkButton *copy_button;
   GtkButton *copy_keep_open_button;
+  GtkMenuButton *actions_button;
+  //custom buttons from actions.ini, WaytatorAction pointers
+  GPtrArray *actions;
+  gint64 actions_stamp;
+  guint actions_generation;
+  //keeps the size of the Actions popover in step with the window while it is open
+  guint actions_tick_id;
   GtkMenuButton *app_menu_button;
   GtkWindowControls *end_window_controls;
   GListModel *end_window_controls_children;
@@ -453,6 +462,15 @@ void waytator_window_update_copy_controls(WaytatorWindow *self);
 gboolean waytator_window_closes_on_copy(WaytatorWindow *self);
 void waytator_window_setup_chrome_layout(WaytatorWindow *self);
 void waytator_window_queue_chrome_layout(WaytatorWindow *self);
+//custom actions, waytator-window-actions.c
+void waytator_window_install_actions_action(GtkWidgetClass *widget_class);
+void waytator_window_setup_actions(WaytatorWindow *self);
+void waytator_window_refresh_actions(WaytatorWindow *self);
+void waytator_window_update_actions_button(WaytatorWindow *self);
+void waytator_window_append_actions_menu(WaytatorWindow *self, GMenu *menu);
+gboolean waytator_window_actions_handle_key(WaytatorWindow *self, guint keyval, GdkModifierType state);
+//whether a shortcut or a fixed key already has the accelerator
+gboolean waytator_window_accel_taken(WaytatorWindow *self, const char *accelerator);
 void waytator_window_update_chrome_layout(WaytatorWindow *self);
 void waytator_window_flash_zoom_readout(WaytatorWindow *self);
 void waytator_window_update_history_buttons(WaytatorWindow *self);
