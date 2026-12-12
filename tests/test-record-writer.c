@@ -37,6 +37,9 @@ static const char *test_program;
 static gboolean gpu_available;
 //records on the stand-in driver in fake-nvidia
 static gboolean nvidia;
+//what the pictures in dma-bufs are encoded on: the processor with --no-vaapi, which leaves it no va-api to read
+//them with either, as on an nvidia gpu without NVENC
+static WaytatorVideoEncoder drm_encoder = WAYTATOR_VIDEO_ENCODER_HARDWARE;
 static char *dropped_message;
 //where waytator keeps its notes of what it is writing, which a finished recording leaves empty
 static char *cache_home;
@@ -1094,10 +1097,6 @@ test_drm_gpu(void)
 static void
 test_drm_cpu(void)
 {
-  if (!gpu_available) {
-    g_test_skip("no VA-API device here");
-    return;
-  }
   check_drm_recording(WAYTATOR_VIDEO_ENCODER_SOFTWARE, "drm-cpu");
 }
 
@@ -1111,13 +1110,13 @@ test_drm_buffers_returned(void)
   Run run;
   gint n_held = 0;
 
-  if (!gpu_available || !drm_source_open(&source, WIDTH, HEIGHT)) {
+  if (!drm_source_open(&source, WIDTH, HEIGHT)) {
     g_test_skip("no dma-bufs from this gpu");
     remove_tree(folder);
     return;
   }
 
-  run_open(&run, folder, "returned", WAYTATOR_VIDEO_ENCODER_HARDWARE, FALSE);
+  run_open(&run, folder, "returned", drm_encoder, FALSE);
   for (int step = 0; step < 8; step++) {
     const gint64 deadline = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
 
@@ -1232,8 +1231,8 @@ test_crop_drm(void)
 {
   DrmSource source;
 
-  if (gpu_available && drm_source_open(&source, WIDTH, HEIGHT))
-    check_crop(WAYTATOR_VIDEO_ENCODER_HARDWARE, &source, "crop-drm");
+  if (drm_source_open(&source, WIDTH, HEIGHT))
+    check_crop(drm_encoder, &source, "crop-drm");
   else
     g_test_skip("no dma-bufs from this gpu");
   drm_source_clear(&source);
@@ -1251,13 +1250,13 @@ test_crop_drm_full_width(void)
   AVFrame *picture;
   AVFrame *rgb;
 
-  if (!gpu_available || !drm_source_open(&source, WIDTH, HEIGHT)) {
+  if (!drm_source_open(&source, WIDTH, HEIGHT)) {
     g_test_skip("no dma-bufs from this gpu");
     remove_tree(folder);
     return;
   }
 
-  run_setup(&run, folder, "crop-wide", WAYTATOR_VIDEO_ENCODER_HARDWARE, FALSE);
+  run_setup(&run, folder, "crop-wide", drm_encoder, FALSE);
   run.options.crop_y = 160;
   run.options.crop_width = WIDTH;
   run.options.crop_height = 200;
@@ -1362,11 +1361,10 @@ test_resize_drm(void)
 {
   DrmSource sources[3] = { 0 };
 
-  if (gpu_available
-      && drm_source_open(&sources[0], WIDTH, HEIGHT)
+  if (drm_source_open(&sources[0], WIDTH, HEIGHT)
       && drm_source_open(&sources[1], 320, HEIGHT)
       && drm_source_open(&sources[2], 1280, HEIGHT))
-    check_resize(WAYTATOR_VIDEO_ENCODER_HARDWARE, &sources[0], &sources[1], &sources[2], "resize-drm");
+    check_resize(drm_encoder, &sources[0], &sources[1], &sources[2], "resize-drm");
   else
     g_test_skip("no dma-bufs from this gpu");
   for (guint i = 0; i < G_N_ELEMENTS(sources); i++)
@@ -1383,13 +1381,13 @@ test_drm_then_memory(void)
   Run run;
   Recording recording;
 
-  if (!gpu_available || !drm_source_open(&source, WIDTH, HEIGHT)) {
+  if (!drm_source_open(&source, WIDTH, HEIGHT)) {
     g_test_skip("no dma-bufs from this gpu");
     remove_tree(folder);
     return;
   }
 
-  run_open(&run, folder, "then-memory", WAYTATOR_VIDEO_ENCODER_HARDWARE, FALSE);
+  run_open(&run, folder, "then-memory", drm_encoder, FALSE);
   waytator_record_writer_add_picture(run.writer, drm_source_picture(&source, 0), BASE);
   waytator_record_writer_add_picture(run.writer, make_moving_pattern(AV_PIX_FMT_BGR0, 1), BASE + 500000);
   run_finish(&run, 1000000);
@@ -1488,7 +1486,7 @@ test_drm_leaks(void)
   Run run;
   int before;
 
-  if (!gpu_available || !drm_source_open(&source, WIDTH, HEIGHT)) {
+  if (!drm_source_open(&source, WIDTH, HEIGHT)) {
     g_test_skip("no dma-bufs from this gpu");
     remove_tree(folder);
     return;
@@ -1498,7 +1496,7 @@ test_drm_leaks(void)
   for (int round = 0; round < 2; round++) {
     g_autofree char *name = g_strdup_printf("leaks-%d", round);
 
-    run_open(&run, folder, name, WAYTATOR_VIDEO_ENCODER_HARDWARE, TRUE);
+    run_open(&run, folder, name, drm_encoder, TRUE);
     if (round == 1)
       before = open_files();
     for (int step = 0; step < 300; step++) {
@@ -1855,12 +1853,20 @@ main(int    argc,
   g_setenv("XDG_CACHE_HOME", cache_home, TRUE);
 
   nvidia = fake_nvidia_wanted(&argc, &argv);
+  if (argc > 1 && g_str_equal(argv[1], "--no-vaapi")) {
+    drm_encoder = WAYTATOR_VIDEO_ENCODER_SOFTWARE;
+    argv[1] = argv[0];
+    argv++;
+    argc--;
+  }
   g_test_init(&argc, &argv, NULL);
   g_log_set_handler(NULL, G_LOG_LEVEL_DEBUG, catch_debug, NULL);
 
   open_dmabuf_device();
   if (nvidia)
     fake_nvidia_start(cache_home);
+  if (drm_encoder == WAYTATOR_VIDEO_ENCODER_SOFTWARE)
+    g_setenv("LIBVA_DRIVER_NAME", "none", TRUE);
 
   //a gpu that is there but can't encode is as good as none
   gpu_available = waytator_video_encoder_choose(WAYTATOR_VIDEO_CODEC_H264, WAYTATOR_VIDEO_ENCODER_HARDWARE,
@@ -1868,17 +1874,23 @@ main(int    argc,
                && choice.device != NULL;
   waytator_video_encoder_choice_clear(&choice);
 
-  g_test_add_func("/record-writer/memory-gpu", test_memory_gpu);
-  g_test_add_func("/record-writer/memory-formats", test_memory_formats);
-  g_test_add_func("/record-writer/drm-gpu", test_drm_gpu);
   g_test_add_func("/record-writer/drm-leaks", test_drm_leaks);
   g_test_add_func("/record-writer/drm-buffers-returned", test_drm_buffers_returned);
   g_test_add_func("/record-writer/drm-then-memory", test_drm_then_memory);
-  g_test_add_func("/record-writer/crop-gpu", test_crop_gpu);
   g_test_add_func("/record-writer/crop-drm", test_crop_drm);
   g_test_add_func("/record-writer/crop-drm-full-width", test_crop_drm_full_width);
-  g_test_add_func("/record-writer/resize-gpu", test_resize_gpu);
   g_test_add_func("/record-writer/resize-drm", test_resize_drm);
+  if (drm_encoder == WAYTATOR_VIDEO_ENCODER_SOFTWARE) {
+    g_test_add_func("/record-writer/drm-cpu", test_drm_cpu);
+    result = g_test_run();
+    remove_tree(cache_home);
+    return result;
+  }
+  g_test_add_func("/record-writer/drm-gpu", test_drm_gpu);
+  g_test_add_func("/record-writer/memory-gpu", test_memory_gpu);
+  g_test_add_func("/record-writer/memory-formats", test_memory_formats);
+  g_test_add_func("/record-writer/crop-gpu", test_crop_gpu);
+  g_test_add_func("/record-writer/resize-gpu", test_resize_gpu);
   //the rest is the same whichever gpu there is
   if (nvidia) {
     result = g_test_run();

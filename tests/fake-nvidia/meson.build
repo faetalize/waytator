@@ -12,3 +12,7 @@ endforeach
 
 fake_nvidia_env = environment()
 fake_nvidia_env.prepend('LD_LIBRARY_PATH', meson.current_build_dir())
+
+fake_nvidia_unshared_env = environment()
+fake_nvidia_unshared_env.prepend('LD_LIBRARY_PATH', meson.current_build_dir())
+fake_nvidia_unshared_env.set('WAYTATOR_FAKE_NVIDIA_UNSHARED', '1')

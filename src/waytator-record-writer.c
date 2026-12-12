@@ -19,7 +19,7 @@
 #include <stdio.h>
 #include <unistd.h>
 
-#include "waytator-record-nvidia.h"
+#include "waytator-record-draw.h"
 #include "waytator-video-cache.h"
 #include "waytator-video-encoder.h"
 
@@ -118,12 +118,12 @@ struct _WaytatorRecordWriter {
 
   //everything below belongs to the thread
   WaytatorVideoEncoderChoice choice;
-  AVBufferRef *import_device;
-  //the pictures NVENC takes, and what draws the compositor's into them. NULL with nvidia_tried when nothing
-  //can here
+  //the pictures NVENC takes
   AVBufferRef *nvidia_frames;
-  WaytatorRecordNvidia *nvidia;
-  gboolean nvidia_tried;
+  //makes pictures out of the compositor's buffers for the encoders that can't take those. NULL with draw_tried
+  //when nothing can here
+  WaytatorRecordDraw *draw;
+  gboolean draw_tried;
   gboolean chosen;
   //the size of the result
   int width;
@@ -939,24 +939,10 @@ waytator_record_writer_filter(WaytatorRecordWriter *writer,
   return TRUE;
 }
 
-//the device that pictures on the gpu are brought to. the encoder's, so that the frames the filters and the
-//encoder get are all on one device
-static AVBufferRef *
-waytator_record_writer_import_device(WaytatorRecordWriter *writer)
-{
-  if (writer->choice.device != NULL)
-    return writer->choice.device;
-
-  if (writer->import_device == NULL)
-    writer->import_device = waytator_video_encoder_open_device();
-  return writer->import_device;
-}
-
 static WaytatorRecordMap *
 waytator_record_writer_get_map(WaytatorRecordWriter *writer,
                                const AVFrame        *picture)
 {
-  AVBufferRef *device = waytator_record_writer_import_device(writer);
   WaytatorRecordMap *map;
 
   for (guint i = 0; i < writer->n_maps; i++) {
@@ -974,8 +960,8 @@ waytator_record_writer_get_map(WaytatorRecordWriter *writer,
   map = &writer->maps[writer->n_maps++];
   map->source = av_buffer_ref(picture->hw_frames_ctx);
   map->frames = NULL;
-  if (device != NULL
-      && av_hwframe_ctx_create_derived(&map->frames, AV_PIX_FMT_VAAPI, device, picture->hw_frames_ctx, 0) < 0)
+  if (av_hwframe_ctx_create_derived(&map->frames, AV_PIX_FMT_VAAPI, writer->choice.device,
+                                    picture->hw_frames_ctx, 0) < 0)
     map->frames = NULL;
   return map;
 }
@@ -1056,21 +1042,6 @@ waytator_record_writer_map(WaytatorRecordWriter *writer,
   return mapped;
 }
 
-//the same picture in memory, for an encoder on the cpu
-static AVFrame *
-waytator_record_writer_download(AVFrame *mapped)
-{
-  const AVHWFramesContext *frames = (const AVHWFramesContext *) mapped->hw_frames_ctx->data;
-  AVFrame *frame = av_frame_alloc();
-
-  frame->format = frames->sw_format;
-  frame->width = mapped->width;
-  frame->height = mapped->height;
-  if (av_hwframe_transfer_data(frame, mapped, 0) < 0 || av_frame_copy_props(frame, mapped) < 0)
-    av_frame_free(&frame);
-  return frame;
-}
-
 static WaytatorRecordUpload *
 waytator_record_writer_get_upload(WaytatorRecordWriter *writer,
                                   const AVFrame        *picture)
@@ -1147,20 +1118,6 @@ waytator_record_writer_prepare(WaytatorRecordWriter *writer,
         writer->rejected_func(picture, writer->user_data);
       return NULL;
     }
-
-    //an encoder on the cpu wants it in memory
-    if (writer->choice.device == NULL) {
-      AVFrame *downloaded = waytator_record_writer_download(frame);
-
-      av_frame_free(&frame);
-      frame = downloaded;
-      if (frame == NULL) {
-        waytator_record_writer_tell(writer, picture, "it can't be read back", 0);
-        if (writer->rejected_func != NULL)
-          writer->rejected_func(picture, writer->user_data);
-        return NULL;
-      }
-    }
   } else if (waytator_record_writer_supported(picture)) {
     //NVENC's pictures move to the gpu after the filters instead
     frame = writer->choice.device != NULL && !waytator_record_writer_on_nvidia(writer)
@@ -1190,10 +1147,27 @@ waytator_record_writer_prepare(WaytatorRecordWriter *writer,
   return frame;
 }
 
-//a picture on the gpu straight into writer->filtered for NVENC. FALSE when there is no way there
+//an empty picture in memory as the encoders on the cpu take it, NULL when there is no room
+static AVFrame *
+waytator_record_writer_new_memory_frame(WaytatorRecordWriter *writer)
+{
+  AVFrame *frame = av_frame_alloc();
+
+  frame->format = AV_PIX_FMT_YUV420P;
+  frame->width = writer->width;
+  frame->height = writer->height;
+  frame->colorspace = AVCOL_SPC_BT709;
+  frame->color_range = AVCOL_RANGE_MPEG;
+  if (av_frame_get_buffer(frame, 0) < 0)
+    av_frame_free(&frame);
+  return frame;
+}
+
+//a picture on the gpu straight into writer->filtered, for an encoder that doesn't take it as it is. FALSE when
+//there is no way there
 static gboolean
-waytator_record_writer_draw_nvidia(WaytatorRecordWriter *writer,
-                                   const AVFrame        *picture)
+waytator_record_writer_draw(WaytatorRecordWriter *writer,
+                            const AVFrame        *picture)
 {
   g_autoptr(GError) error = NULL;
   WaytatorRecordArea from;
@@ -1206,13 +1180,13 @@ waytator_record_writer_draw_nvidia(WaytatorRecordWriter *writer,
     return FALSE;
   }
 
-  if (!writer->nvidia_tried) {
-    writer->nvidia_tried = TRUE;
-    writer->nvidia = waytator_record_nvidia_new(writer->choice.device, picture, writer->width, writer->height, &error);
-    if (writer->nvidia == NULL)
-      g_debug("NVENC gets its pictures from memory: %s", error->message);
+  if (!writer->draw_tried) {
+    writer->draw_tried = TRUE;
+    writer->draw = waytator_record_draw_new(writer->choice.device, picture, writer->width, writer->height, &error);
+    if (writer->draw == NULL)
+      g_debug("OpenGL can't draw pictures on the gpu here: %s", error->message);
   }
-  if (writer->nvidia == NULL)
+  if (writer->draw == NULL)
     return FALSE;
 
   waytator_record_writer_region(&writer->options, picture, &from.x, &from.y, &from.width, &from.height);
@@ -1220,8 +1194,9 @@ waytator_record_writer_draw_nvidia(WaytatorRecordWriter *writer,
   to.x = ((writer->width - to.width) / 2) & ~1;
   to.y = ((writer->height - to.height) / 2) & ~1;
 
-  frame = waytator_record_writer_new_nvidia_frame(writer);
-  drawn = frame != NULL && waytator_record_nvidia_draw(writer->nvidia, picture, &from, frame, &to, &error);
+  frame = waytator_record_writer_on_nvidia(writer) ? waytator_record_writer_new_nvidia_frame(writer)
+                                                   : waytator_record_writer_new_memory_frame(writer);
+  drawn = frame != NULL && waytator_record_draw_picture(writer->draw, picture, &from, frame, &to, &error);
   if (drawn)
     av_frame_move_ref(writer->filtered, frame);
   else
@@ -1254,13 +1229,15 @@ waytator_record_writer_encode(WaytatorRecordWriter *writer,
                               gboolean             *shown,
                               GError              **error)
 {
+  const gboolean vaapi = waytator_video_encoder_device_format(writer->choice.device) == AV_PIX_FMT_VAAPI;
   AVFrame *prepared = NULL;
   gint64 pts;
   gboolean ok;
 
   *shown = FALSE;
-  if (picture->format == AV_PIX_FMT_DRM_PRIME && waytator_record_writer_on_nvidia(writer)) {
-    if (!waytator_record_writer_draw_nvidia(writer, picture)) {
+  //va-api takes the compositor's buffers as they are for its own encoder, and its filters work on them
+  if (picture->format == AV_PIX_FMT_DRM_PRIME && !vaapi) {
+    if (!waytator_record_writer_draw(writer, picture)) {
       if (writer->rejected_func != NULL)
         writer->rejected_func(picture, writer->user_data);
       return TRUE;
@@ -1628,7 +1605,7 @@ waytator_record_writer_thread(gpointer data)
   g_mutex_unlock(&writer->lock);
 
   //its OpenGL context is this thread's
-  g_clear_pointer(&writer->nvidia, waytator_record_nvidia_free);
+  g_clear_pointer(&writer->draw, waytator_record_draw_free);
   return NULL;
 }
 
@@ -1848,7 +1825,6 @@ waytator_record_writer_free(WaytatorRecordWriter *writer)
 
   waytator_record_writer_clear_graphs(writer);
   waytator_record_writer_clear_maps(writer);
-  av_buffer_unref(&writer->import_device);
   av_buffer_unref(&writer->nvidia_frames);
   waytator_video_encoder_choice_clear(&writer->choice);
   avcodec_free_context(&writer->video_encoder);

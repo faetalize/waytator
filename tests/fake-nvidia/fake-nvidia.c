@@ -5,7 +5,8 @@
 //- an encoder takes NV12 pictures of 145 by 49 and up, and makes H.264 only. libx264 makes it here
 //- a forced keyframe is an idr picture only when one was asked for, like the real one
 //- a texture can be shared when its OpenGL context is current, and read only while it is mapped. the pixels are
-//  whatever the OpenGL here drew, on any gpu
+//  whatever the OpenGL here drew, on any gpu. with WAYTATOR_FAKE_NVIDIA_UNSHARED set none can be, which is what
+//  the real one says to a context on another gpu
 //the encoders that are opened and the pictures they get are written down, one per line, in the file named by
 //WAYTATOR_FAKE_NVIDIA_LOG
 #include <GL/gl.h>
@@ -210,6 +211,8 @@ CUDA(cuMemFreeHost, void *pointer)
 
 CUDA(cuGraphicsGLRegisterImage, CUgraphicsResource *resource, GLuint texture, GLenum target, unsigned int flags)
 {
+  if (getenv("WAYTATOR_FAKE_NVIDIA_UNSHARED") != NULL)
+    return CUDA_ERROR_UNKNOWN;
   if (current_context == NULL || target != GL_TEXTURE_2D || flags != CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY
       || !glIsTexture(texture))
     return CUDA_ERROR_UNKNOWN;

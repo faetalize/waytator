@@ -2,7 +2,7 @@
 #define _DEFAULT_SOURCE
 #define GL_GLEXT_PROTOTYPES
 
-#include "waytator-record-nvidia.h"
+#include "waytator-record-draw.h"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -80,18 +80,24 @@ typedef struct {
 
 //an NV12 picture is brightness in full size and colour in half, each drawn into a texture of its own
 enum {
-  WAYTATOR_RECORD_NVIDIA_LUMA,
-  WAYTATOR_RECORD_NVIDIA_CHROMA,
-  WAYTATOR_RECORD_NVIDIA_PLANES,
+  WAYTATOR_RECORD_DRAW_LUMA,
+  WAYTATOR_RECORD_DRAW_CHROMA,
+  WAYTATOR_RECORD_DRAW_PLANES,
 };
 
-struct _WaytatorRecordNvidia {
+struct _WaytatorRecordDraw {
   int width;
   int height;
 
+  //cuda's device and what is called of it, NULL for pictures in memory
   AVBufferRef *device;
   void *library;
   WaytatorCuda cuda;
+  //whether cuda reads what OpenGL drew. memory carries it over otherwise
+  gboolean shared;
+  AVFrame *memory;
+  //both channels of colour as OpenGL has them, for a picture in memory that wants them apart
+  guint8 *chroma;
 
   int drm_fd;
   struct gbm_device *gbm;
@@ -101,14 +107,14 @@ struct _WaytatorRecordNvidia {
   void (*show_image)(GLenum   target,
                      EGLImage image);
   GLuint vertices;
-  GLuint programs[WAYTATOR_RECORD_NVIDIA_PLANES];
-  GLuint textures[WAYTATOR_RECORD_NVIDIA_PLANES];
-  GLuint framebuffers[WAYTATOR_RECORD_NVIDIA_PLANES];
-  CUgraphicsResource resources[WAYTATOR_RECORD_NVIDIA_PLANES];
+  GLuint programs[WAYTATOR_RECORD_DRAW_PLANES];
+  GLuint textures[WAYTATOR_RECORD_DRAW_PLANES];
+  GLuint framebuffers[WAYTATOR_RECORD_DRAW_PLANES];
+  CUgraphicsResource resources[WAYTATOR_RECORD_DRAW_PLANES];
 };
 
 //a triangle that covers the viewport, whose rows go down from the first in memory like the picture's do
-static const char waytator_record_nvidia_vertex[] =
+static const char waytator_record_draw_vertex[] =
   "#version 330 core\n"
   "out vec2 place;\n"
   "void main() {\n"
@@ -119,7 +125,7 @@ static const char waytator_record_nvidia_vertex[] =
 //area is the part of the picture that is drawn and edge how far inside it a pixel may be read, or scaling
 //would mix in what is around it. each pixel of colour is read where four of brightness meet, which makes it
 //the average of the four
-#define WAYTATOR_RECORD_NVIDIA_FRAGMENT                                           \
+#define WAYTATOR_RECORD_DRAW_FRAGMENT                                           \
   "#version 330 core\n"                                                           \
   "uniform sampler2D picture;\n"                                                  \
   "uniform vec4 area;\n"                                                          \
@@ -132,12 +138,12 @@ static const char waytator_record_nvidia_vertex[] =
   "  vec2 at = clamp(area.xy + place * area.zw, start, end);\n"                  \
   "  vec3 rgb = texture(picture, at).rgb;\n"
 
-static const char *const waytator_record_nvidia_fragments[WAYTATOR_RECORD_NVIDIA_PLANES] = {
-  WAYTATOR_RECORD_NVIDIA_FRAGMENT
+static const char *const waytator_record_draw_fragments[WAYTATOR_RECORD_DRAW_PLANES] = {
+  WAYTATOR_RECORD_DRAW_FRAGMENT
   "  float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));\n"
   "  result = vec4((16.0 + 219.0 * y) / 255.0, 0.0, 0.0, 1.0);\n"
   "}\n",
-  WAYTATOR_RECORD_NVIDIA_FRAGMENT
+  WAYTATOR_RECORD_DRAW_FRAGMENT
   "  float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));\n"
   "  vec2 uv = vec2((rgb.b - y) / 1.8556, (rgb.r - y) / 1.5748);\n"
   "  result = vec4((128.0 + 224.0 * uv) / 255.0, 0.0, 1.0);\n"
@@ -145,23 +151,23 @@ static const char *const waytator_record_nvidia_fragments[WAYTATOR_RECORD_NVIDIA
 };
 
 static gboolean
-waytator_record_nvidia_fail(GError    **error,
-                            const char *what)
+waytator_record_draw_fail(GError    **error,
+                          const char *what)
 {
   g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, what);
   return FALSE;
 }
 
 static WaytatorCudaDevice *
-waytator_record_nvidia_cuda_device(const WaytatorRecordNvidia *self)
+waytator_record_draw_cuda_device(const WaytatorRecordDraw *self)
 {
   return ((AVHWDeviceContext *) self->device->data)->hwctx;
 }
 
 //FFmpeg has loaded the library by now, wherever it found it, and loading it again by name gives the same one
 static gboolean
-waytator_record_nvidia_load_cuda(WaytatorRecordNvidia *self,
-                                 GError              **error)
+waytator_record_draw_load_cuda(WaytatorRecordDraw *self,
+                               GError            **error)
 {
   const struct {
     const char *name;
@@ -181,7 +187,7 @@ waytator_record_nvidia_load_cuda(WaytatorRecordNvidia *self,
   for (guint i = 0; i < G_N_ELEMENTS(wanted); i++) {
     *wanted[i].function = self->library != NULL ? dlsym(self->library, wanted[i].name) : NULL;
     if (*wanted[i].function == NULL)
-      return waytator_record_nvidia_fail(error, "cuda can't be loaded");
+      return waytator_record_draw_fail(error, "cuda can't be loaded");
   }
   return TRUE;
 }
@@ -189,9 +195,9 @@ waytator_record_nvidia_load_cuda(WaytatorRecordNvidia *self,
 //an OpenGL context without a window, on the gpu the buffers come from. desktop OpenGL, which is the kind cuda
 //shares pictures with
 static gboolean
-waytator_record_nvidia_open_context(WaytatorRecordNvidia *self,
-                                    const AVFrame        *picture,
-                                    GError              **error)
+waytator_record_draw_open_context(WaytatorRecordDraw *self,
+                                  const AVFrame      *picture,
+                                  GError            **error)
 {
   static const EGLint attributes[] = {
     EGL_CONTEXT_MAJOR_VERSION, 3,
@@ -211,32 +217,32 @@ waytator_record_nvidia_open_context(WaytatorRecordNvidia *self,
   self->drm_fd = fcntl(drm->fd, F_DUPFD_CLOEXEC, 0);
   self->gbm = self->drm_fd >= 0 ? gbm_create_device(self->drm_fd) : NULL;
   if (self->gbm == NULL)
-    return waytator_record_nvidia_fail(error, "there is no gbm device");
+    return waytator_record_draw_fail(error, "there is no gbm device");
 
   self->display = eglGetPlatformDisplay(EGL_PLATFORM_GBM_KHR, self->gbm, NULL);
   if (self->display == EGL_NO_DISPLAY || !eglInitialize(self->display, NULL, NULL))
-    return waytator_record_nvidia_fail(error, "there is no EGL display");
+    return waytator_record_draw_fail(error, "there is no EGL display");
   available = g_strsplit(eglQueryString(self->display, EGL_EXTENSIONS), " ", -1);
   for (guint i = 0; i < G_N_ELEMENTS(extensions); i++) {
     if (!g_strv_contains((const char *const *) available, extensions[i]))
-      return waytator_record_nvidia_fail(error, "EGL lacks an extension");
+      return waytator_record_draw_fail(error, "EGL lacks an extension");
   }
 
   if (!eglBindAPI(EGL_OPENGL_API))
-    return waytator_record_nvidia_fail(error, "EGL has no OpenGL");
+    return waytator_record_draw_fail(error, "EGL has no OpenGL");
   self->context = eglCreateContext(self->display, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, attributes);
   if (self->context == EGL_NO_CONTEXT
       || !eglMakeCurrent(self->display, EGL_NO_SURFACE, EGL_NO_SURFACE, self->context))
-    return waytator_record_nvidia_fail(error, "there is no OpenGL 3.3");
+    return waytator_record_draw_fail(error, "there is no OpenGL 3.3");
   self->show_image = (void (*)(GLenum, EGLImage)) eglGetProcAddress("glEGLImageTargetTexture2DOES");
   if (self->show_image == NULL)
-    return waytator_record_nvidia_fail(error, "OpenGL can't draw the compositor's buffers");
+    return waytator_record_draw_fail(error, "OpenGL can't draw the compositor's buffers");
   return TRUE;
 }
 
 static GLuint
-waytator_record_nvidia_compile(GLenum      type,
-                               const char *source)
+waytator_record_draw_compile(GLenum      type,
+                             const char *source)
 {
   GLuint shader = glCreateShader(type);
 
@@ -247,19 +253,19 @@ waytator_record_nvidia_compile(GLenum      type,
 
 //a program for each plane, and the texture it draws into, which cuda reads
 static gboolean
-waytator_record_nvidia_make_planes(WaytatorRecordNvidia *self,
-                                   GError              **error)
+waytator_record_draw_make_planes(WaytatorRecordDraw *self,
+                                 GError            **error)
 {
   glGenVertexArrays(1, &self->vertices);
   glBindVertexArray(self->vertices);
-  glGenTextures(WAYTATOR_RECORD_NVIDIA_PLANES, self->textures);
-  glGenFramebuffers(WAYTATOR_RECORD_NVIDIA_PLANES, self->framebuffers);
+  glGenTextures(WAYTATOR_RECORD_DRAW_PLANES, self->textures);
+  glGenFramebuffers(WAYTATOR_RECORD_DRAW_PLANES, self->framebuffers);
   glDisable(GL_DITHER);
 
-  for (int plane = 0; plane < WAYTATOR_RECORD_NVIDIA_PLANES; plane++) {
-    const gboolean chroma = plane == WAYTATOR_RECORD_NVIDIA_CHROMA;
-    const GLuint vertex = waytator_record_nvidia_compile(GL_VERTEX_SHADER, waytator_record_nvidia_vertex);
-    const GLuint fragment = waytator_record_nvidia_compile(GL_FRAGMENT_SHADER, waytator_record_nvidia_fragments[plane]);
+  for (int plane = 0; plane < WAYTATOR_RECORD_DRAW_PLANES; plane++) {
+    const gboolean chroma = plane == WAYTATOR_RECORD_DRAW_CHROMA;
+    const GLuint vertex = waytator_record_draw_compile(GL_VERTEX_SHADER, waytator_record_draw_vertex);
+    const GLuint fragment = waytator_record_draw_compile(GL_FRAGMENT_SHADER, waytator_record_draw_fragments[plane]);
     GLint linked = GL_FALSE;
 
     self->programs[plane] = glCreateProgram();
@@ -270,7 +276,7 @@ waytator_record_nvidia_make_planes(WaytatorRecordNvidia *self,
     glDeleteShader(fragment);
     glGetProgramiv(self->programs[plane], GL_LINK_STATUS, &linked);
     if (!linked)
-      return waytator_record_nvidia_fail(error, "the shaders don't compile");
+      return waytator_record_draw_fail(error, "the shaders don't compile");
 
     glBindTexture(GL_TEXTURE_2D, self->textures[plane]);
     glTexImage2D(GL_TEXTURE_2D, 0, chroma ? GL_RG8 : GL_R8, chroma ? self->width / 2 : self->width,
@@ -282,56 +288,61 @@ waytator_record_nvidia_make_planes(WaytatorRecordNvidia *self,
     glBindFramebuffer(GL_FRAMEBUFFER, self->framebuffers[plane]);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, self->textures[plane], 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-      return waytator_record_nvidia_fail(error, "OpenGL can't draw into the planes of a picture");
+      return waytator_record_draw_fail(error, "OpenGL can't draw into the planes of a picture");
   }
 
   return TRUE;
 }
 
+//fails when OpenGL draws on another gpu than cuda's, for one
 static gboolean
-waytator_record_nvidia_share_planes(WaytatorRecordNvidia *self,
-                                    GError              **error)
+waytator_record_draw_share_planes(WaytatorRecordDraw *self,
+                                  GError            **error)
 {
   CUcontext previous;
   gboolean shared = TRUE;
 
-  if (self->cuda.push(waytator_record_nvidia_cuda_device(self)->context) != 0)
-    return waytator_record_nvidia_fail(error, "cuda's context can't be used");
-  for (int plane = 0; plane < WAYTATOR_RECORD_NVIDIA_PLANES && shared; plane++)
+  if (self->cuda.push(waytator_record_draw_cuda_device(self)->context) != 0)
+    return waytator_record_draw_fail(error, "cuda's context can't be used");
+  for (int plane = 0; plane < WAYTATOR_RECORD_DRAW_PLANES && shared; plane++)
     shared = self->cuda.register_texture(&self->resources[plane], self->textures[plane], GL_TEXTURE_2D,
                                          WAYTATOR_CUDA_READ_ONLY) == 0;
   self->cuda.pop(&previous);
-  return shared || waytator_record_nvidia_fail(error, "cuda can't share pictures with OpenGL");
+  return shared || waytator_record_draw_fail(error, "cuda can't share pictures with OpenGL");
 }
 
-WaytatorRecordNvidia *
-waytator_record_nvidia_new(AVBufferRef   *device,
-                           const AVFrame *picture,
-                           int            width,
-                           int            height,
-                           GError       **error)
+WaytatorRecordDraw *
+waytator_record_draw_new(AVBufferRef   *cuda,
+                         const AVFrame *picture,
+                         int            width,
+                         int            height,
+                         GError       **error)
 {
-  g_autoptr(WaytatorRecordNvidia) self = g_new0(WaytatorRecordNvidia, 1);
-  gboolean ready;
+  g_autoptr(WaytatorRecordDraw) self = g_new0(WaytatorRecordDraw, 1);
+  g_autoptr(GError) share_error = NULL;
 
   self->drm_fd = -1;
   self->display = EGL_NO_DISPLAY;
   self->context = EGL_NO_CONTEXT;
   self->width = width;
   self->height = height;
-  self->device = av_buffer_ref(device);
+  if (!waytator_record_draw_open_context(self, picture, error) || !waytator_record_draw_make_planes(self, error))
+    return NULL;
 
-  ready = waytator_record_nvidia_load_cuda(self, error)
-       && waytator_record_nvidia_open_context(self, picture, error)
-       && waytator_record_nvidia_make_planes(self, error)
-       && waytator_record_nvidia_share_planes(self, error);
-  return ready ? g_steal_pointer(&self) : NULL;
+  if (cuda != NULL) {
+    self->device = av_buffer_ref(cuda);
+    self->shared = waytator_record_draw_load_cuda(self, &share_error)
+                && waytator_record_draw_share_planes(self, &share_error);
+    if (!self->shared)
+      g_debug("The pictures go to NVENC through memory: %s", share_error->message);
+  }
+  return g_steal_pointer(&self);
 }
 
 //the compositor's buffer as something a texture can show. the buffer stays in use until the image is destroyed
 static EGLImage
-waytator_record_nvidia_import(WaytatorRecordNvidia *self,
-                              const AVFrame        *picture)
+waytator_record_draw_import(WaytatorRecordDraw *self,
+                            const AVFrame      *picture)
 {
   static const EGLAttrib names[][5] = {
     { EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGL_DMA_BUF_PLANE0_PITCH_EXT,
@@ -381,18 +392,18 @@ waytator_record_nvidia_import(WaytatorRecordNvidia *self,
 }
 
 static gboolean
-waytator_record_nvidia_draw_planes(WaytatorRecordNvidia     *self,
-                                   const AVFrame            *picture,
-                                   const WaytatorRecordArea *from,
-                                   const WaytatorRecordArea *to)
+waytator_record_draw_fill_planes(WaytatorRecordDraw       *self,
+                                 const AVFrame            *picture,
+                                 const WaytatorRecordArea *from,
+                                 const WaytatorRecordArea *to)
 {
-  static const float black[WAYTATOR_RECORD_NVIDIA_PLANES][4] = {
+  static const float black[WAYTATOR_RECORD_DRAW_PLANES][4] = {
     { 16.0f / 255.0f, 0.0f, 0.0f, 1.0f },
     { 128.0f / 255.0f, 128.0f / 255.0f, 0.0f, 1.0f },
   };
   const float width = (float) picture->width;
   const float height = (float) picture->height;
-  EGLImage image = waytator_record_nvidia_import(self, picture);
+  EGLImage image = waytator_record_draw_import(self, picture);
   GLuint texture;
   gboolean drawn;
 
@@ -410,9 +421,9 @@ waytator_record_nvidia_draw_planes(WaytatorRecordNvidia     *self,
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-  for (int plane = 0; plane < WAYTATOR_RECORD_NVIDIA_PLANES; plane++) {
+  for (int plane = 0; plane < WAYTATOR_RECORD_DRAW_PLANES; plane++) {
     const GLuint program = self->programs[plane];
-    const int shrink = plane == WAYTATOR_RECORD_NVIDIA_CHROMA ? 2 : 1;
+    const int shrink = plane == WAYTATOR_RECORD_DRAW_CHROMA ? 2 : 1;
 
     glBindFramebuffer(GL_FRAMEBUFFER, self->framebuffers[plane]);
     glClearBufferfv(GL_COLOR, 0, black[plane]);
@@ -432,19 +443,19 @@ waytator_record_nvidia_draw_planes(WaytatorRecordNvidia     *self,
 
 //mapping waits for the drawing, on the gpu, and the encoder reads frame after the copy on the same stream
 static gboolean
-waytator_record_nvidia_copy_planes(WaytatorRecordNvidia *self,
-                                   AVFrame              *frame)
+waytator_record_draw_copy_planes(WaytatorRecordDraw *self,
+                                 AVFrame            *frame)
 {
-  const WaytatorCudaDevice *device = waytator_record_nvidia_cuda_device(self);
+  const WaytatorCudaDevice *device = waytator_record_draw_cuda_device(self);
   CUcontext previous;
   gboolean copied;
 
   if (self->cuda.push(device->context) != 0)
     return FALSE;
 
-  copied = self->cuda.map(WAYTATOR_RECORD_NVIDIA_PLANES, self->resources, device->stream) == 0;
+  copied = self->cuda.map(WAYTATOR_RECORD_DRAW_PLANES, self->resources, device->stream) == 0;
   if (copied) {
-    for (int plane = 0; plane < WAYTATOR_RECORD_NVIDIA_PLANES && copied; plane++) {
+    for (int plane = 0; plane < WAYTATOR_RECORD_DRAW_PLANES && copied; plane++) {
       WaytatorCudaCopy copy = {
         .source_type = WAYTATOR_CUDA_ARRAY_MEMORY,
         .type = WAYTATOR_CUDA_DEVICE_MEMORY,
@@ -452,44 +463,110 @@ waytator_record_nvidia_copy_planes(WaytatorRecordNvidia *self,
         .pitch = (size_t) frame->linesize[plane],
         //half as many pixels of colour, of two bytes each
         .width_in_bytes = (size_t) self->width,
-        .height = (size_t) (plane == WAYTATOR_RECORD_NVIDIA_CHROMA ? self->height / 2 : self->height),
+        .height = (size_t) (plane == WAYTATOR_RECORD_DRAW_CHROMA ? self->height / 2 : self->height),
       };
 
       copied = self->cuda.get_array(&copy.source_array, self->resources[plane], 0, 0) == 0
             && self->cuda.copy(&copy, device->stream) == 0;
     }
-    self->cuda.unmap(WAYTATOR_RECORD_NVIDIA_PLANES, self->resources, device->stream);
+    self->cuda.unmap(WAYTATOR_RECORD_DRAW_PLANES, self->resources, device->stream);
   }
 
   self->cuda.pop(&previous);
   return copied;
 }
 
-gboolean
-waytator_record_nvidia_draw(WaytatorRecordNvidia     *self,
-                            const AVFrame            *picture,
-                            const WaytatorRecordArea *from,
-                            AVFrame                  *frame,
-                            const WaytatorRecordArea *to,
-                            GError                  **error)
+//what was drawn into frame in memory, waiting for the gpu to be done
+static gboolean
+waytator_record_draw_read_planes(WaytatorRecordDraw *self,
+                                 AVFrame            *frame)
 {
-  if (!waytator_record_nvidia_draw_planes(self, picture, from, to))
-    return waytator_record_nvidia_fail(error, "OpenGL can't draw it");
-  if (!waytator_record_nvidia_copy_planes(self, frame))
-    return waytator_record_nvidia_fail(error, "cuda can't read what OpenGL drew");
+  while (glGetError() != GL_NO_ERROR)
+    ;
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+
+  glBindFramebuffer(GL_FRAMEBUFFER, self->framebuffers[WAYTATOR_RECORD_DRAW_LUMA]);
+  glPixelStorei(GL_PACK_ROW_LENGTH, frame->linesize[0]);
+  glReadPixels(0, 0, self->width, self->height, GL_RED, GL_UNSIGNED_BYTE, frame->data[0]);
+
+  glBindFramebuffer(GL_FRAMEBUFFER, self->framebuffers[WAYTATOR_RECORD_DRAW_CHROMA]);
+  if (frame->format == AV_PIX_FMT_NV12) {
+    glPixelStorei(GL_PACK_ROW_LENGTH, frame->linesize[1] / 2);
+    glReadPixels(0, 0, self->width / 2, self->height / 2, GL_RG, GL_UNSIGNED_BYTE, frame->data[1]);
+  } else {
+    //split here rather than read one channel at a time: Mesa keeps what it read last without noting which
+    //channel it was, and can give the first one again for the second
+    if (self->chroma == NULL)
+      self->chroma = g_malloc((gsize) self->width * self->height / 2);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    glReadPixels(0, 0, self->width / 2, self->height / 2, GL_RG, GL_UNSIGNED_BYTE, self->chroma);
+    for (int row = 0; row < self->height / 2; row++) {
+      const guint8 *both = self->chroma + (gsize) row * self->width;
+      guint8 *u = frame->data[1] + (gsize) row * frame->linesize[1];
+      guint8 *v = frame->data[2] + (gsize) row * frame->linesize[2];
+
+      for (int x = 0; x < self->width / 2; x++) {
+        u[x] = both[2 * x];
+        v[x] = both[2 * x + 1];
+      }
+    }
+  }
+  return glGetError() == GL_NO_ERROR;
+}
+
+//what was drawn into frame on the cuda device, by way of memory
+static gboolean
+waytator_record_draw_upload_planes(WaytatorRecordDraw *self,
+                                   AVFrame            *frame)
+{
+  if (self->memory == NULL) {
+    self->memory = av_frame_alloc();
+    self->memory->format = AV_PIX_FMT_NV12;
+    self->memory->width = self->width;
+    self->memory->height = self->height;
+    if (av_frame_get_buffer(self->memory, 0) < 0) {
+      av_frame_free(&self->memory);
+      return FALSE;
+    }
+  }
+  return waytator_record_draw_read_planes(self, self->memory)
+      && av_hwframe_transfer_data(frame, self->memory, 0) >= 0;
+}
+
+gboolean
+waytator_record_draw_picture(WaytatorRecordDraw       *self,
+                             const AVFrame            *picture,
+                             const WaytatorRecordArea *from,
+                             AVFrame                  *frame,
+                             const WaytatorRecordArea *to,
+                             GError                  **error)
+{
+  if (!waytator_record_draw_fill_planes(self, picture, from, to))
+    return waytator_record_draw_fail(error, "OpenGL can't draw it");
+  if (self->shared && waytator_record_draw_copy_planes(self, frame))
+    return TRUE;
+  if (self->shared)
+    g_debug("The pictures go to NVENC through memory from here on: cuda can't read what OpenGL drew");
+  self->shared = FALSE;
+
+  if (self->device != NULL ? !waytator_record_draw_upload_planes(self, frame)
+                           : !waytator_record_draw_read_planes(self, frame))
+    return waytator_record_draw_fail(error, "what OpenGL drew can't be read");
   return TRUE;
 }
 
 void
-waytator_record_nvidia_free(WaytatorRecordNvidia *self)
+waytator_record_draw_free(WaytatorRecordDraw *self)
 {
   CUcontext previous;
 
   if (self == NULL)
     return;
 
-  if (self->resources[0] != NULL && self->cuda.push(waytator_record_nvidia_cuda_device(self)->context) == 0) {
-    for (int plane = 0; plane < WAYTATOR_RECORD_NVIDIA_PLANES; plane++) {
+  av_frame_free(&self->memory);
+  g_free(self->chroma);
+  if (self->resources[0] != NULL && self->cuda.push(waytator_record_draw_cuda_device(self)->context) == 0) {
+    for (int plane = 0; plane < WAYTATOR_RECORD_DRAW_PLANES; plane++) {
       if (self->resources[plane] != NULL)
         self->cuda.unregister(self->resources[plane]);
     }
