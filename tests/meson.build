@@ -202,8 +202,15 @@ test_record_writer = executable(
   dependencies: [gio_unix_dep, m_dep, video_deps],
 )
 test('record-writer', test_record_writer, timeout: 300)
-#pictures in dma-bufs for the encoder on the cpu where va-api can't read them
-test('record-writer-no-vaapi', test_record_writer, args: ['--no-vaapi'], timeout: 300)
+#pictures in dma-bufs for the encoder on the cpu where va-api can't read them, with no more OpenGL than the
+#oldest gpus that can draw them have
+test(
+  'record-writer-no-vaapi',
+  test_record_writer,
+  args: ['--no-vaapi'],
+  env: {'MESA_GL_VERSION_OVERRIDE': '3.0', 'MESA_GLSL_VERSION_OVERRIDE': '130'},
+  timeout: 300,
+)
 
 #the same on a stand-in for nvidia's driver, which takes nvidia's headers to make
 ffnvcodec_dep = dependency('ffnvcodec', required: false)
@@ -227,6 +234,7 @@ if ffnvcodec_dep.found()
     depends: fake_nvidia,
     timeout: 300,
   )
+  test('video-encoder-nvidia', test_video_encoder, args: ['--nvidia'], env: fake_nvidia_env, depends: fake_nvidia)
   test(
     'video-export-nvidia',
     test_video_export,

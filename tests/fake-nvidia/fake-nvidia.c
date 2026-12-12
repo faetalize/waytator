@@ -1,7 +1,8 @@
-//an nvidia driver for a machine without one, as much of libcuda and libnvidia-encode as FFmpeg's h264_nvenc and
-//its cuda and vulkan devices call. FFmpeg loads both by name, so a test only has to put them in its library
+//an nvidia driver for a machine without one: as much of libcuda and libnvidia-encode as FFmpeg's h264_nvenc and
+//cuda device call, and cuda's sharing with OpenGL, which waytator-record-draw.c calls. both are loaded by name, so a test only has to put them in its library
 //path. what it assumes about the real one:
 //- memory on the gpu is ordinary memory here, and everything is finished by the time a call returns
+//- there is room for any number of pictures, or as many as the file named by WAYTATOR_FAKE_NVIDIA_ROOM says
 //- an encoder takes NV12 pictures of 145 by 49 and up, and makes H.264 only. libx264 makes it here
 //- a forced keyframe is an idr picture only when one was asked for, like the real one
 //- a texture can be shared when its OpenGL context is current, and read only while it is mapped. the pixels are
@@ -184,8 +185,28 @@ CUDA(cuCtxDestroy_v2, CUcontext context)
   return CUDA_SUCCESS;
 }
 
+//whether one more picture fits, which it then takes up
+static int
+take_room(void)
+{
+  const char *path = getenv("WAYTATOR_FAKE_NVIDIA_ROOM");
+  FILE *file = path != NULL ? fopen(path, "r+e") : NULL;
+  int room = 0;
+
+  if (file == NULL)
+    return 1;
+  if (fscanf(file, "%d", &room) == 1 && room > 0) {
+    rewind(file);
+    fprintf(file, "%d\n", room - 1);
+  }
+  fclose(file);
+  return room > 0;
+}
+
 CUDA(cuMemAlloc_v2, CUdeviceptr *pointer, size_t size)
 {
+  if (!take_room())
+    return CUDA_ERROR_UNKNOWN;
   *pointer = (CUdeviceptr) (uintptr_t) malloc(size);
   return *pointer != 0 ? CUDA_SUCCESS : CUDA_ERROR_UNKNOWN;
 }

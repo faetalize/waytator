@@ -1163,11 +1163,12 @@ waytator_record_writer_new_memory_frame(WaytatorRecordWriter *writer)
   return frame;
 }
 
-//a picture on the gpu straight into writer->filtered, for an encoder that doesn't take it as it is. FALSE when
-//there is no way there
+//a picture on the gpu straight into writer->filtered, for an encoder that doesn't take it as it is. when it
+//can't be, *rejected is whether pictures laid out like it never can
 static gboolean
 waytator_record_writer_draw(WaytatorRecordWriter *writer,
-                            const AVFrame        *picture)
+                            const AVFrame        *picture,
+                            gboolean             *rejected)
 {
   g_autoptr(GError) error = NULL;
   WaytatorRecordArea from;
@@ -1175,6 +1176,7 @@ waytator_record_writer_draw(WaytatorRecordWriter *writer,
   AVFrame *frame;
   gboolean drawn;
 
+  *rejected = TRUE;
   if (picture->hw_frames_ctx == NULL) {
     waytator_record_writer_tell(writer, picture, "it has no frames context", 0);
     return FALSE;
@@ -1197,6 +1199,8 @@ waytator_record_writer_draw(WaytatorRecordWriter *writer,
   frame = waytator_record_writer_on_nvidia(writer) ? waytator_record_writer_new_nvidia_frame(writer)
                                                    : waytator_record_writer_new_memory_frame(writer);
   drawn = frame != NULL && waytator_record_draw_picture(writer->draw, picture, &from, frame, &to, &error);
+  //a gpu that is full for now says nothing about the layout
+  *rejected = g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
   if (drawn)
     av_frame_move_ref(writer->filtered, frame);
   else
@@ -1237,8 +1241,10 @@ waytator_record_writer_encode(WaytatorRecordWriter *writer,
   *shown = FALSE;
   //va-api takes the compositor's buffers as they are for its own encoder, and its filters work on them
   if (picture->format == AV_PIX_FMT_DRM_PRIME && !vaapi) {
-    if (!waytator_record_writer_draw(writer, picture)) {
-      if (writer->rejected_func != NULL)
+    gboolean rejected;
+
+    if (!waytator_record_writer_draw(writer, picture, &rejected)) {
+      if (rejected && writer->rejected_func != NULL)
         writer->rejected_func(picture, writer->user_data);
       return TRUE;
     }

@@ -56,8 +56,10 @@ const char *waytator_video_encoder_find_software(WaytatorVideoCodec codec,
                                                  const char        *after,
                                                  gboolean         (*has_encoder)(const char *name));
 
-//for each encoder in names, whether the gpu really encodes with it, into works. opens the gpu and an encoder
-//for each, so it takes a while: call it from a worker thread
+//for each encoder in names, whether the gpu really encodes with it, into works. one whose format an encoder
+//before it already makes isn't tried and counts as FALSE, as nothing would pick it and trying it can wake a
+//second gpu that sleeps. opens the gpu and an encoder for each, so it takes a while: call it from a worker
+//thread
 void waytator_video_encoder_probe_hardware(const char *const *names,
                                            gboolean          *works);
 

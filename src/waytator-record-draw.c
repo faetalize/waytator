@@ -14,6 +14,7 @@
 #include <gbm.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_drm.h>
+#include <math.h>
 #include <unistd.h>
 
 //the little of cuda that is used, written out here as nvidia's ABI has it, so that building doesn't take
@@ -115,28 +116,37 @@ struct _WaytatorRecordDraw {
 
 //a triangle that covers the viewport, whose rows go down from the first in memory like the picture's do
 static const char waytator_record_draw_vertex[] =
-  "#version 330 core\n"
+  "#version 130\n"
   "out vec2 place;\n"
   "void main() {\n"
   "  place = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);\n"
   "  gl_Position = vec4(place * 2.0 - 1.0, 0.0, 1.0);\n"
   "}\n";
 
-//area is the part of the picture that is drawn and edge how far inside it a pixel may be read, or scaling
-//would mix in what is around it. each pixel of colour is read where four of brightness meet, which makes it
-//the average of the four
-#define WAYTATOR_RECORD_DRAW_FRAGMENT                                           \
-  "#version 330 core\n"                                                           \
-  "uniform sampler2D picture;\n"                                                  \
-  "uniform vec4 area;\n"                                                          \
-  "uniform vec2 edge;\n"                                                          \
-  "in vec2 place;\n"                                                              \
-  "out vec4 result;\n"                                                            \
-  "void main() {\n"                                                               \
-  "  vec2 start = area.xy + edge;\n"                                             \
-  "  vec2 end = area.xy + area.zw - edge;\n"                                     \
-  "  vec2 at = clamp(area.xy + place * area.zw, start, end);\n"                  \
-  "  vec3 rgb = texture(picture, at).rgb;\n"
+//area is the part of the picture that is drawn, and edge how far inside it a pixel may be read, or scaling
+//would mix in what is around it. cell is what one pixel of the result covers, which is read in taps places
+//spread over it and averaged, so that nothing thin falls in between when the picture gets smaller
+#define WAYTATOR_RECORD_DRAW_FRAGMENT                                                    \
+  "#version 130\n"                                                                       \
+  "uniform sampler2D picture;\n"                                                         \
+  "uniform vec4 area;\n"                                                                 \
+  "uniform vec2 edge;\n"                                                                 \
+  "uniform vec2 cell;\n"                                                                 \
+  "uniform ivec2 taps;\n"                                                                \
+  "in vec2 place;\n"                                                                     \
+  "out vec4 result;\n"                                                                   \
+  "void main() {\n"                                                                      \
+  "  vec2 start = area.xy + edge;\n"                                                     \
+  "  vec2 end = area.xy + area.zw - edge;\n"                                             \
+  "  vec2 middle = area.xy + place * area.zw;\n"                                         \
+  "  vec3 rgb = vec3(0.0);\n"                                                            \
+  "  for (int y = 0; y < taps.y; y++) {\n"                                               \
+  "    for (int x = 0; x < taps.x; x++) {\n"                                             \
+  "      vec2 from_middle = (vec2(x, y) + 0.5) / vec2(taps) - 0.5;\n"                    \
+  "      rgb += texture(picture, clamp(middle + from_middle * cell, start, end)).rgb;\n" \
+  "    }\n"                                                                              \
+  "  }\n"                                                                                \
+  "  rgb /= float(taps.x * taps.y);\n"
 
 static const char *const waytator_record_draw_fragments[WAYTATOR_RECORD_DRAW_PLANES] = {
   WAYTATOR_RECORD_DRAW_FRAGMENT
@@ -193,7 +203,7 @@ waytator_record_draw_load_cuda(WaytatorRecordDraw *self,
 }
 
 //an OpenGL context without a window, on the gpu the buffers come from. desktop OpenGL, which is the kind cuda
-//shares pictures with
+//shares pictures with, and 3.0, the first with everything that is used here, so old gpus can draw too
 static gboolean
 waytator_record_draw_open_context(WaytatorRecordDraw *self,
                                   const AVFrame      *picture,
@@ -201,8 +211,7 @@ waytator_record_draw_open_context(WaytatorRecordDraw *self,
 {
   static const EGLint attributes[] = {
     EGL_CONTEXT_MAJOR_VERSION, 3,
-    EGL_CONTEXT_MINOR_VERSION, 3,
-    EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+    EGL_CONTEXT_MINOR_VERSION, 0,
     EGL_NONE,
   };
   static const char *const extensions[] = {
@@ -233,7 +242,7 @@ waytator_record_draw_open_context(WaytatorRecordDraw *self,
   self->context = eglCreateContext(self->display, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, attributes);
   if (self->context == EGL_NO_CONTEXT
       || !eglMakeCurrent(self->display, EGL_NO_SURFACE, EGL_NO_SURFACE, self->context))
-    return waytator_record_draw_fail(error, "there is no OpenGL 3.3");
+    return waytator_record_draw_fail(error, "there is no OpenGL 3.0");
   self->show_image = (void (*)(GLenum, EGLImage)) eglGetProcAddress("glEGLImageTargetTexture2DOES");
   if (self->show_image == NULL)
     return waytator_record_draw_fail(error, "OpenGL can't draw the compositor's buffers");
@@ -391,6 +400,14 @@ waytator_record_draw_import(WaytatorRecordDraw *self,
   return eglCreateImage(self->display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attributes);
 }
 
+//in how many places along one side a pixel of the result is read when it covers this many of the picture. one
+//place averages the two pixels it lies between, and more than that takes a place for each pixel
+static int
+waytator_record_draw_taps(float covered)
+{
+  return covered <= 2.0f ? 1 : MIN((int) ceilf(covered), 32);
+}
+
 static gboolean
 waytator_record_draw_fill_planes(WaytatorRecordDraw       *self,
                                  const AVFrame            *picture,
@@ -424,6 +441,9 @@ waytator_record_draw_fill_planes(WaytatorRecordDraw       *self,
   for (int plane = 0; plane < WAYTATOR_RECORD_DRAW_PLANES; plane++) {
     const GLuint program = self->programs[plane];
     const int shrink = plane == WAYTATOR_RECORD_DRAW_CHROMA ? 2 : 1;
+    //the pixels of the picture that one of the plane covers
+    const float across = (float) (from->width * shrink) / (float) to->width;
+    const float down = (float) (from->height * shrink) / (float) to->height;
 
     glBindFramebuffer(GL_FRAMEBUFFER, self->framebuffers[plane]);
     glClearBufferfv(GL_COLOR, 0, black[plane]);
@@ -432,6 +452,9 @@ waytator_record_draw_fill_planes(WaytatorRecordDraw       *self,
     glUniform4f(glGetUniformLocation(program, "area"), (float) from->x / width, (float) from->y / height,
                 (float) from->width / width, (float) from->height / height);
     glUniform2f(glGetUniformLocation(program, "edge"), 0.5f / width, 0.5f / height);
+    glUniform2f(glGetUniformLocation(program, "cell"), across / width, down / height);
+    glUniform2i(glGetUniformLocation(program, "taps"), waytator_record_draw_taps(across),
+                waytator_record_draw_taps(down));
     glDrawArrays(GL_TRIANGLES, 0, 3);
   }
 
@@ -541,8 +564,10 @@ waytator_record_draw_picture(WaytatorRecordDraw       *self,
                              const WaytatorRecordArea *to,
                              GError                  **error)
 {
-  if (!waytator_record_draw_fill_planes(self, picture, from, to))
-    return waytator_record_draw_fail(error, "OpenGL can't draw it");
+  if (!waytator_record_draw_fill_planes(self, picture, from, to)) {
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "OpenGL can't draw it");
+    return FALSE;
+  }
   if (self->shared && waytator_record_draw_copy_planes(self, frame))
     return TRUE;
   if (self->shared)

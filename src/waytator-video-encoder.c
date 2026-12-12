@@ -339,14 +339,26 @@ waytator_video_encoder_probe_hardware(const char *const *names,
                                       gboolean          *works)
 {
   WaytatorVideoEncoderDevices devices = { 0 };
+  g_autoptr(GArray) made = g_array_new(FALSE, FALSE, sizeof(enum AVCodecID));
 
   for (guint i = 0; names[i] != NULL; i++) {
-    AVBufferRef *device = waytator_video_encoder_devices_get(&devices, names[i]);
-    const AVCodec *found = device != NULL ? avcodec_find_encoder_by_name(names[i]) : NULL;
+    const AVCodec *found = avcodec_find_encoder_by_name(names[i]);
+    AVBufferRef *device;
 
-    works[i] = found != NULL
+    works[i] = FALSE;
+    for (guint j = 0; found != NULL && j < made->len; j++) {
+      if (g_array_index(made, enum AVCodecID, j) == found->id)
+        found = NULL;
+    }
+    if (found == NULL)
+      continue;
+
+    device = waytator_video_encoder_devices_get(&devices, names[i]);
+    works[i] = device != NULL
             && waytator_video_encoder_hardware_encodes(found, device, WAYTATOR_VIDEO_ENCODER_COMMON_WIDTH,
                                                        WAYTATOR_VIDEO_ENCODER_COMMON_HEIGHT);
+    if (works[i])
+      g_array_append_val(made, found->id);
   }
   waytator_video_encoder_devices_clear(&devices);
 }

@@ -1371,6 +1371,87 @@ test_resize_drm(void)
     drm_source_clear(&sources[i]);
 }
 
+//a picture three times the size of the recording, with a line one pixel wide in every three, white on the left
+//and red on the right. each pixel of the recording covers one line and the black beside it, so it has to come
+//out a third as bright wherever the line falls in it
+static void
+test_shrink_drm(void)
+{
+  g_autofree char *folder = g_dir_make_tmp("waytator-record-test-XXXXXX", NULL);
+  static const guint8 black[] = { 0, 0, 0 };
+  static const guint8 grey[] = { 85, 85, 85 };
+  static const guint8 dark_red[] = { 85, 0, 0 };
+  DrmSource sources[2] = { 0 };
+  Run run;
+  Recording recording;
+  AVFrame *lines;
+  AVFrame *rgb;
+
+  if (!drm_source_open(&sources[0], WIDTH, HEIGHT) || !drm_source_open(&sources[1], WIDTH * 3, HEIGHT * 3)) {
+    g_test_skip("no dma-bufs from this gpu");
+    goto done;
+  }
+
+  run_open(&run, folder, "shrink", drm_encoder, FALSE);
+  waytator_record_writer_add_picture(run.writer, drm_source_picture(&sources[0], 0), BASE);
+  lines = new_picture(AV_PIX_FMT_BGR0, WIDTH * 3, HEIGHT * 3, black);
+  for (int x = 0; x < WIDTH * 3; x += 3)
+    fill_rectangle(lines, x, 0, 1, HEIGHT * 3, square_colours[x < WIDTH * 3 / 2 ? WHITE : RED]);
+  waytator_record_writer_add_picture(run.writer, drm_source_upload(&sources[1], lines), BASE + 1000000);
+  run_finish(&run, 2000000);
+  g_assert_no_error(run.error);
+  g_assert_true(run.ok);
+
+  recording_read(&recording, run.path);
+  rgb = to_rgb(&recording, recording_frame_at(&recording, 1.5));
+  check_colour(rgb, 100, 100, grey, COLOUR_TOLERANCE);
+  check_colour(rgb, 301, 181, grey, COLOUR_TOLERANCE);
+  check_colour(rgb, 400, 181, dark_red, COLOUR_TOLERANCE);
+  check_colour(rgb, 638, 358, dark_red, COLOUR_TOLERANCE);
+  av_frame_free(&rgb);
+  recording_clear(&recording);
+  run_clear(&run);
+
+done:
+  drm_source_clear(&sources[0]);
+  drm_source_clear(&sources[1]);
+  remove_tree(folder);
+}
+
+//a gpu with no room for a moment loses that picture, and goes on with the layout the next ones are in
+static void
+test_full_gpu(void)
+{
+  g_autofree char *folder = g_dir_make_tmp("waytator-record-test-XXXXXX", NULL);
+  const gint64 deadline = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+  DrmSource source;
+  Run run;
+  gint n_held = 0;
+
+  if (!drm_source_open(&source, WIDTH, HEIGHT)) {
+    g_test_skip("no dma-bufs from this gpu");
+    remove_tree(folder);
+    return;
+  }
+
+  //trying the encoder takes 4 pictures of its own, and the recorder finds no room for its own after that
+  fake_nvidia_set_room(4);
+  run_open(&run, folder, "full", drm_encoder, FALSE);
+  waytator_record_writer_add_picture(run.writer, drm_source_held(&source, 0, &n_held), BASE);
+  while (g_atomic_int_get(&n_held) > 0 && g_get_monotonic_time() < deadline)
+    g_usleep(1000);
+  fake_nvidia_set_room(-1);
+  waytator_record_writer_add_picture(run.writer, drm_source_picture(&source, 1), BASE + 500000);
+  run_finish(&run, 1000000);
+  g_assert_cmpuint(g_atomic_int_get(&run.n_rejected), ==, 0);
+  g_assert_no_error(run.error);
+  g_assert_true(run.ok);
+
+  run_clear(&run);
+  drm_source_clear(&source);
+  remove_tree(folder);
+}
+
 //a picture in memory once the encoder has had ones on the gpu, which is how a stream goes on when the
 //compositor runs out of layouts to offer
 static void
@@ -1882,6 +1963,7 @@ main(int    argc,
   g_test_add_func("/record-writer/resize-drm", test_resize_drm);
   if (drm_encoder == WAYTATOR_VIDEO_ENCODER_SOFTWARE) {
     g_test_add_func("/record-writer/drm-cpu", test_drm_cpu);
+    g_test_add_func("/record-writer/shrink-drm", test_shrink_drm);
     result = g_test_run();
     remove_tree(cache_home);
     return result;
@@ -1893,6 +1975,8 @@ main(int    argc,
   g_test_add_func("/record-writer/resize-gpu", test_resize_gpu);
   //the rest is the same whichever gpu there is
   if (nvidia) {
+    g_test_add_func("/record-writer/shrink-drm", test_shrink_drm);
+    g_test_add_func("/record-writer/full-gpu", test_full_gpu);
     result = g_test_run();
     remove_tree(cache_home);
     return result;
