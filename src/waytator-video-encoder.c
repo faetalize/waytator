@@ -27,6 +27,81 @@ waytator_video_encoder_open_device(void)
   return device;
 }
 
+static const char *waytator_video_encoder_nvidia_driver = "/proc/driver/nvidia/version";
+
+void
+waytator_video_encoder_set_nvidia_driver(const char *path)
+{
+  waytator_video_encoder_nvidia_driver = path;
+}
+
+//the nvidia gpu's video device, NULL when there is none. looking for the driver first keeps ffmpeg from
+//writing errors about its missing library to the terminal everywhere else
+static AVBufferRef *
+waytator_video_encoder_open_nvidia(void)
+{
+  AVBufferRef *device = NULL;
+
+  if (g_file_test(waytator_video_encoder_nvidia_driver, G_FILE_TEST_EXISTS))
+    av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_CUDA, NULL, NULL, 0);
+  return device;
+}
+
+enum AVPixelFormat
+waytator_video_encoder_device_format(AVBufferRef *device)
+{
+  if (device == NULL)
+    return AV_PIX_FMT_NONE;
+
+  switch (((AVHWDeviceContext *) device->data)->type) {
+  case AV_HWDEVICE_TYPE_VAAPI:
+    return AV_PIX_FMT_VAAPI;
+  case AV_HWDEVICE_TYPE_CUDA:
+    return AV_PIX_FMT_CUDA;
+  default:
+    return AV_PIX_FMT_NONE;
+  }
+}
+
+static gboolean
+waytator_video_encoder_is_nvenc(const char *name)
+{
+  return g_str_has_suffix(name, "_nvenc");
+}
+
+//the devices encoders on the gpu are tried on, each opened when the first encoder for it comes up
+typedef struct {
+  AVBufferRef *vaapi;
+  AVBufferRef *nvidia;
+  gboolean vaapi_opened;
+  gboolean nvidia_opened;
+} WaytatorVideoEncoderDevices;
+
+//the device the encoder called name runs on, which stays devices' own. NULL when it isn't here
+static AVBufferRef *
+waytator_video_encoder_devices_get(WaytatorVideoEncoderDevices *devices,
+                                   const char                  *name)
+{
+  if (waytator_video_encoder_is_nvenc(name)) {
+    if (!devices->nvidia_opened)
+      devices->nvidia = waytator_video_encoder_open_nvidia();
+    devices->nvidia_opened = TRUE;
+    return devices->nvidia;
+  }
+
+  if (!devices->vaapi_opened)
+    devices->vaapi = waytator_video_encoder_open_device();
+  devices->vaapi_opened = TRUE;
+  return devices->vaapi;
+}
+
+static void
+waytator_video_encoder_devices_clear(WaytatorVideoEncoderDevices *devices)
+{
+  av_buffer_unref(&devices->vaapi);
+  av_buffer_unref(&devices->nvidia);
+}
+
 AVBufferRef *
 waytator_video_encoder_new_frames(AVBufferRef       *device,
                                   enum AVPixelFormat sw_format,
@@ -41,7 +116,7 @@ waytator_video_encoder_new_frames(AVBufferRef       *device,
     return NULL;
 
   frames_context = (AVHWFramesContext *) frames->data;
-  frames_context->format = AV_PIX_FMT_VAAPI;
+  frames_context->format = waytator_video_encoder_device_format(device);
   frames_context->sw_format = sw_format;
   frames_context->width = width;
   frames_context->height = height;
@@ -115,7 +190,7 @@ waytator_video_encoder_quality(const char *encoder,
     return (int) round(55 - quality * 0.35);
   if (g_str_has_prefix(encoder, "libvpx"))
     return (int) round(50 - quality * 0.3);
-  if (g_str_equal(encoder, "av1_vaapi"))
+  if (g_str_equal(encoder, "av1_vaapi") || g_str_equal(encoder, "av1_nvenc"))
     return (int) round((55 - quality * 0.35) * 4);
   return (int) round(40 - quality * 0.25);
 }
@@ -130,11 +205,11 @@ const char *const *
 waytator_video_encoder_get_names(WaytatorVideoCodec codec,
                                  gboolean           hardware)
 {
-  static const char *const h264_hardware[] = { "h264_vaapi", NULL };
+  static const char *const h264_hardware[] = { "h264_vaapi", "h264_nvenc", NULL };
   static const char *const h264_software[] = { "libx264", "libopenh264", NULL };
-  static const char *const hevc_hardware[] = { "hevc_vaapi", NULL };
+  static const char *const hevc_hardware[] = { "hevc_vaapi", "hevc_nvenc", NULL };
   static const char *const hevc_software[] = { "libx265", NULL };
-  static const char *const av1_hardware[] = { "av1_vaapi", NULL };
+  static const char *const av1_hardware[] = { "av1_vaapi", "av1_nvenc", NULL };
   static const char *const av1_software[] = { "libsvtav1", "libaom-av1", "librav1e", NULL };
   static const char *const vp9_hardware[] = { "vp9_vaapi", NULL };
   static const char *const vp9_software[] = { "libvpx-vp9", NULL };
@@ -197,10 +272,11 @@ waytator_video_encoder_hardware_encodes(const AVCodec *codec,
   if (context != NULL) {
     context->width = width;
     context->height = height;
-    context->pix_fmt = AV_PIX_FMT_VAAPI;
+    context->pix_fmt = waytator_video_encoder_device_format(device);
     context->time_base = (AVRational) { 1, 30 };
-    context->global_quality = 25;
+    context->framerate = (AVRational) { 30, 1 };
     context->hw_frames_ctx = av_buffer_ref(frames);
+    waytator_video_encoder_configure(context, 50, 1.0, WAYTATOR_VIDEO_ENCODE_LIVE);
     works = avcodec_open2(context, codec, NULL) >= 0;
   }
 
@@ -262,32 +338,34 @@ void
 waytator_video_encoder_probe_hardware(const char *const *names,
                                       gboolean          *works)
 {
-  AVBufferRef *device = waytator_video_encoder_open_device();
+  WaytatorVideoEncoderDevices devices = { 0 };
 
   for (guint i = 0; names[i] != NULL; i++) {
+    AVBufferRef *device = waytator_video_encoder_devices_get(&devices, names[i]);
     const AVCodec *found = device != NULL ? avcodec_find_encoder_by_name(names[i]) : NULL;
 
     works[i] = found != NULL
             && waytator_video_encoder_hardware_encodes(found, device, WAYTATOR_VIDEO_ENCODER_COMMON_WIDTH,
                                                        WAYTATOR_VIDEO_ENCODER_COMMON_HEIGHT);
   }
-  av_buffer_unref(&device);
+  waytator_video_encoder_devices_clear(&devices);
 }
 
-//the first encoder on device that encodes a width by height picture in codec, NULL when none does
+//the first encoder on one of devices that encodes a width by height picture in codec, NULL when none does
 static const AVCodec *
-waytator_video_encoder_find_hardware(WaytatorVideoCodec codec,
-                                     AVBufferRef       *device,
-                                     int                width,
-                                     int                height,
-                                     gboolean         (*has_encoder)(const char *name))
+waytator_video_encoder_find_hardware(WaytatorVideoCodec           codec,
+                                     WaytatorVideoEncoderDevices *devices,
+                                     int                          width,
+                                     int                          height,
+                                     gboolean                   (*has_encoder)(const char *name))
 {
   const char *const *names = waytator_video_encoder_get_names(codec, TRUE);
 
   for (guint i = 0; names[i] != NULL; i++) {
     const AVCodec *found = has_encoder(names[i]) ? avcodec_find_encoder_by_name(names[i]) : NULL;
+    AVBufferRef *device = found != NULL ? waytator_video_encoder_devices_get(devices, names[i]) : NULL;
 
-    if (found != NULL && waytator_video_encoder_hardware_encodes(found, device, width, height))
+    if (device != NULL && waytator_video_encoder_hardware_encodes(found, device, width, height))
       return found;
   }
   return NULL;
@@ -314,20 +392,18 @@ waytator_video_encoder_choose(WaytatorVideoCodec          codec,
                               GError                    **error)
 {
   const char *software = waytator_video_encoder_find_software(codec, NULL, has_encoder);
-  AVBufferRef *device = NULL;
+  WaytatorVideoEncoderDevices devices = { 0 };
   gboolean other_sizes;
   g_autofree char *wanted = NULL;
 
   waytator_video_encoder_choice_clear(choice);
 
   if (preference != WAYTATOR_VIDEO_ENCODER_SOFTWARE)
-    device = waytator_video_encoder_open_device();
-  if (device != NULL) {
-    choice->codec = waytator_video_encoder_find_hardware(codec, device, width, height, has_encoder);
-    if (choice->codec != NULL) {
-      choice->device = g_steal_pointer(&device);
-      return TRUE;
-    }
+    choice->codec = waytator_video_encoder_find_hardware(codec, &devices, width, height, has_encoder);
+  if (choice->codec != NULL) {
+    choice->device = av_buffer_ref(waytator_video_encoder_devices_get(&devices, choice->codec->name));
+    waytator_video_encoder_devices_clear(&devices);
+    return TRUE;
   }
 
   if (software != NULL)
@@ -335,16 +411,16 @@ waytator_video_encoder_choose(WaytatorVideoCodec          codec,
   if (choice->codec != NULL) {
     if (preference == WAYTATOR_VIDEO_ENCODER_HARDWARE)
       g_debug("No hardware encoder for this profile here, encoding on the cpu");
-    av_buffer_unref(&device);
+    waytator_video_encoder_devices_clear(&devices);
     return TRUE;
   }
 
   //the checks try the gpu at a common size and offer codec when it encodes there, so an export of another
   //size is told that the size is what the gpu can't take. trying again costs only this failing export
-  other_sizes = device != NULL
-             && waytator_video_encoder_find_hardware(codec, device, WAYTATOR_VIDEO_ENCODER_COMMON_WIDTH,
+  other_sizes = preference != WAYTATOR_VIDEO_ENCODER_SOFTWARE
+             && waytator_video_encoder_find_hardware(codec, &devices, WAYTATOR_VIDEO_ENCODER_COMMON_WIDTH,
                                                      WAYTATOR_VIDEO_ENCODER_COMMON_HEIGHT, has_encoder) != NULL;
-  av_buffer_unref(&device);
+  waytator_video_encoder_devices_clear(&devices);
   if (other_sizes) {
     g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
                 "Only the GPU encodes this profile's video here, and it can't encode a %dx%d picture",
@@ -384,7 +460,7 @@ waytator_video_encoder_choice_clear(WaytatorVideoEncoderChoice *choice)
   choice->codec = NULL;
 }
 
-//the encoders on the cpu trade picture for speed with a preset of their own
+//the encoders that trade picture for speed do it with a preset of their own
 static void
 waytator_video_encoder_set_presets(AVCodecContext          *encoder,
                                    WaytatorVideoEncodeSpeed speed)
@@ -407,6 +483,11 @@ waytator_video_encoder_set_presets(AVCodecContext          *encoder,
     if (live)
       av_opt_set(encoder->priv_data, "deadline", "realtime", 0);
     av_opt_set_int(encoder->priv_data, "row-mt", 1, 0);
+  } else if (waytator_video_encoder_is_nvenc(name)) {
+    av_opt_set(encoder->priv_data, "preset", live ? "p4" : "p6", 0);
+    av_opt_set(encoder->priv_data, "tune", live ? "ll" : "hq", 0);
+    //a keyframe that is asked for has to be one a player can start at, which nvenc doesn't make it on its own
+    av_opt_set_int(encoder->priv_data, "forced-idr", 1, 0);
   }
 }
 
@@ -417,13 +498,19 @@ waytator_video_encoder_configure(AVCodecContext          *encoder,
                                  WaytatorVideoEncodeSpeed speed)
 {
   const char *name = encoder->codec->name;
+  const gboolean nvenc = waytator_video_encoder_is_nvenc(name);
 
   encoder->thread_count = 0;
   encoder->gop_size = (int) ceil(av_q2d(encoder->framerate) * keyframe_seconds);
 
   //asked for rather than read off the bit rate, which some encoders start out with on their own
   if (quality >= 0) {
-    if (encoder->pix_fmt == AV_PIX_FMT_VAAPI) {
+    if (nvenc) {
+      //global_quality stays unset, newer ffmpegs refuse to open nvenc with it
+      av_opt_set(encoder->priv_data, "rc", "constqp", 0);
+      av_opt_set_int(encoder->priv_data, "qp", waytator_video_encoder_quality(name, quality), 0);
+      encoder->bit_rate = 0;
+    } else if (encoder->pix_fmt == AV_PIX_FMT_VAAPI) {
       av_opt_set(encoder->priv_data, "rc_mode", "CQP", 0);
       encoder->global_quality = waytator_video_encoder_quality(name, quality);
       av_opt_set_int(encoder->priv_data, "qp", waytator_video_encoder_quality(name, quality), 0);
@@ -435,6 +522,10 @@ waytator_video_encoder_configure(AVCodecContext          *encoder,
       if (g_str_has_prefix(name, "libvpx"))
         encoder->bit_rate = 0;
     }
+  } else if (nvenc) {
+    av_opt_set(encoder->priv_data, "rc", "vbr", 0);
+  } else if (encoder->pix_fmt == AV_PIX_FMT_VAAPI) {
+    av_opt_set(encoder->priv_data, "rc_mode", "VBR", 0);
   }
 
   waytator_video_encoder_set_presets(encoder, speed);

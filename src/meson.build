@@ -76,6 +76,8 @@ waytator_sources = files(
   'waytator-record-audio.h',
   'waytator-record-mixer.c',
   'waytator-record-mixer.h',
+  'waytator-record-nvidia.c',
+  'waytator-record-nvidia.h',
   'waytator-record-portal.c',
   'waytator-record-portal.h',
   'waytator-record-stream.c',

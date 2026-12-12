@@ -193,6 +193,7 @@ test_record_writer = executable(
   'test-record-writer',
   'test-record-writer.c',
   files(
+    '../src/waytator-record-nvidia.c',
     '../src/waytator-record-writer.c',
     '../src/waytator-video-cache.c',
     '../src/waytator-video-encoder.c',
@@ -201,6 +202,14 @@ test_record_writer = executable(
   dependencies: [gio_unix_dep, m_dep, video_deps],
 )
 test('record-writer', test_record_writer, timeout: 300)
+
+#the same on a stand-in for nvidia's driver, which takes nvidia's headers to make
+ffnvcodec_dep = dependency('ffnvcodec', required: false)
+if ffnvcodec_dep.found()
+  subdir('fake-nvidia')
+  test('record-writer-nvidia', test_record_writer, args: ['--nvidia'], env: fake_nvidia_env, timeout: 300)
+  test('video-export-nvidia', test_video_export, args: ['--nvidia'], env: fake_nvidia_env, timeout: 300)
+endif
 
 #a PipeWire daemon of its own stands in for the compositor, sending pictures in memory and on the gpu
 test_record_stream = executable(
@@ -453,6 +462,7 @@ test_record_recorder = executable(
     '../src/waytator-record-portal.c',
     '../src/waytator-record-stream.c',
     '../src/waytator-file-name.c',
+    '../src/waytator-record-nvidia.c',
     '../src/waytator-record-writer.c',
     '../src/waytator-recorder.c',
     '../src/waytator-video-cache.c',

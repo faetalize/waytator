@@ -18,6 +18,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "fake-nvidia/fake-nvidia-test.h"
 #include "waytator-record-writer.h"
 #include "waytator-video-encoder.h"
 
@@ -34,6 +35,8 @@
 
 static const char *test_program;
 static gboolean gpu_available;
+//records on the stand-in driver in fake-nvidia
+static gboolean nvidia;
 static char *dropped_message;
 //where waytator keeps its notes of what it is writing, which a finished recording leaves empty
 static char *cache_home;
@@ -330,9 +333,25 @@ run_finish(Run     *run,
     ;
 }
 
+//that NVENC made the recording, from pictures that stayed on its gpu, at a quality rather than a rate, and with
+//keyframes a player can start at
+static void
+check_nvidia_log(void)
+{
+  g_autofree char *log = fake_nvidia_take_log();
+
+  g_assert_nonnull(strstr(log, " constqp "));
+  g_assert_null(strstr(log, " rate "));
+  g_assert_nonnull(strstr(log, "picture cuda idr\n"));
+  g_assert_null(strstr(log, "intra"));
+  g_assert_null(strstr(log, "memory"));
+}
+
 static void
 run_clear(Run *run)
 {
+  if (nvidia)
+    check_nvidia_log();
   waytator_record_writer_free(run->writer);
   g_clear_error(&run->error);
   g_free(run->unfinished);
@@ -625,6 +644,8 @@ file_contains(const char *path,
 static const char *
 encoder_of(const char *path)
 {
+  if (nvidia)
+    return "h264_nvenc";
   return file_contains(path, "x264") ? "libx264" : "h264_vaapi";
 }
 
@@ -870,16 +891,29 @@ typedef struct {
   AVBufferRef *drm_frames;
 } DrmSource;
 
+//the real gpu that makes the dma-bufs, opened first, as a test on the stand-in driver then closes va-api off
+static AVBufferRef *dmabuf_drm_device;
+static AVBufferRef *dmabuf_va_device;
+
+static void
+open_dmabuf_device(void)
+{
+  if (av_hwdevice_ctx_create(&dmabuf_drm_device, AV_HWDEVICE_TYPE_DRM, "/dev/dri/renderD128", NULL, 0) >= 0)
+    av_hwdevice_ctx_create_derived(&dmabuf_va_device, AV_HWDEVICE_TYPE_VAAPI, dmabuf_drm_device, 0);
+}
+
 static gboolean
-drm_source_open(DrmSource *source)
+drm_source_open(DrmSource *source,
+                int        width,
+                int        height)
 {
   memset(source, 0, sizeof *source);
 
-  if (av_hwdevice_ctx_create(&source->drm_device, AV_HWDEVICE_TYPE_DRM, "/dev/dri/renderD128", NULL, 0) < 0
-      || av_hwdevice_ctx_create_derived(&source->va_device, AV_HWDEVICE_TYPE_VAAPI, source->drm_device, 0) < 0)
+  if (dmabuf_va_device == NULL)
     return FALSE;
-
-  source->va_frames = waytator_video_encoder_new_frames(source->va_device, AV_PIX_FMT_BGR0, WIDTH, HEIGHT, 24);
+  source->drm_device = av_buffer_ref(dmabuf_drm_device);
+  source->va_device = av_buffer_ref(dmabuf_va_device);
+  source->va_frames = waytator_video_encoder_new_frames(source->va_device, AV_PIX_FMT_BGR0, width, height, 24);
   if (source->va_frames == NULL)
     return FALSE;
 
@@ -896,12 +930,12 @@ drm_source_clear(DrmSource *source)
   av_buffer_unref(&source->drm_device);
 }
 
-//a picture in a dma-buf: drawn in memory, uploaded to a surface and exported
+//a picture in a dma-buf with the pixels and the crop of pattern, which it takes: uploaded to a surface and
+//exported
 static AVFrame *
-drm_source_picture(DrmSource *source,
-                   int        step)
+drm_source_upload(DrmSource *source,
+                  AVFrame   *pattern)
 {
-  AVFrame *pattern = make_moving_pattern(AV_PIX_FMT_BGR0, step);
   AVFrame *surface = av_frame_alloc();
   AVFrame *picture = av_frame_alloc();
 
@@ -911,9 +945,58 @@ drm_source_picture(DrmSource *source,
   picture->hw_frames_ctx = av_buffer_ref(source->drm_frames);
   g_assert_cmpint(av_hwframe_map(picture, surface, AV_HWFRAME_MAP_READ), >=, 0);
   g_assert_cmpint(picture->format, ==, AV_PIX_FMT_DRM_PRIME);
+  picture->crop_left = pattern->crop_left;
+  picture->crop_top = pattern->crop_top;
+  picture->crop_right = pattern->crop_right;
+  picture->crop_bottom = pattern->crop_bottom;
 
   av_frame_free(&pattern);
   av_frame_free(&surface);
+  return picture;
+}
+
+static AVFrame *
+drm_source_picture(DrmSource *source,
+                   int        step)
+{
+  return drm_source_upload(source, make_moving_pattern(AV_PIX_FMT_BGR0, step));
+}
+
+//a picture in one of the compositor's buffers, which are counted in n_held for as long as they are kept
+typedef struct {
+  AVFrame *original;
+  gint *n_held;
+} HeldBuffer;
+
+static void
+held_free(void    *opaque,
+          uint8_t *data)
+{
+  HeldBuffer *held = opaque;
+
+  g_atomic_int_add(held->n_held, -1);
+  av_frame_free(&held->original);
+  g_free(held);
+  av_free(data);
+}
+
+static AVFrame *
+drm_source_held(DrmSource *source,
+                int        step,
+                gint      *n_held)
+{
+  HeldBuffer *held = g_new0(HeldBuffer, 1);
+  AVFrame *picture = av_frame_alloc();
+
+  held->original = drm_source_picture(source, step);
+  held->n_held = n_held;
+  g_atomic_int_inc(n_held);
+  picture->format = AV_PIX_FMT_DRM_PRIME;
+  picture->width = held->original->width;
+  picture->height = held->original->height;
+  picture->hw_frames_ctx = av_buffer_ref(held->original->hw_frames_ctx);
+  picture->data[0] = av_memdup(held->original->data[0], sizeof(AVDRMFrameDescriptor));
+  picture->buf[0] = av_buffer_create(picture->data[0], sizeof(AVDRMFrameDescriptor), held_free, held, 0);
   return picture;
 }
 
@@ -960,7 +1043,7 @@ check_drm_recording(WaytatorVideoEncoder encoder,
   AVFrame *first;
 
   g_mkdir_with_parents(output, 0700);
-  if (!drm_source_open(&source)) {
+  if (!drm_source_open(&source, WIDTH, HEIGHT)) {
     drm_source_clear(&source);
     remove_tree(folder);
     g_test_skip("no dma-bufs from this gpu");
@@ -1018,12 +1101,55 @@ test_drm_cpu(void)
   check_drm_recording(WAYTATOR_VIDEO_ENCODER_SOFTWARE, "drm-cpu");
 }
 
+//the compositor has a few buffers and stops sending pictures once they are all out, so each has to come back
+//as soon as its picture is encoded
+static void
+test_drm_buffers_returned(void)
+{
+  g_autofree char *folder = g_dir_make_tmp("waytator-record-test-XXXXXX", NULL);
+  DrmSource source;
+  Run run;
+  gint n_held = 0;
+
+  if (!gpu_available || !drm_source_open(&source, WIDTH, HEIGHT)) {
+    g_test_skip("no dma-bufs from this gpu");
+    remove_tree(folder);
+    return;
+  }
+
+  run_open(&run, folder, "returned", WAYTATOR_VIDEO_ENCODER_HARDWARE, FALSE);
+  for (int step = 0; step < 8; step++) {
+    const gint64 deadline = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+
+    waytator_record_writer_add_picture(run.writer, drm_source_held(&source, step, &n_held), BASE + step * 100000);
+    while (g_atomic_int_get(&n_held) > 0 && g_get_monotonic_time() < deadline)
+      g_usleep(1000);
+    g_assert_cmpint(g_atomic_int_get(&n_held), ==, 0);
+  }
+  run_finish(&run, 900000);
+  g_assert_no_error(run.error);
+  g_assert_true(run.ok);
+  g_assert_cmpuint(g_atomic_int_get(&run.n_rejected), ==, 0);
+
+  run_clear(&run);
+  drm_source_clear(&source);
+  remove_tree(folder);
+}
+
 //----- crop and resizing
 
+//pixels as a picture in memory, or in a dma-buf of source when there is one
+static AVFrame *
+picture_from(DrmSource *source,
+             AVFrame   *pixels)
+{
+  return source != NULL ? drm_source_upload(source, pixels) : pixels;
+}
 
 //the part a crop keeps has a colour in each quarter and magenta all around it
 static void
 check_crop(WaytatorVideoEncoder encoder,
+           DrmSource           *source,
            const char          *name)
 {
   g_autofree char *folder = g_dir_make_tmp("waytator-record-test-XXXXXX", NULL);
@@ -1056,12 +1182,13 @@ check_crop(WaytatorVideoEncoder encoder,
     picture->crop_top = 6;
     picture->crop_right = 8;
     picture->crop_bottom = 6;
-    waytator_record_writer_add_picture(run.writer, picture, BASE + step * 100000);
+    waytator_record_writer_add_picture(run.writer, picture_from(source, picture), BASE + step * 100000);
   }
   run_finish(&run, 400000);
   g_assert_no_error(run.error);
   g_assert_true(run.ok);
   g_assert_cmpuint(run.n_failed, ==, 0);
+  g_assert_cmpuint(g_atomic_int_get(&run.n_rejected), ==, 0);
 
   recording_read(&recording, run.path);
   g_test_message("%s: %dx%d, %zu bytes, %s", name, recording.width, recording.height, file_size(run.path), encoder_of(run.path));
@@ -1091,18 +1218,78 @@ test_crop_gpu(void)
     g_test_skip("no VA-API device here");
     return;
   }
-  check_crop(WAYTATOR_VIDEO_ENCODER_HARDWARE, "crop-gpu");
+  check_crop(WAYTATOR_VIDEO_ENCODER_HARDWARE, NULL, "crop-gpu");
 }
 
 static void
 test_crop_cpu(void)
 {
-  check_crop(WAYTATOR_VIDEO_ENCODER_SOFTWARE, "crop-cpu");
+  check_crop(WAYTATOR_VIDEO_ENCODER_SOFTWARE, NULL, "crop-cpu");
+}
+
+static void
+test_crop_drm(void)
+{
+  DrmSource source;
+
+  if (gpu_available && drm_source_open(&source, WIDTH, HEIGHT))
+    check_crop(WAYTATOR_VIDEO_ENCODER_HARDWARE, &source, "crop-drm");
+  else
+    g_test_skip("no dma-bufs from this gpu");
+  drm_source_clear(&source);
+}
+
+//the lower part of the screen in its full width, red with magenta above it
+static void
+test_crop_drm_full_width(void)
+{
+  g_autofree char *folder = g_dir_make_tmp("waytator-record-test-XXXXXX", NULL);
+  static const guint8 magenta[] = { 255, 0, 255 };
+  DrmSource source;
+  Run run;
+  Recording recording;
+  AVFrame *picture;
+  AVFrame *rgb;
+
+  if (!gpu_available || !drm_source_open(&source, WIDTH, HEIGHT)) {
+    g_test_skip("no dma-bufs from this gpu");
+    remove_tree(folder);
+    return;
+  }
+
+  run_setup(&run, folder, "crop-wide", WAYTATOR_VIDEO_ENCODER_HARDWARE, FALSE);
+  run.options.crop_y = 160;
+  run.options.crop_width = WIDTH;
+  run.options.crop_height = 200;
+  run_start(&run);
+  picture = new_picture(AV_PIX_FMT_BGR0, WIDTH, HEIGHT, magenta);
+  fill_rectangle(picture, 0, 160, WIDTH, 200, square_colours[RED]);
+  waytator_record_writer_add_picture(run.writer, drm_source_upload(&source, picture), BASE);
+  run_finish(&run, 400000);
+  g_assert_no_error(run.error);
+  g_assert_true(run.ok);
+
+  recording_read(&recording, run.path);
+  g_assert_cmpint(recording.width, ==, WIDTH);
+  g_assert_cmpint(recording.height, ==, 200);
+  rgb = to_rgb(&recording, recording_frame_at(&recording, 0.15));
+  check_colour(rgb, 10, 1, square_colours[RED], COLOUR_TOLERANCE);
+  check_colour(rgb, 320, 100, square_colours[RED], COLOUR_TOLERANCE);
+  check_colour(rgb, 630, 198, square_colours[RED], COLOUR_TOLERANCE);
+  av_frame_free(&rgb);
+
+  recording_clear(&recording);
+  run_clear(&run);
+  drm_source_clear(&source);
+  remove_tree(folder);
 }
 
 //a picture of another shape is fitted inside, with black around it
 static void
 check_resize(WaytatorVideoEncoder encoder,
+             DrmSource           *normal,
+             DrmSource           *narrow,
+             DrmSource           *wide,
              const char          *name)
 {
   g_autofree char *folder = g_dir_make_tmp("waytator-record-test-XXXXXX", NULL);
@@ -1114,13 +1301,15 @@ check_resize(WaytatorVideoEncoder encoder,
   AVFrame *rgb;
 
   run_open(&run, folder, name, encoder, FALSE);
-  waytator_record_writer_add_picture(run.writer, make_pattern(AV_PIX_FMT_BGR0), BASE);
-  waytator_record_writer_add_picture(run.writer, make_pattern(AV_PIX_FMT_BGR0), BASE + 200000);
+  waytator_record_writer_add_picture(run.writer, picture_from(normal, make_pattern(AV_PIX_FMT_BGR0)), BASE);
+  waytator_record_writer_add_picture(run.writer, picture_from(normal, make_pattern(AV_PIX_FMT_BGR0)), BASE + 200000);
   //narrower, so it gets bars at the sides
-  waytator_record_writer_add_picture(run.writer, new_picture(AV_PIX_FMT_BGR0, 320, HEIGHT, green), BASE + 1000000);
+  waytator_record_writer_add_picture(run.writer, picture_from(narrow, new_picture(AV_PIX_FMT_BGR0, 320, HEIGHT, green)),
+                                     BASE + 1000000);
   //wider, so it gets bars above and below
-  waytator_record_writer_add_picture(run.writer, new_picture(AV_PIX_FMT_BGR0, 1280, HEIGHT, blue), BASE + 2000000);
-  waytator_record_writer_add_picture(run.writer, make_pattern(AV_PIX_FMT_BGR0), BASE + 3000000);
+  waytator_record_writer_add_picture(run.writer, picture_from(wide, new_picture(AV_PIX_FMT_BGR0, 1280, HEIGHT, blue)),
+                                     BASE + 2000000);
+  waytator_record_writer_add_picture(run.writer, picture_from(normal, make_pattern(AV_PIX_FMT_BGR0)), BASE + 3000000);
   run_finish(&run, 4000000);
   g_assert_no_error(run.error);
   g_assert_true(run.ok);
@@ -1159,13 +1348,61 @@ test_resize_gpu(void)
     g_test_skip("no VA-API device here");
     return;
   }
-  check_resize(WAYTATOR_VIDEO_ENCODER_HARDWARE, "resize-gpu");
+  check_resize(WAYTATOR_VIDEO_ENCODER_HARDWARE, NULL, NULL, NULL, "resize-gpu");
 }
 
 static void
 test_resize_cpu(void)
 {
-  check_resize(WAYTATOR_VIDEO_ENCODER_SOFTWARE, "resize-cpu");
+  check_resize(WAYTATOR_VIDEO_ENCODER_SOFTWARE, NULL, NULL, NULL, "resize-cpu");
+}
+
+static void
+test_resize_drm(void)
+{
+  DrmSource sources[3] = { 0 };
+
+  if (gpu_available
+      && drm_source_open(&sources[0], WIDTH, HEIGHT)
+      && drm_source_open(&sources[1], 320, HEIGHT)
+      && drm_source_open(&sources[2], 1280, HEIGHT))
+    check_resize(WAYTATOR_VIDEO_ENCODER_HARDWARE, &sources[0], &sources[1], &sources[2], "resize-drm");
+  else
+    g_test_skip("no dma-bufs from this gpu");
+  for (guint i = 0; i < G_N_ELEMENTS(sources); i++)
+    drm_source_clear(&sources[i]);
+}
+
+//a picture in memory once the encoder has had ones on the gpu, which is how a stream goes on when the
+//compositor runs out of layouts to offer
+static void
+test_drm_then_memory(void)
+{
+  g_autofree char *folder = g_dir_make_tmp("waytator-record-test-XXXXXX", NULL);
+  DrmSource source;
+  Run run;
+  Recording recording;
+
+  if (!gpu_available || !drm_source_open(&source, WIDTH, HEIGHT)) {
+    g_test_skip("no dma-bufs from this gpu");
+    remove_tree(folder);
+    return;
+  }
+
+  run_open(&run, folder, "then-memory", WAYTATOR_VIDEO_ENCODER_HARDWARE, FALSE);
+  waytator_record_writer_add_picture(run.writer, drm_source_picture(&source, 0), BASE);
+  waytator_record_writer_add_picture(run.writer, make_moving_pattern(AV_PIX_FMT_BGR0, 1), BASE + 500000);
+  run_finish(&run, 1000000);
+  g_assert_no_error(run.error);
+  g_assert_true(run.ok);
+
+  recording_read(&recording, run.path);
+  check_pattern(&recording, 0.2);
+  check_pattern(&recording, 0.7);
+  recording_clear(&recording);
+  run_clear(&run);
+  drm_source_clear(&source);
+  remove_tree(folder);
 }
 
 //sound that never comes still leaves a sound track, in silence
@@ -1251,7 +1488,7 @@ test_drm_leaks(void)
   Run run;
   int before;
 
-  if (!gpu_available || !drm_source_open(&source)) {
+  if (!gpu_available || !drm_source_open(&source, WIDTH, HEIGHT)) {
     g_test_skip("no dma-bufs from this gpu");
     remove_tree(folder);
     return;
@@ -1617,8 +1854,13 @@ main(int    argc,
   cache_home = g_dir_make_tmp("waytator-record-cache-XXXXXX", NULL);
   g_setenv("XDG_CACHE_HOME", cache_home, TRUE);
 
+  nvidia = fake_nvidia_wanted(&argc, &argv);
   g_test_init(&argc, &argv, NULL);
   g_log_set_handler(NULL, G_LOG_LEVEL_DEBUG, catch_debug, NULL);
+
+  open_dmabuf_device();
+  if (nvidia)
+    fake_nvidia_start(cache_home);
 
   //a gpu that is there but can't encode is as good as none
   gpu_available = waytator_video_encoder_choose(WAYTATOR_VIDEO_CODEC_H264, WAYTATOR_VIDEO_ENCODER_HARDWARE,
@@ -1627,16 +1869,27 @@ main(int    argc,
   waytator_video_encoder_choice_clear(&choice);
 
   g_test_add_func("/record-writer/memory-gpu", test_memory_gpu);
-  g_test_add_func("/record-writer/memory-cpu", test_memory_cpu);
   g_test_add_func("/record-writer/memory-formats", test_memory_formats);
   g_test_add_func("/record-writer/drm-gpu", test_drm_gpu);
+  g_test_add_func("/record-writer/drm-leaks", test_drm_leaks);
+  g_test_add_func("/record-writer/drm-buffers-returned", test_drm_buffers_returned);
+  g_test_add_func("/record-writer/drm-then-memory", test_drm_then_memory);
+  g_test_add_func("/record-writer/crop-gpu", test_crop_gpu);
+  g_test_add_func("/record-writer/crop-drm", test_crop_drm);
+  g_test_add_func("/record-writer/crop-drm-full-width", test_crop_drm_full_width);
+  g_test_add_func("/record-writer/resize-gpu", test_resize_gpu);
+  g_test_add_func("/record-writer/resize-drm", test_resize_drm);
+  //the rest is the same whichever gpu there is
+  if (nvidia) {
+    result = g_test_run();
+    remove_tree(cache_home);
+    return result;
+  }
+  g_test_add_func("/record-writer/memory-cpu", test_memory_cpu);
   g_test_add_func("/record-writer/drm-cpu", test_drm_cpu);
   g_test_add_func("/record-writer/silent-sound", test_silent_sound);
   g_test_add_func("/record-writer/sound-gaps", test_sound_gaps);
-  g_test_add_func("/record-writer/drm-leaks", test_drm_leaks);
-  g_test_add_func("/record-writer/crop-gpu", test_crop_gpu);
   g_test_add_func("/record-writer/crop-cpu", test_crop_cpu);
-  g_test_add_func("/record-writer/resize-gpu", test_resize_gpu);
   g_test_add_func("/record-writer/resize-cpu", test_resize_cpu);
   g_test_add_func("/record-writer/crash-lively", test_crash_lively);
   g_test_add_func("/record-writer/crash-static", test_crash_static);

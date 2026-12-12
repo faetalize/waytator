@@ -1,0 +1,14 @@
+#under the names FFmpeg looks for, in a folder of their own that only the tests for them look in
+foreach name : ['cuda', 'nvidia-encode']
+  shared_library(
+    name,
+    'fake-nvidia.c',
+    c_args: ['-D_GNU_SOURCE'],
+    gnu_symbol_visibility: 'hidden',
+    soversion: '1',
+    dependencies: [ffnvcodec_dep, avcodec_dep, avutil_dep, opengl_dep],
+  )
+endforeach
+
+fake_nvidia_env = environment()
+fake_nvidia_env.prepend('LD_LIBRARY_PATH', meson.current_build_dir())
