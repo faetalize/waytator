@@ -13,6 +13,8 @@
 #include "waytator-settings.h"
 #include "waytator-window.h"
 
+#include <glib/gstdio.h>
+#include <unistd.h>
 #include <gtk4-layer-shell.h>
 #include <string.h>
 
@@ -47,6 +49,8 @@ typedef struct {
   WaytatorRecordingBar *bar;
   //why it stopped before anyone asked it to, NULL when it did not
   char *ended_reason;
+  //made without autosave and not copied, so it is removed unless user saves it manually
+  gboolean unsaved;
   GFile *file;
   gboolean copied;
   //NULL without a session bus to notify on
@@ -189,11 +193,77 @@ waytator_recording_get_monitor(WaytatorRecording *rec,
   return monitor;
 }
 
+//recordings in the recordings folder that were neither saved nor copied, by path
+static GHashTable *waytator_recording_unsaved_paths;
+
+gboolean
+waytator_recording_take_unsaved(const char *path)
+{
+  return waytator_recording_unsaved_paths != NULL && g_hash_table_remove(waytator_recording_unsaved_paths, path);
+}
+
+static void
+waytator_recording_discard_reaped(GPid     pid,
+                                  gint     status,
+                                  gpointer user_data)
+{
+  (void) status;
+  (void) user_data;
+  g_spawn_close_pid(pid);
+}
+
+void
+waytator_recording_discard_file(const char *path)
+{
+  const pid_t pid = fork();
+
+  //the child only unlinks and leaves, nothing else is safe to do in it. it outlives Waytator if that closes first, and waytator doesn't wait for it
+  if (pid == 0) {
+    unlink(path);
+    _exit(0);
+  }
+  if (pid > 0)
+    g_child_watch_add(pid, waytator_recording_discard_reaped, NULL);
+  else
+    g_unlink(path);
+}
+
+void
+waytator_recording_discard_unsaved(void)
+{
+  GHashTableIter iter;
+  gpointer path;
+
+  if (waytator_recording_unsaved_paths == NULL)
+    return;
+  g_hash_table_iter_init(&iter, waytator_recording_unsaved_paths);
+  while (g_hash_table_iter_next(&iter, &path, NULL))
+    waytator_recording_discard_file(path);
+  g_clear_pointer(&waytator_recording_unsaved_paths, g_hash_table_unref);
+}
+
+//kept until it is saved or copied. a recording that was copied to the clipboard is its own keeper
+static void
+waytator_recording_mark_unsaved(WaytatorRecording *rec)
+{
+  g_autofree char *path = g_file_get_path(rec->file);
+
+  if (path == NULL || waytator_settings_recording_autosaves(&rec->settings) || rec->copied)
+    return;
+  if (waytator_recording_unsaved_paths == NULL)
+    waytator_recording_unsaved_paths = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+  g_hash_table_add(waytator_recording_unsaved_paths, g_steal_pointer(&path));
+  rec->unsaved = TRUE;
+}
+
 static char *
 waytator_recording_notification_body(WaytatorRecording *rec)
 {
   g_autofree char *folder = waytator_screenshot_display_path(rec->settings.recording_save_dir);
-  g_autofree char *saved = rec->copied
+  //without autosave it stays in the folder only once it is saved from the editor or copied
+  g_autofree char *saved = rec->unsaved
+                         ? g_strdup_printf("Not saved yet, it is removed from %s when Waytator closes. Edit it and save it to keep it.", folder)
+                         : rec->copied
                          ? g_strdup_printf("Saved to %s and copied to the clipboard.", folder)
                          : g_strdup_printf("Saved to %s.", folder);
   g_autofree char *reason = NULL;
@@ -242,7 +312,7 @@ waytator_recording_notification_gone(WaytatorNotification *notification,
 
   //with nothing to show a notification, the terminal is the only place left to say where it went
   if (!shown)
-    g_printerr("Recording saved: %s\n", rec->body);
+    g_printerr("Recording %s: %s\n", rec->unsaved ? "finished" : "saved", rec->body);
   waytator_recording_free(rec);
 }
 
@@ -254,6 +324,7 @@ waytator_recording_saved(WaytatorRecording *rec)
   waytator_recording_current = NULL;
   waytator_recording_stop_working(rec);
   waytator_recording_changed(rec);
+  waytator_recording_mark_unsaved(rec);
 
   if (!rec->notify) {
     if (rec->ended_reason != NULL)
@@ -267,13 +338,13 @@ waytator_recording_saved(WaytatorRecording *rec)
 
   rec->body = waytator_recording_notification_body(rec);
   if (rec->notification == NULL) {
-    g_printerr("Recording saved: %s\n", rec->body);
+    g_printerr("Recording %s: %s\n", rec->unsaved ? "finished" : "saved", rec->body);
     waytator_recording_free(rec);
     return;
   }
 
   waytator_notification_show(rec->notification,
-                             "Recording saved",
+                             rec->unsaved ? "Recording finished" : "Recording saved",
                              rec->body,
                              (const char *const[]) { "default", "Edit", "open", "Open folder", "edit", "Edit", NULL },
                              NULL);

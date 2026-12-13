@@ -26,6 +26,25 @@ waytator_settings_default_recording_dir(void)
   return g_build_filename(g_get_home_dir(), "Videos", "Screencasts", NULL);
 }
 
+gboolean
+waytator_settings_screenshot_autosaves(const WaytatorSettings *settings)
+{
+  return settings->screenshot_autosave && *settings->screenshot_save_dir != '\0';
+}
+
+gboolean
+waytator_settings_recording_autosaves(const WaytatorSettings *settings)
+{
+  return settings->recording_autosave && *settings->recording_save_dir != '\0';
+}
+
+gboolean
+waytator_settings_recording_opens_editor(const WaytatorSettings *settings)
+{
+  return settings->recording_open_editor
+      || (!waytator_settings_recording_autosaves(settings) && !settings->recording_copy);
+}
+
 char *
 waytator_settings_path(void)
 {
@@ -36,6 +55,7 @@ void
 waytator_settings_init(WaytatorSettings *settings)
 {
   settings->screenshot_save_dir = waytator_settings_default_save_dir();
+  settings->screenshot_autosave = TRUE;
   settings->screenshot_copy = TRUE;
   settings->screenshot_file_name = g_strdup(WAYTATOR_SCREENSHOT_NAME_DEFAULT);
   settings->screenshot_open_editor = TRUE;
@@ -44,6 +64,7 @@ waytator_settings_init(WaytatorSettings *settings)
   settings->record_system_sound = TRUE;
   settings->record_microphone = FALSE;
   settings->recording_save_dir = waytator_settings_default_recording_dir();
+  settings->recording_autosave = TRUE;
   settings->recording_copy = TRUE;
   settings->recording_file_name = g_strdup(WAYTATOR_RECORDING_NAME_DEFAULT);
   settings->recording_open_editor = TRUE;
@@ -101,6 +122,12 @@ waytator_settings_read(WaytatorSettings *settings,
       settings->screenshot_save_dir = g_strdup("");
   }
 
+  if (g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, "screenshot_autosave", NULL))
+    settings->screenshot_autosave = g_key_file_get_boolean(key_file,
+                                                           WAYTATOR_SETTINGS_GROUP,
+                                                           "screenshot_autosave",
+                                                           NULL);
+
   if (g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, "screenshot_copy", NULL))
     settings->screenshot_copy = g_key_file_get_boolean(key_file,
                                                        WAYTATOR_SETTINGS_GROUP,
@@ -150,6 +177,12 @@ waytator_settings_read(WaytatorSettings *settings,
       settings->recording_save_dir = g_steal_pointer(&folder);
     }
   }
+
+  if (g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, "recording_autosave", NULL))
+    settings->recording_autosave = g_key_file_get_boolean(key_file,
+                                                          WAYTATOR_SETTINGS_GROUP,
+                                                          "recording_autosave",
+                                                          NULL);
 
   if (g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, "recording_copy", NULL))
     settings->recording_copy = g_key_file_get_boolean(key_file,
@@ -260,6 +293,10 @@ waytator_settings_write(const WaytatorSettings *settings,
                         settings->screenshot_save_dir);
   g_key_file_set_boolean(key_file,
                          WAYTATOR_SETTINGS_GROUP,
+                         "screenshot_autosave",
+                         settings->screenshot_autosave);
+  g_key_file_set_boolean(key_file,
+                         WAYTATOR_SETTINGS_GROUP,
                          "screenshot_copy",
                          settings->screenshot_copy);
   waytator_settings_write_file_name(key_file,
@@ -290,6 +327,10 @@ waytator_settings_write(const WaytatorSettings *settings,
                         WAYTATOR_SETTINGS_GROUP,
                         "recording_save_dir",
                         settings->recording_save_dir);
+  g_key_file_set_boolean(key_file,
+                         WAYTATOR_SETTINGS_GROUP,
+                         "recording_autosave",
+                         settings->recording_autosave);
   g_key_file_set_boolean(key_file,
                          WAYTATOR_SETTINGS_GROUP,
                          "recording_copy",
