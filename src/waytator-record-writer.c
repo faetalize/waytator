@@ -1239,6 +1239,22 @@ waytator_record_writer_quit(WaytatorRecordWriter *writer)
   return g_atomic_int_get(&writer->quit) != 0;
 }
 
+//gives the file its name unless something has that name already, which is EEXIST
+static int
+waytator_record_writer_rename(const char *from,
+                              const char *to)
+{
+#if defined(RENAME_NOREPLACE) && !defined(WAYTATOR_RECORD_WRITER_NO_RENAMEAT2)
+  return renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE);
+#else
+  //FreeBSD 14 has no rename that won't replace, but a hard link never does
+  if (link(from, to) != 0)
+    return -1;
+  g_unlink(from);
+  return 0;
+#endif
+}
+
 //the unfinished file copied packet by packet into a plain mp4 with its index in front, next to where it
 //goes, and moved there when it is whole
 static gboolean
@@ -1392,7 +1408,7 @@ done:
   }
 
   //never over something that is there
-  if (ok && renameat2(AT_FDCWD, partial, AT_FDCWD, writer->options.path, RENAME_NOREPLACE) != 0) {
+  if (ok && waytator_record_writer_rename(partial, writer->options.path) != 0) {
     int saved = errno;
 
     //a file system that can't say no to replacing gets a look first

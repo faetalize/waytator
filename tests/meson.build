@@ -202,6 +202,24 @@ test_record_writer = executable(
 )
 test('record-writer', test_record_writer, timeout: 300)
 
+#the same on a system without renameat2, like FreeBSD 14. only the cases that get to naming the file, the rest is alike
+test_record_writer_link = executable(
+  'test-record-writer-link',
+  'test-record-writer.c',
+  files(
+    '../src/waytator-record-writer.c',
+    '../src/waytator-video-cache.c',
+    '../src/waytator-video-encoder.c',
+  ),
+  c_args: '-DWAYTATOR_RECORD_WRITER_NO_RENAMEAT2',
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep, m_dep, video_deps],
+)
+test('record-writer-link', test_record_writer_link,
+  args: ['-p', '/record-writer/memory-cpu', '-p', '/record-writer/name-taken'],
+  timeout: 120,
+)
+
 #a PipeWire daemon of its own stands in for the compositor, sending pictures in memory and on the gpu
 test_record_stream = executable(
   'test-record-stream',

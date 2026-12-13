@@ -1488,6 +1488,34 @@ test_nothing_recorded(void)
   remove_tree(folder);
 }
 
+//a file that took the name while the recording ran stays as it is, and so does what was recorded
+static void
+test_name_taken(void)
+{
+  g_autofree char *folder = g_dir_make_tmp("waytator-record-test-XXXXXX", NULL);
+  g_autofree char *listing = NULL;
+  g_autofree char *kept = NULL;
+  Run run;
+
+  run_open(&run, folder, "taken", WAYTATOR_VIDEO_ENCODER_SOFTWARE, TRUE);
+  for (int i = 0; i < 5; i++)
+    waytator_record_writer_add_picture(run.writer, make_moving_pattern(AV_PIX_FMT_BGR0, i), BASE + i * 100000);
+  feed_sound(run.writer, 0, 500000);
+  g_assert_true(g_file_set_contents(run.path, "someone else's", -1, NULL));
+  run_finish(&run, 500000);
+
+  g_assert_error(run.error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+  g_assert_false(run.ok);
+  g_assert_true(g_file_get_contents(run.path, &kept, NULL, NULL));
+  g_assert_cmpstr(kept, ==, "someone else's");
+  g_assert_cmpint(file_size(run.unfinished), >, 0);
+  listing = list_folder(folder);
+  g_assert_null(strstr(listing, ".partial"));
+
+  run_clear(&run);
+  remove_tree(folder);
+}
+
 static void
 test_free_without_finish(void)
 {
@@ -1642,6 +1670,7 @@ main(int    argc,
   g_test_add_func("/record-writer/crash-static", test_crash_static);
   g_test_add_func("/record-writer/disk-full", test_disk_full);
   g_test_add_func("/record-writer/nothing-recorded", test_nothing_recorded);
+  g_test_add_func("/record-writer/name-taken", test_name_taken);
   g_test_add_func("/record-writer/free-without-finish", test_free_without_finish);
   g_test_add_func("/record-writer/free-during-finish", test_free_during_finish);
   g_test_add_func("/record-writer/queue-cap", test_queue_cap);
