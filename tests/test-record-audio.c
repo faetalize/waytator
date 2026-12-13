@@ -12,12 +12,13 @@
 #include <math.h>
 #include <signal.h>
 #include <string.h>
-#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include "waytator-record-audio.h"
+
+#include "test-process.h"
 
 #define RATE WAYTATOR_RECORD_AUDIO_RATE
 #define CHANNELS WAYTATOR_RECORD_AUDIO_CHANNELS
@@ -56,7 +57,7 @@ child_setup(gpointer data)
 {
   (void) data;
   setsid();
-  prctl(PR_SET_PDEATHSIG, SIGKILL);
+  test_die_with_parent(SIGKILL);
 }
 
 static GPid

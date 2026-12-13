@@ -6,13 +6,14 @@
 #include <math.h>
 #include <glib/gstdio.h>
 #include <signal.h>
-#include <sys/prctl.h>
 #include <sys/un.h>
 
 #include "waytator-color-widgets.h"
 #include "waytator-last-tool.h"
 #include "waytator-stroke.h"
 #include "waytator-window-private.h"
+
+#include "test-process.h"
 
 static AdwApplication *test_app;
 
@@ -697,7 +698,7 @@ test_die_with_us(gpointer user_data)
 {
   (void) user_data;
 
-  prctl(PR_SET_PDEATHSIG, SIGKILL);
+  test_die_with_parent(SIGKILL);
 }
 
 //a folder of the test's own for broadwayd's sockets, short enough for a socket's path

@@ -21,6 +21,8 @@
 #include "waytator-record-writer.h"
 #include "waytator-video-encoder.h"
 
+#include "test-process.h"
+
 #define WIDTH 640
 #define HEIGHT 360
 #define SQUARE 80
@@ -1231,17 +1233,6 @@ test_sound_gaps(void)
   remove_tree(folder);
 }
 
-static int
-open_files(void)
-{
-  g_autoptr(GDir) dir = g_dir_open("/proc/self/fd", 0, NULL);
-  int count = 0;
-
-  while (dir != NULL && g_dir_read_name(dir) != NULL)
-    count++;
-  return count;
-}
-
 //pictures in dma-bufs by the hundred leave nothing behind
 static void
 test_drm_leaks(void)
@@ -1263,7 +1254,7 @@ test_drm_leaks(void)
 
     run_open(&run, folder, name, WAYTATOR_VIDEO_ENCODER_HARDWARE, TRUE);
     if (round == 1)
-      before = open_files();
+      before = test_count_open_files();
     for (int step = 0; step < 300; step++) {
       AVFrame *picture = drm_source_picture(&source, step);
 
@@ -1278,8 +1269,8 @@ test_drm_leaks(void)
     run_clear(&run);
   }
 
-  g_test_message("leaks: %d files open before the second round and %d after", before, open_files());
-  g_assert_cmpint(open_files(), <=, before + 1);
+  g_test_message("leaks: %d files open before the second round and %d after", before, test_count_open_files());
+  g_assert_cmpint(test_count_open_files(), <=, before + 1);
 
   drm_source_clear(&source);
   remove_tree(folder);

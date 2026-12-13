@@ -5,11 +5,12 @@
 #include <glib/gstdio.h>
 #include <signal.h>
 #include <string.h>
-#include <sys/prctl.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 #include "waytator-choice-list.h"
+
+#include "test-process.h"
 
 static char *
 test_reason(guint    position,
@@ -125,7 +126,7 @@ test_die_with_us(gpointer user_data)
 {
   (void) user_data;
 
-  prctl(PR_SET_PDEATHSIG, SIGKILL);
+  test_die_with_parent(SIGKILL);
 }
 
 //a folder of the test's own for broadwayd's sockets. in TMPDIR, unless that is long enough to make a socket's

@@ -10,11 +10,12 @@
 #include <signal.h>
 #include <spa/buffer/meta.h>
 #include <sys/mman.h>
-#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "test-process.h"
 
 char *test_root;
 char *test_pipewire;
@@ -217,7 +218,7 @@ test_daemon_child_setup(gpointer data)
 {
   (void) data;
   //the daemon goes with the test, even when the test is killed or fails an assertion
-  prctl(PR_SET_PDEATHSIG, SIGKILL);
+  test_die_with_parent(SIGKILL);
   if (g_getenv("WAYTATOR_TEST_DAEMON_LOG") != NULL) {
     int log = open(g_getenv("WAYTATOR_TEST_DAEMON_LOG"), O_WRONLY | O_CREAT | O_APPEND, 0600);
     dup2(log, 2);

@@ -23,7 +23,6 @@
 #include <spa/buffer/meta.h>
 #include <spa/param/video/format-utils.h>
 #include <sys/mman.h>
-#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -32,6 +31,8 @@
 #include "waytator-record-stream.h"
 
 #include "record-test-pipewire.h"
+
+#include "test-process.h"
 
 typedef struct {
   AVFrame *frame;
@@ -766,17 +767,6 @@ test_crop(void)
   test_daemon_stop(daemon);
 }
 
-static int
-test_open_fds(void)
-{
-  g_autoptr(GDir) dir = g_dir_open("/proc/self/fd", 0, NULL);
-  int count = 0;
-
-  while (g_dir_read_name(dir) != NULL)
-    count++;
-  return count;
-}
-
 //pictures held past the stream are still good, and giving them back afterwards is safe, whatever became of the
 //producer and the daemon by then. nothing is left open
 static void
@@ -796,7 +786,7 @@ test_free_with_pictures(void)
     test_session_wait_pictures(session, 5);
     for (int i = 0; i < 3; i++)
       pictures[i] = test_session_take(session);
-    fds = test_open_fds();
+    fds = test_count_open_files();
 
     waytator_record_stream_free(session->stream);
     session->stream = NULL;
@@ -805,7 +795,7 @@ test_free_with_pictures(void)
     //nothing comes once it returned, and what it had open is closed, the socket among it
     g_assert_cmpint(test_sink_count(session), ==, count);
     g_assert_cmpint(session->n_ended, ==, 0);
-    g_assert_cmpint(test_open_fds(), <, fds);
+    g_assert_cmpint(test_count_open_files(), <, fds);
 
     //the last round has the producer and the daemon gone before the pictures are used
     if (round == 2) {
@@ -828,9 +818,9 @@ test_free_with_pictures(void)
     test_session_free(session);
 
     if (round == 1)
-      baseline = test_open_fds();
+      baseline = test_count_open_files();
     else if (round == 2)
-      g_assert_cmpint(test_open_fds(), <=, baseline);
+      g_assert_cmpint(test_count_open_files(), <=, baseline);
   }
   test_daemon_stop(daemon);
 }

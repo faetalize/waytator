@@ -488,6 +488,6 @@ test_test_report = executable(
   'test-test-report.c',
   files('../src/waytator-test-report.c'),
   include_directories: waytator_include,
-  dependencies: [gobject_dep],
+  dependencies: [gobject_dep, m_dep],
 )
 test('test-report', test_test_report)

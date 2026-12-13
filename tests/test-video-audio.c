@@ -6,7 +6,8 @@
 #include <libavformat/avformat.h>
 #include <math.h>
 #include <signal.h>
-#include <sys/prctl.h>
+
+#include "test-process.h"
 
 #define MS(ms) ((gint64) (ms) * 1000)
 #define RATE WAYTATOR_VIDEO_AUDIO_RATE
@@ -1052,7 +1053,7 @@ static void
 private_pipewire_setup(gpointer data)
 {
   (void) data;
-  prctl(PR_SET_PDEATHSIG, SIGTERM);
+  test_die_with_parent(SIGTERM);
 }
 
 //a pipewire of the test's own with nothing but a dummy driver, so the stream is clocked but heard nowhere
