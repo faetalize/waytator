@@ -9,7 +9,10 @@
 #include "waytator-settings.h"
 #include "waytator-window.h"
 
+#include <errno.h>
+#include <signal.h>
 #include <string.h>
+#include <unistd.h>
 
 //a capture taken in the background, from the moment it is asked for until its notification is gone
 typedef struct {
@@ -45,6 +48,10 @@ typedef struct {
   gboolean capturing;
   //lost if this process went away: everything up to the capture being on disk, see waytator-instance.h
   gboolean working;
+  //taken for a launch that wants the image on its stdout. the launch waits for its exit status until this lets go of its command line
+  GApplicationCommandLine *out_command_line;
+  int out_fd;
+  int out_status;
 } WaytatorScreenshot;
 
 //how many are capturing, any of which a second capture would only stack on top of
@@ -122,6 +129,12 @@ waytator_screenshot_free(WaytatorScreenshot *shot)
   g_free(shot->name);
   waytator_settings_clear(&shot->settings);
   g_free(shot->save_error);
+  if (shot->out_command_line != NULL) {
+    if (shot->out_fd >= 0)
+      close(shot->out_fd);
+    g_application_command_line_set_exit_status(shot->out_command_line, shot->out_status);
+    g_object_unref(shot->out_command_line);
+  }
   if (shot->user_data_free != NULL)
     shot->user_data_free(shot->user_data);
   //the application stayed alive for this, with no window of its own
@@ -393,6 +406,81 @@ waytator_screenshot_store(GdkTexture                  *texture,
   g_task_run_in_thread(task, waytator_screenshot_store_thread);
 }
 
+//a capture on its way to the stdout of the launch that asked for it
+typedef struct {
+  GdkTexture *texture;
+  int fd;
+} WaytatorScreenshotOut;
+
+static void
+waytator_screenshot_out_free(WaytatorScreenshotOut *out)
+{
+  g_clear_object(&out->texture);
+  g_free(out);
+}
+
+static void
+waytator_screenshot_out_thread(GTask        *task,
+                               gpointer      source_object,
+                               gpointer      task_data,
+                               GCancellable *cancellable)
+{
+  WaytatorScreenshotOut *out = task_data;
+  g_autoptr(GBytes) png = waytator_export_encode_png(out->texture);
+  const guchar *data = g_bytes_get_data(png, NULL);
+  gsize left = g_bytes_get_size(png);
+
+  (void) source_object;
+  (void) cancellable;
+
+  while (left > 0) {
+    const ssize_t written = write(out->fd, data, left);
+
+    if (written < 0 && errno == EINTR)
+      continue;
+    if (written < 0) {
+      g_task_return_new_error(task, G_IO_ERROR, g_io_error_from_errno(errno), "%s", g_strerror(errno));
+      return;
+    }
+    data += written;
+    left -= (gsize) written;
+  }
+
+  g_task_return_boolean(task, TRUE);
+}
+
+static void
+waytator_screenshot_out_done(GObject      *source_object,
+                             GAsyncResult *result,
+                             gpointer      user_data)
+{
+  WaytatorScreenshot *shot = user_data;
+  g_autoptr(GError) error = NULL;
+
+  (void) source_object;
+
+  if (g_task_propagate_boolean(G_TASK(result), &error))
+    shot->out_status = 0;
+  else
+    g_application_command_line_printerr(shot->out_command_line, "Could not write the screenshot: %s\n", error->message);
+
+  waytator_screenshot_free(shot);
+}
+
+//encoding a big capture takes a moment, so the image piping runs off the main thread
+static void
+waytator_screenshot_write_out(WaytatorScreenshot *shot,
+                              GdkTexture         *texture)
+{
+  WaytatorScreenshotOut *out = g_new0(WaytatorScreenshotOut, 1);
+  g_autoptr(GTask) task = g_task_new(NULL, NULL, waytator_screenshot_out_done, shot);
+
+  out->texture = g_object_ref(texture);
+  out->fd = shot->out_fd;
+  g_task_set_task_data(task, out, (GDestroyNotify) waytator_screenshot_out_free);
+  g_task_run_in_thread(task, waytator_screenshot_out_thread);
+}
+
 static void
 waytator_screenshot_wait_over(WaytatorScreenshot *shot)
 {
@@ -556,6 +644,13 @@ waytator_screenshot_captured(WaytatorScreenshot *shot,
 {
   waytator_screenshot_set_capturing(shot, FALSE);
   waytator_window_restore_all(shot->hidden);
+
+  //the screenshot folder, the clipboard and the editor are all skipped, the image only goes to the stdout
+  if (shot->out_command_line != NULL) {
+    waytator_screenshot_write_out(shot, texture);
+    return;
+  }
+
   shot->texture = g_object_ref(texture);
   shot->name = waytator_screenshot_make_name(&shot->settings);
 
@@ -596,8 +691,19 @@ static void
 waytator_screenshot_failed(WaytatorScreenshot *shot,
                            const GError       *error)
 {
-  if (shot->notification != NULL && g_error_matches(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED)) {
+  if (shot->out_command_line == NULL && shot->notification != NULL
+      && g_error_matches(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED)) {
     waytator_screenshot_ask_permission(shot);
+    return;
+  }
+
+  if (shot->out_command_line != NULL) {
+    //there is no notification to ask in, and the launch that asked is the one to be told
+    g_application_command_line_printerr(shot->out_command_line, "Could not take a screenshot: %s\n", error->message);
+    if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED))
+      g_application_command_line_printerr(shot->out_command_line,
+                                          "Allow screenshots once by running waytator --screenshot --notify\n");
+    waytator_screenshot_free(shot);
     return;
   }
 
@@ -814,6 +920,36 @@ waytator_screenshot_capture_background(GApplication              *app,
                                                  waytator_screenshot_action_invoked,
                                                  waytator_screenshot_notification_gone,
                                                  shot);
+  g_application_hold(app);
+  shot->working = TRUE;
+  waytator_instance_work_begin();
+
+  waytator_screenshot_take_after(shot, FALSE, delay_seconds);
+}
+
+void
+waytator_screenshot_capture_to_fd(GApplication            *app,
+                                  WaytatorCaptureMode      mode,
+                                  const char              *output_name,
+                                  guint                    delay_seconds,
+                                  int                      fd,
+                                  GApplicationCommandLine *command_line)
+{
+  WaytatorScreenshot *shot = g_new0(WaytatorScreenshot, 1);
+
+  //if a reader is gone it will reported as an error, and won't end the process
+  signal(SIGPIPE, SIG_IGN);
+
+  shot->app = g_object_ref(app);
+  shot->mode = mode;
+  shot->output_name = g_strdup(output_name);
+  shot->out_command_line = g_object_ref(command_line);
+  shot->out_fd = fd;
+  //called off until the image is written
+  shot->out_status = 1;
+  waytator_settings_load(&shot->settings);
+  shot->hide = shot->settings.capture_hide_waytator;
+  shot->hidden = g_ptr_array_new_with_free_func(g_object_unref);
   g_application_hold(app);
   shot->working = TRUE;
   waytator_instance_work_begin();

@@ -44,4 +44,14 @@ void waytator_screenshot_capture_background(GApplication              *app,
                                             gpointer                   user_data,
                                             GDestroyNotify             user_data_free);
 
+//takes one screenshot and writes it as a PNG to fd, which this takes over and closes.
+//nothing else happens to it: it is not saved to the screenshot folder, not copied, not announced and no editor opens.
+//command_line is held until the image is written, and gets the exit status: 0 when it was, 1 when the capture was called off or failed
+void waytator_screenshot_capture_to_fd(GApplication            *app,
+                                       WaytatorCaptureMode      mode,
+                                       const char              *output_name,
+                                       guint                    delay_seconds,
+                                       int                      fd,
+                                       GApplicationCommandLine *command_line);
+
 G_END_DECLS
