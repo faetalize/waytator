@@ -277,6 +277,20 @@ waytator --stop-recording       # stop the recording, never start one
 
 Run the same command again to stop, or bind `--stop-recording` to a key of its own. Recordings are saved to your Screencasts folder, copied to the clipboard and opened in the editor. Copying and opening the editor can be turned off in Preferences → Recordings, and the folder changed there.
 
+#### Sound on FreeBSD
+
+Programs that play straight to OSS, such as ncspot, or Firefox without PulseAudio's library, never reach PipeWire. Waytator records their sound from `/dev/dsp.loop`, which `virtual_oss` makes on FreeBSD 15 and later. To set it up once, as root:
+
+```sh
+sysrc virtual_oss_enable=YES
+service virtual_oss start
+pw groupmod audio -m <your user>
+```
+
+Then log in again, as only members of the `audio` group can read `/dev/dsp.loop`. Without it, recordings still have the sound of everything that plays through PipeWire.
+
+If PipeWire's default output is `virtual_oss`'s `/dev/dsp`, the loop already has PipeWire's sound too, so waytator records the loop alone and nothing is heard twice.
+
 ### Running in background
 
 To keep Waytator running in the background as a GLib application service ("daemon"), run:

@@ -15,6 +15,11 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __FreeBSD__
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/soundcard.h>
+#endif
 
 #include "waytator-record-audio.h"
 
@@ -26,6 +31,9 @@
 //the length of the sound that is played, and how steady a level of 0.25 it is
 #define PULSE_SECONDS 2
 #define PULSE_LEVEL 0.25
+//virtual_oss writes its loop a block at a time, 8 ms with its default setup, and a block's frames are read
+//as if the newest of them had just been heard. what comes from the loop can be put up to that much early
+#define OSS_BLOCK MS(8)
 
 typedef struct {
   char *directory;
@@ -156,11 +164,13 @@ daemon_stop(Daemon *daemon)
 }
 
 //a pipewire with an output that plays to nowhere, a source that is silent, and a microphone that is the
-//output's own sound looped back. a wireplumber on the same one links the recording to them, with its
-//devices all switched off so it has no hardware to find. everything lives in a temporary directory, and
-//dbus-run-session gives wireplumber a bus of its own
+//output's own sound looped back, plus the objects and the libraries for them a test asks for. a wireplumber
+//on the same one links the recording to them, with its devices all switched off so it has no hardware to
+//find. everything lives in a temporary directory, and dbus-run-session gives wireplumber a bus of its own
 static gboolean
-daemon_start(Daemon *daemon)
+daemon_start(Daemon     *daemon,
+             const char *spa_libs,
+             const char *objects)
 {
   g_autofree char *pipewire = g_find_program_in_path("pipewire");
   g_autofree char *wireplumber = g_find_program_in_path("wireplumber");
@@ -170,8 +180,9 @@ daemon_start(Daemon *daemon)
   g_autofree char *fragment = NULL;
   g_autofree char *socket = NULL;
   g_autofree char *pw_metadata = g_find_program_in_path("pw-metadata");
+  g_autofree char *contents = NULL;
   g_autoptr(GError) error = NULL;
-  const char *contents =
+  const char *format =
     "context.properties = {\n"
     "  core.daemon = true\n"
     "  core.name = waytator-test\n"
@@ -184,6 +195,7 @@ daemon_start(Daemon *daemon)
     "context.spa-libs = {\n"
     "  audio.convert.* = audioconvert/libspa-audioconvert\n"
     "  support.* = support/libspa-support\n"
+    "%s"
     "}\n"
     "context.modules = [\n"
     "  { name = libpipewire-module-protocol-native }\n"
@@ -240,6 +252,7 @@ daemon_start(Daemon *daemon)
     "      audio.position = [ FL FR ]\n"
     "    }\n"
     "  }\n"
+    "%s"
     "]\n";
   const char *devices =
     "wireplumber.profiles = {\n"
@@ -264,6 +277,7 @@ daemon_start(Daemon *daemon)
   g_assert_no_error(error);
   g_assert_cmpint(g_chmod(daemon->directory, 0700), ==, 0);
   config = g_build_filename(daemon->directory, "pipewire.conf", NULL);
+  contents = g_strdup_printf(format, spa_libs != NULL ? spa_libs : "", objects != NULL ? objects : "");
   g_assert_true(g_file_set_contents(config, contents, -1, &error));
   fragments = g_build_filename(daemon->directory, "config", "wireplumber", "wireplumber.conf.d", NULL);
   g_assert_cmpint(g_mkdir_with_parents(fragments, 0700), ==, 0);
@@ -437,6 +451,14 @@ typedef struct {
   WaytatorRecordAudioSources sources;
   const char *microphone;
   gboolean muted;
+  //the output pw-cat plays the pulse to, waytator-test-sink without one
+  const char *output;
+  //the pulse is played straight to OSS's /dev/dsp instead, as programs without PipeWire do
+  gboolean oss;
+  //the system sound is expected to come from virtual_oss's loop alone, with no stream in PipeWire to link
+  gboolean loop_alone;
+  //how much of the pulse's start the way it is played loses before it gets anywhere to be recorded
+  gint64 lost;
   //the level the pulse is heard at, which a looped back microphone makes twice the output's own
   float level;
 } Recording;
@@ -448,6 +470,46 @@ typedef struct {
   gint64 exited;
 } Played;
 
+#ifdef __FreeBSD__
+//the pulse written to /dev/dsp, which virtual_oss mixes with everything else played to it, and which comes
+//back out of /dev/dsp.loop. virtual_oss drops the last of what is queued when the device is closed, even
+//after SNDCTL_DSP_SYNC, so a stretch of silence follows to carry the pulse's end out
+static void
+play_oss(void)
+{
+  const guint n_frames = PULSE_SECONDS * RATE;
+  const guint n_silent = RATE / 5;
+  g_autofree gint16 *samples = g_new0(gint16, (n_frames + n_silent) * CHANNELS);
+  const guint8 *bytes = (const guint8 *) samples;
+  gsize left = (n_frames + n_silent) * CHANNELS * sizeof(gint16);
+  int format = AFMT_S16_LE;
+  int channels = CHANNELS;
+  int rate = RATE;
+  int fd;
+
+  for (guint i = 0; i < n_frames * CHANNELS; i++)
+    samples[i] = (gint16) (PULSE_LEVEL * 32768);
+
+  fd = open("/dev/dsp", O_WRONLY);
+  g_assert_cmpint(fd, >=, 0);
+  g_assert_cmpint(ioctl(fd, SNDCTL_DSP_SETFMT, &format), ==, 0);
+  g_assert_cmpint(ioctl(fd, SNDCTL_DSP_CHANNELS, &channels), ==, 0);
+  g_assert_cmpint(ioctl(fd, SNDCTL_DSP_SPEED, &rate), ==, 0);
+  g_assert_cmpint(format, ==, AFMT_S16_LE);
+  g_assert_cmpint(channels, ==, CHANNELS);
+  g_assert_cmpint(rate, ==, RATE);
+  while (left > 0) {
+    const ssize_t written = write(fd, bytes, left);
+
+    g_assert_cmpint(written, >, 0);
+    bytes += written;
+    left -= written;
+  }
+  ioctl(fd, SNDCTL_DSP_SYNC, 0);
+  close(fd);
+}
+#endif
+
 //records through a play of the pulse and frees the recording again, checking that the sound is one stretch
 //from the moment of the call that keeps up with the clock, and that nothing is called once it is freed
 static void
@@ -457,9 +519,15 @@ play_and_record(Daemon          *daemon,
 {
   g_autoptr(WaytatorRecordAudio) audio = NULL;
   g_autoptr(GError) error = NULL;
-  char *argv[] = { daemon->pw_cat, "--playback", "--target", (char *) "waytator-test-sink", daemon->pulse, NULL };
+  char *argv[] = { daemon->pw_cat,
+                   "--playback",
+                   "--target",
+                   (char *) (recording->output != NULL ? recording->output : "waytator-test-sink"),
+                   daemon->pulse,
+                   NULL };
   const gint64 before = g_get_monotonic_time();
   gint64 after;
+  gint64 stopping;
   gint64 stopped;
   guint64 n_calls;
   GPid player;
@@ -474,20 +542,29 @@ play_and_record(Daemon          *daemon,
   if (recording->muted)
     waytator_record_audio_set_microphone_muted(audio, TRUE);
 
-  if (recording->sources & WAYTATOR_RECORD_AUDIO_SYSTEM)
+  if ((recording->sources & WAYTATOR_RECORD_AUDIO_SYSTEM) && !recording->loop_alone)
     wait_for_link(daemon, "waytator-recording-system");
   if (recording->sources & WAYTATOR_RECORD_AUDIO_MICROPHONE)
     wait_for_link(daemon, "waytator-recording-microphone");
 
   played->spawned = g_get_monotonic_time();
-  player = spawn(argv, daemon->environment);
-  g_assert_cmpint(waitpid(player, &status, 0), ==, player);
+  if (recording->oss) {
+#ifdef __FreeBSD__
+    play_oss();
+#else
+    g_assert_not_reached();
+#endif
+  } else {
+    player = spawn(argv, daemon->environment);
+    g_assert_cmpint(waitpid(player, &status, 0), ==, player);
+    g_assert_true(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  }
   played->exited = g_get_monotonic_time();
-  g_assert_true(WIFEXITED(status) && WEXITSTATUS(status) == 0);
   g_usleep(300 * 1000);
 
-  stopped = g_get_monotonic_time();
+  stopping = g_get_monotonic_time();
   waytator_record_audio_free(g_steal_pointer(&audio));
+  stopped = g_get_monotonic_time();
   g_mutex_lock(&played->capture.mutex);
   n_calls = played->capture.n_calls;
   g_mutex_unlock(&played->capture.mutex);
@@ -496,13 +573,14 @@ play_and_record(Daemon          *daemon,
   g_assert_cmpuint(played->capture.n_calls, ==, n_calls);
   g_mutex_unlock(&played->capture.mutex);
 
-  //the sound starts at the moment of the call and runs without a gap, to within the latency bound of now
+  //the sound starts at the moment of the call and runs without a gap, to within the latency bound of now. it can
+  //go on until the free has the capture's thread stopped, but not past it
   g_assert_true(played->capture.contiguous);
   g_assert_cmpint(played->capture.first_time, >=, before);
   g_assert_cmpint(played->capture.first_time, <=, after);
   g_assert_cmpint((gint64) played->capture.samples->len / CHANNELS * G_USEC_PER_SEC / RATE,
                   >,
-                  stopped - played->capture.first_time - MS(300));
+                  stopping - played->capture.first_time - MS(300));
   g_assert_cmpint((gint64) played->capture.samples->len / CHANNELS * G_USEC_PER_SEC / RATE,
                   <=,
                   stopped - played->capture.first_time + MS(1));
@@ -532,8 +610,9 @@ record_pulse(Daemon          *daemon,
                  (played.exited - pulse.end) / 1000.0,
                  (pulse.end - pulse.onset) / 1000.0);
   g_assert_cmpfloat(fabsf(pulse.level - recording->level), <, 0.02f);
-  g_assert_cmpint(llabs((pulse.end - pulse.onset) - PULSE_SECONDS * G_USEC_PER_SEC), <, MS(60));
-  g_assert_cmpint(pulse.onset, >, played.spawned);
+  g_assert_cmpint(pulse.end - pulse.onset, <, PULSE_SECONDS * G_USEC_PER_SEC + MS(60));
+  g_assert_cmpint(pulse.end - pulse.onset, >, PULSE_SECONDS * G_USEC_PER_SEC - recording->lost - MS(60));
+  g_assert_cmpint(pulse.onset, >, played.spawned - (recording->oss || recording->loop_alone ? OSS_BLOCK : 0));
   g_assert_cmpint(pulse.end, <, played.exited + MS(100));
   played_clear(&played);
 }
@@ -603,7 +682,215 @@ test_unreachable(void)
   g_assert_null(microphones);
   g_assert_error(error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED);
   g_assert_true(g_str_has_prefix(error->message, "Could not reach PipeWire: "));
+  g_clear_error(&error);
+
+  g_assert_null(waytator_record_audio_default_output_device(&error));
+  g_assert_error(error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED);
+  g_assert_true(g_str_has_prefix(error->message, "Could not reach PipeWire: "));
   g_rmdir(missing);
+}
+
+//from here on the test can only reach the one it started
+static void
+daemon_use(Daemon *daemon)
+{
+  g_setenv("PIPEWIRE_RUNTIME_DIR", daemon->directory, TRUE);
+  g_setenv("XDG_RUNTIME_DIR", daemon->directory, TRUE);
+  g_setenv("PIPEWIRE_REMOTE", "waytator-test", TRUE);
+  write_pulse(daemon->pulse);
+}
+
+//has the session manager make an output the default and waits until it has
+static void
+set_default_output(Daemon     *daemon,
+                   const char *name)
+{
+  g_autofree char *pw_metadata = g_find_program_in_path("pw-metadata");
+  g_autofree char *value = g_strdup_printf("{ \"name\": \"%s\" }", name);
+  g_autofree char *wanted = g_strdup_printf("\"name\":\"%s\"", name);
+  char *set_argv[] = { pw_metadata, "-n", (char *) "default", (char *) "0", (char *) "default.configured.audio.sink",
+                       value, (char *) "Spa:String:JSON", NULL };
+  char *dump_argv[] = { pw_metadata, "-n", (char *) "default", NULL };
+  const gint64 deadline = g_get_monotonic_time() + 10 * G_TIME_SPAN_SECOND;
+
+  g_free(run(set_argv, daemon->environment));
+  for (;;) {
+    g_autofree char *dump = run(dump_argv, daemon->environment);
+    g_auto(GStrv) lines = g_strsplit(dump != NULL ? dump : "", "\n", -1);
+
+    for (guint i = 0; lines[i] != NULL; i++) {
+      if (strstr(lines[i], "'default.audio.sink'") != NULL && strstr(lines[i], wanted) != NULL)
+        return;
+    }
+    g_assert_cmpint(g_get_monotonic_time(), <, deadline);
+    g_usleep(50 * 1000);
+  }
+}
+
+//waits for a node to have its ports, FALSE when it doesn't come
+static gboolean
+wait_for_node(Daemon     *daemon,
+              const char *node)
+{
+  const gint64 deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
+  g_autofree char *wanted = g_strdup_printf("%s:", node);
+  char *argv[] = { daemon->pw_link, "-o", NULL };
+
+  while (g_get_monotonic_time() < deadline) {
+    g_autofree char *ports = run(argv, daemon->environment);
+
+    if (ports != NULL && strstr(ports, wanted) != NULL)
+      return TRUE;
+    g_usleep(50 * 1000);
+  }
+  return FALSE;
+}
+
+//which device file pipewire's default output plays to. an output that says, as FreeBSD's OSS plugins have theirs
+//say, is stood in for by a null output saying the same, and the one that doesn't by the test's own
+static void
+test_default_output(void)
+{
+  const char *objects =
+    "  { factory = adapter\n"
+    "    args = {\n"
+    "      factory.name = support.null-audio-sink\n"
+    "      node.name = waytator-test-card\n"
+    "      media.class = Audio/Sink\n"
+    "      object.linger = true\n"
+    "      audio.position = [ FL FR ]\n"
+    "      api.freebsd-oss.dsp-path = /dev/dsp3\n"
+    "    }\n"
+    "  }\n";
+  Daemon daemon = { 0 };
+  g_autoptr(GError) error = NULL;
+  g_autofree char *device = NULL;
+
+  if (!daemon_start(&daemon, NULL, objects)) {
+    daemon_stop(&daemon);
+    g_test_skip("Couldn't start a pipewire and wireplumber of the test's own");
+    return;
+  }
+  daemon_use(&daemon);
+  g_assert_true(wait_for_node(&daemon, "waytator-test-card"));
+
+  set_default_output(&daemon, "waytator-test-card");
+  device = waytator_record_audio_default_output_device(&error);
+  g_assert_no_error(error);
+  g_assert_cmpstr(device, ==, "/dev/dsp3");
+  g_clear_pointer(&device, g_free);
+
+  set_default_output(&daemon, "waytator-test-sink");
+  device = waytator_record_audio_default_output_device(&error);
+  g_assert_no_error(error);
+  g_assert_null(device);
+
+  daemon_stop(&daemon);
+}
+
+#ifdef __FreeBSD__
+//an output of the test's pipewire that plays to virtual_oss's /dev/dsp through the FreeBSD OSS plugin, as one a
+//user adds to have everything go through virtual_oss. without the plugin installed it isn't made
+#define OSS_PLUGIN_LIBS "  freebsd-oss.* = libspa_freebsd_oss\n"
+#define OSS_PLUGIN_OUTPUT \
+  "  { factory = adapter\n" \
+  "    args = {\n" \
+  "      factory.name = freebsd-oss.sink\n" \
+  "      api.freebsd-oss.dsp-path = /dev/dsp\n" \
+  "      node.name = waytator-test-oss\n" \
+  "      node.description = \"Waytator test OSS output\"\n" \
+  "    }\n" \
+  "    flags = [ nofail ]\n" \
+  "  }\n"
+
+//what is played to virtual_oss comes back out of /dev/dsp.loop, which only the audio group can read
+static gboolean
+oss_loop_readable(void)
+{
+  const int fd = open("/dev/dsp.loop", O_RDONLY | O_NONBLOCK);
+
+  if (fd < 0)
+    return FALSE;
+  close(fd);
+  return TRUE;
+}
+
+static gboolean
+oss_daemon_start(Daemon *daemon)
+{
+  if (!oss_loop_readable()) {
+    g_test_skip("virtual_oss's /dev/dsp.loop isn't there, or this user can't read it");
+    return FALSE;
+  }
+  if (!daemon_start(daemon, OSS_PLUGIN_LIBS, OSS_PLUGIN_OUTPUT)) {
+    daemon_stop(daemon);
+    g_test_skip("Couldn't start a pipewire and wireplumber of the test's own");
+    return FALSE;
+  }
+  daemon_use(daemon);
+  return TRUE;
+}
+#endif
+
+//with pipewire's default output playing to the sound card, as it does on FreeBSD out of the box, what
+//programs play straight to OSS never reaches pipewire. the system sound has it as well as pipewire's own
+static void
+test_oss_beside_pipewire(void)
+{
+#ifdef __FreeBSD__
+  Daemon daemon = { 0 };
+
+  if (!oss_daemon_start(&daemon))
+    return;
+
+  //the null output stands in for the sound card, as neither carries what goes to /dev/dsp
+  set_default_output(&daemon, "waytator-test-sink");
+  record_pulse(&daemon, &(Recording) { .sources = WAYTATOR_RECORD_AUDIO_SYSTEM, .oss = TRUE, .level = 0.25f });
+  record_pulse(&daemon, &(Recording) { .sources = WAYTATOR_RECORD_AUDIO_SYSTEM, .level = 0.25f });
+  //the microphone alone doesn't take the system sound in from anywhere
+  record_silence(&daemon, &(Recording) { .sources = WAYTATOR_RECORD_AUDIO_MICROPHONE,
+                                         .microphone = "waytator-test-silence",
+                                         .oss = TRUE });
+
+  daemon_stop(&daemon);
+#else
+  g_test_skip("Only FreeBSD has OSS's virtual_oss");
+#endif
+}
+
+//with pipewire's default output playing into virtual_oss, /dev/dsp.loop has pipewire's sound too. the
+//system sound has everything once, not pipewire's twice
+static void
+test_oss_through_virtual_oss(void)
+{
+#ifdef __FreeBSD__
+  Daemon daemon = { 0 };
+
+  if (!oss_daemon_start(&daemon))
+    return;
+  if (!wait_for_node(&daemon, "waytator-test-oss")) {
+    daemon_stop(&daemon);
+    g_test_skip("The FreeBSD OSS plugin for PipeWire isn't installed");
+    return;
+  }
+
+  set_default_output(&daemon, "waytator-test-oss");
+  record_pulse(&daemon, &(Recording) { .sources = WAYTATOR_RECORD_AUDIO_SYSTEM,
+                                       .oss = TRUE,
+                                       .loop_alone = TRUE,
+                                       .level = 0.25f });
+  //the plugin drops about the first 100 ms of what it starts playing into virtual_oss, as a reader of the loop of
+  //its own sees too, with pipewire-spa-oss-ng 0.9.12 on FreeBSD 15.2
+  record_pulse(&daemon, &(Recording) { .sources = WAYTATOR_RECORD_AUDIO_SYSTEM,
+                                       .output = "waytator-test-oss",
+                                       .loop_alone = TRUE,
+                                       .lost = MS(150),
+                                       .level = 0.25f });
+
+  daemon_stop(&daemon);
+#else
+  g_test_skip("Only FreeBSD has OSS's virtual_oss");
+#endif
 }
 
 static void
@@ -613,17 +900,12 @@ test_capture(void)
 
   test_unreachable();
 
-  if (!daemon_start(&daemon)) {
+  if (!daemon_start(&daemon, NULL, NULL)) {
     daemon_stop(&daemon);
     g_test_skip("Couldn't start a pipewire and wireplumber of the test's own");
     return;
   }
-
-  //from here on the test can only reach the one it started
-  g_setenv("PIPEWIRE_RUNTIME_DIR", daemon.directory, TRUE);
-  g_setenv("XDG_RUNTIME_DIR", daemon.directory, TRUE);
-  g_setenv("PIPEWIRE_REMOTE", "waytator-test", TRUE);
-  write_pulse(daemon.pulse);
+  daemon_use(&daemon);
 
   test_listing(&daemon);
 
@@ -657,5 +939,8 @@ main(int    argc,
 {
   g_test_init(&argc, &argv, NULL);
   g_test_add_func("/record-audio/capture", test_capture);
+  g_test_add_func("/record-audio/default-output", test_default_output);
+  g_test_add_func("/record-audio/oss-beside-pipewire", test_oss_beside_pipewire);
+  g_test_add_func("/record-audio/oss-through-virtual-oss", test_oss_through_virtual_oss);
   return g_test_run();
 }

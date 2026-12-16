@@ -9,7 +9,8 @@ G_BEGIN_DECLS
 #define WAYTATOR_RECORD_AUDIO_CHANNELS 2
 
 typedef enum {
-  //everything the computer plays, through its default output
+  //everything the computer plays, through its default output. on FreeBSD also what programs play straight to
+  //OSS, through virtual_oss's loop when it can be read
   WAYTATOR_RECORD_AUDIO_SYSTEM = 1 << 0,
   WAYTATOR_RECORD_AUDIO_MICROPHONE = 1 << 1,
 } WaytatorRecordAudioSources;
@@ -51,6 +52,11 @@ void waytator_record_microphone_free(WaytatorRecordMicrophone *microphone);
 //the microphones there are right now, as WaytatorRecordMicrophone. blocks for a moment while PipeWire
 //answers, so call it when the list is about to be shown rather than all the time
 GPtrArray *waytator_record_audio_list_microphones(GError **error);
+
+//the device file pipewire's default output plays to, such as /dev/dsp0, from what FreeBSD's OSS plugins for
+//pipewire say of their outputs. NULL without an error when it doesn't say, as on Linux. blocks for a moment
+//while PipeWire answers
+char *waytator_record_audio_default_output_device(GError **error);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(WaytatorRecordAudio, waytator_record_audio_free)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(WaytatorRecordMicrophone, waytator_record_microphone_free)

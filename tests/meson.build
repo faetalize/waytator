@@ -163,14 +163,26 @@ test_record_mixer = executable(
 )
 test('record-mixer', test_record_mixer, timeout: 120)
 
+#where the system sound comes from on FreeBSD and the reading of OSS, against made up listings and a pipe, so it
+#needs no FreeBSD
+test_record_oss = executable(
+  'test-record-oss',
+  'test-record-oss.c',
+  files('../src/waytator-record-oss.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep],
+)
+test('record-oss', test_record_oss)
+
 #the capture of a recording's sound against a pipewire and wireplumber of the test's own, skipping when they
-#aren't installed
+#aren't installed. on FreeBSD also what is played straight to OSS, skipping without virtual_oss's loop to read
 test_record_audio = executable(
   'test-record-audio',
   'test-record-audio.c',
   files(
     '../src/waytator-record-audio.c',
     '../src/waytator-record-mixer.c',
+    '../src/waytator-record-oss.c',
   ),
   include_directories: waytator_include,
   dependencies: [gio_unix_dep, pipewire_dep, m_dep],
@@ -468,6 +480,7 @@ test_record_recorder = executable(
   files(
     '../src/waytator-record-audio.c',
     '../src/waytator-record-mixer.c',
+    '../src/waytator-record-oss.c',
     '../src/waytator-record-portal.c',
     '../src/waytator-record-stream.c',
     '../src/waytator-file-name.c',
