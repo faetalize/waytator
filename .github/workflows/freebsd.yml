@@ -1,0 +1,37 @@
+name: FreeBSD
+
+# a build from source and the tests on FreeBSD, in a VM on the runner. the VM has no sound card and no gpu, so
+# the tests of virtual_oss's loop and the gpu skip themselves, and so do the window tests, as FreeBSD's gtk4
+# has no gtk4-broadwayd. a card can't be stood in for: snd_dummy's clock runs about 7% fast
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  build:
+    name: build (FreeBSD ${{ matrix.release }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['15.2']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: vmactions/freebsd-vm@v1.6.0
+        with:
+          release: ${{ matrix.release }}
+          usesh: true
+          mem: 6144
+          cpu: 4
+          sync: rsync
+          copyback: false
+          prepare: >-
+            env ASSUME_ALWAYS_YES=yes pkg install -y
+            git meson ninja pkgconf gtk4 libadwaita gtk4-layer-shell wayland wayland-protocols
+            ffmpeg libva libdrm mesa-libs pipewire wireplumber rubberband dbus
+          run: |
+            set -e
+            meson setup build
+            meson test -C build --print-errorlogs
