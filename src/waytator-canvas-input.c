@@ -40,6 +40,25 @@ waytator_window_parse_shortcut_match(const char      *accelerator,
       == (state & gtk_accelerator_get_default_mod_mask());
 }
 
+//non-Latin layouts (e.g. Cyrillic, Greek, Arabic) report a non-Latin keyval for Latin shortcuts, so fall back to GTK's
+//layout-independent matching on the physical key, matching how gtk_application_set_accels_for_action() handles them
+static gboolean
+waytator_window_event_shortcut_match(const char *accelerator,
+                                     GdkEvent   *event)
+{
+  guint accelerator_keyval = 0;
+  GdkModifierType accelerator_modifiers = 0;
+
+  if (event == NULL || accelerator == NULL || *accelerator == '\0')
+    return FALSE;
+
+  gtk_accelerator_parse(accelerator, &accelerator_keyval, &accelerator_modifiers);
+  if (accelerator_keyval == 0)
+    return FALSE;
+
+  return gdk_key_event_matches(event, accelerator_keyval, accelerator_modifiers) != GDK_KEY_MATCH_NONE;
+}
+
 static void
 waytator_window_blur_warning_response(GObject      *source_object,
                                       GAsyncResult *result,
@@ -721,9 +740,8 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
                                    gpointer               user_data)
 {
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+  GdkEvent *event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
   GtkWidget *focus;
-
-  (void) controller;
 
   focus = gtk_root_get_focus(GTK_ROOT(self));
   if (focus != NULL && GTK_IS_EDITABLE(focus))
@@ -773,16 +791,19 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
     return TRUE;
 
   //here rather than bound in main.c, where it would come before a text field's own paste
-  if (waytator_paste_key_matches(keyval, state)
+  if (waytator_paste_key_matches_event(event, keyval, state)
       && (focus == NULL || gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL)) {
-    if (waytator_paste_key_press(&self->paste_key))
+    if (waytator_paste_key_press(&self->paste_key, keycode))
       gtk_widget_activate_action(GTK_WIDGET(self), "win.paste", NULL);
     return TRUE;
   }
 
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
+    const char *accel = waytator_window_shortcut_accel(self, i);
+
     if (!waytator_window_shortcut_is_active(self, i)
-        || !waytator_window_parse_shortcut_match(waytator_window_shortcut_accel(self, i), keyval, state))
+        || (!waytator_window_parse_shortcut_match(accel, keyval, state)
+            && !waytator_window_event_shortcut_match(accel, event)))
       continue;
 
     if (i >= WAYTATOR_SHORTCUT_TOOL_FIRST && waytator_window_is_video(self))
@@ -816,7 +837,7 @@ waytator_window_global_key_released(GtkEventControllerKey *controller,
   (void) controller;
   (void) state;
 
-  waytator_paste_key_release(&self->paste_key, keyval);
+  waytator_paste_key_release(&self->paste_key, keyval, keycode);
   waytator_window_release_shortcut(self, keycode, NULL);
 }
 
