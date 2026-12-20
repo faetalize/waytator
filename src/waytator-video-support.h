@@ -15,8 +15,9 @@ typedef struct {
   //whether the encoder for the cpu called name opens. asked on a worker thread, in the order an export tries
   //them up to the first that opens, and only about encoders has_encoder said ffmpeg has
   gboolean (*cpu_opens)(const char *name);
-  //for each encoder in names, whether the gpu really encodes with it, into works. slow, asked once on a
-  //worker thread, and only about encoders has_encoder said ffmpeg has
+  //for each encoder in names, whether the gpu really encodes with it, into works. FALSE will do for one whose
+  //format an encoder before it makes. slow, asked once on a worker thread, and only about encoders has_encoder
+  //said ffmpeg has
   void (*gpu_encodes)(const char *const *names,
                       gboolean          *works);
 } WaytatorVideoSupportLookup;

@@ -74,6 +74,8 @@ waytator_sources = files(
   'waytator-pointer-brake.h',
   'waytator-record-audio.c',
   'waytator-record-audio.h',
+  'waytator-record-draw.c',
+  'waytator-record-draw.h',
   'waytator-record-mixer.c',
   'waytator-record-mixer.h',
   'waytator-record-portal.c',
