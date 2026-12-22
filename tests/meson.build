@@ -470,6 +470,8 @@ test_export = executable(
   files('../src/waytator-export.c', '../src/waytator-render.c', '../src/waytator-stroke.c'),
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep],
+  #lets the test see whether a texture is freed, see copy_textures there
+  link_args: ['-Wl,--wrap=gdk_memory_texture_new'],
 )
 test('export', test_export)
 
