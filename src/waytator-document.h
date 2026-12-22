@@ -39,6 +39,8 @@ void waytator_document_get_history_depth(WaytatorDocument *document,
                                          guint            *redo);
 #endif
 void waytator_document_record_undo_step(WaytatorDocument *document);
+//takes back the step recorded last and what was done since, as if neither had happened: what could be redone before
+//it can be again
 GPtrArray *waytator_document_discard_undo_step(WaytatorDocument *document);
 GPtrArray *waytator_document_undo(WaytatorDocument *document);
 GPtrArray *waytator_document_redo(WaytatorDocument *document);

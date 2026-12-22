@@ -137,6 +137,61 @@ test_failed_copy_is_forgotten(void)
   waytator_document_free(document);
 }
 
+//a drag that is called off takes its undo step away again, and what could be redone before it still can be
+static void
+test_discarded_step_keeps_redo(void)
+{
+  WaytatorDocument *document = waytator_test_document_new();
+
+  waytator_document_record_undo_step(document);
+  waytator_test_document_draw(document, 0.0);
+  waytator_document_record_undo_step(document);
+  waytator_test_document_draw(document, 50.0);
+  waytator_document_undo(document);
+  waytator_document_undo(document);
+  g_assert_cmpuint(waytator_document_get_strokes(document)->len, ==, 0);
+
+  waytator_document_record_undo_step(document);
+  g_assert_false(waytator_document_can_redo(document));
+  waytator_document_discard_undo_step(document);
+  g_assert_false(waytator_document_can_undo(document));
+  g_assert_true(waytator_document_can_redo(document));
+
+  waytator_document_redo(document);
+  waytator_document_redo(document);
+  g_assert_cmpuint(waytator_document_get_strokes(document)->len, ==, 2);
+  g_assert_false(waytator_document_can_redo(document));
+
+  waytator_document_free(document);
+}
+
+//a change that stays ends what could be redone for good, a later one that is called off doesn't bring it back
+static void
+test_kept_step_drops_redo(void)
+{
+  WaytatorDocument *document = waytator_test_document_new();
+
+  waytator_document_record_undo_step(document);
+  waytator_test_document_draw(document, 0.0);
+  waytator_document_undo(document);
+
+  waytator_document_record_undo_step(document);
+  waytator_test_document_draw(document, 50.0);
+  waytator_document_record_undo_step(document);
+  waytator_document_discard_undo_step(document);
+  g_assert_false(waytator_document_can_redo(document));
+
+  //nor does one taken away after an undo, which has a redo of its own
+  waytator_document_record_undo_step(document);
+  waytator_document_undo(document);
+  waytator_document_discard_undo_step(document);
+  g_assert_cmpuint(waytator_document_get_strokes(document)->len, ==, 0);
+  waytator_document_redo(document);
+  g_assert_false(waytator_document_can_redo(document));
+
+  waytator_document_free(document);
+}
+
 int
 main(int   argc,
      char *argv[])
@@ -149,5 +204,7 @@ main(int   argc,
   g_test_add_func("/document/stroke-during-save-stays-unsaved", test_stroke_during_save_stays_unsaved);
   g_test_add_func("/document/failed-save-keeps-saved-state", test_failed_save_keeps_saved_state);
   g_test_add_func("/document/turning-is-a-change", test_turning_is_a_change);
+  g_test_add_func("/document/discarded-step-keeps-redo", test_discarded_step_keeps_redo);
+  g_test_add_func("/document/kept-step-drops-redo", test_kept_step_drops_redo);
   return g_test_run();
 }
