@@ -20,6 +20,8 @@ typedef struct {
   gint64 pen_left_at;
   //the touch sequences being ignored, until each of them ends
   GHashTable *ignored;
+  //the ones let through, until each of them ends
+  GHashTable *let_through;
 } WaytatorPalmRejection;
 
 void waytator_palm_rejection_init(WaytatorPalmRejection *palm);
@@ -45,5 +47,7 @@ gboolean waytator_palm_rejection_touch_begin(WaytatorPalmRejection *palm,
 gboolean waytator_palm_rejection_touch_event(WaytatorPalmRejection *palm,
                                              gconstpointer          sequence,
                                              gboolean               ends);
+//how many touches that aren't ignored are down
+guint waytator_palm_rejection_touches_down(const WaytatorPalmRejection *palm);
 
 G_END_DECLS

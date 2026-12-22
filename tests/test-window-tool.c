@@ -259,6 +259,71 @@ test_finger_select_back_leaves_no_step(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+static double
+test_stroke_x(WaytatorWindow *window)
+{
+  WaytatorStroke *stroke = g_ptr_array_index(waytator_window_strokes(window), 0);
+
+  return g_array_index(stroke->points, WaytatorPoint, 0).x;
+}
+
+//the select tool's drag covers the space around the image as well, where the canvas view alone hears of the finger
+static void
+test_pen_calls_off_select_drag_beside_image(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  const gint64 now = g_get_monotonic_time();
+
+  g_assert_false(waytator_window_canvas_touch_begin(window, GINT_TO_POINTER(1), now));
+  test_begin_select_drag(window);
+  g_assert_cmpfloat(test_stroke_x(window), !=, 10.0);
+
+  g_assert_true(waytator_palm_rejection_pen_in(&window->palm_rejection, now));
+  waytator_window_call_off_touches(window);
+  g_assert_false(window->drawing);
+  g_assert_null(window->select_original);
+  g_assert_cmpfloat(test_stroke_x(window), ==, 10.0);
+  g_assert_false(waytator_document_can_undo(window->document));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//with no touch down the drag is the mouse's, and a pen coming near leaves it alone
+static void
+test_pen_leaves_mouse_select_drag(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  const gint64 now = g_get_monotonic_time();
+
+  g_assert_false(waytator_window_canvas_touch_begin(window, GINT_TO_POINTER(1), now));
+  g_assert_false(waytator_palm_rejection_touch_event(&window->palm_rejection, GINT_TO_POINTER(1), TRUE));
+  test_begin_select_drag(window);
+
+  g_assert_true(waytator_palm_rejection_pen_in(&window->palm_rejection, now));
+  waytator_window_call_off_touches(window);
+  g_assert_true(window->drawing);
+  g_assert_nonnull(window->select_original);
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//a second finger calls the drag off, also one beside the image
+static void
+test_second_finger_calls_off_select_drag_beside_image(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  const gint64 now = g_get_monotonic_time();
+
+  g_assert_false(waytator_window_canvas_touch_begin(window, GINT_TO_POINTER(1), now));
+  test_begin_select_drag(window);
+  g_assert_false(waytator_window_canvas_touch_begin(window, GINT_TO_POINTER(2), now));
+  g_assert_false(window->drawing);
+  g_assert_null(window->select_original);
+  g_assert_cmpfloat(test_stroke_x(window), ==, 10.0);
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 //an opaque orange image in the Color tool
 static WaytatorWindow *
 test_window_in_color_tool(void)
@@ -1035,6 +1100,10 @@ main(int   argc,
     g_test_add_func("/window-tool/button-mid-stroke-asks-for-text", test_button_mid_stroke_asks_for_text);
     g_test_add_func("/window-tool/finger-blur-called-off-leaves-no-step", test_finger_blur_called_off_leaves_no_step);
     g_test_add_func("/window-tool/finger-select-back-leaves-no-step", test_finger_select_back_leaves_no_step);
+    g_test_add_func("/window-tool/pen-calls-off-select-drag-beside-image", test_pen_calls_off_select_drag_beside_image);
+    g_test_add_func("/window-tool/pen-leaves-mouse-select-drag", test_pen_leaves_mouse_select_drag);
+    g_test_add_func("/window-tool/second-finger-calls-off-select-drag-beside-image",
+                    test_second_finger_calls_off_select_drag_beside_image);
     g_test_add_func("/window-tool/color-applies-on-leaving", test_color_applies_on_leaving);
     g_test_add_func("/window-tool/color-undo-resets", test_color_undo_resets);
     g_test_add_func("/window-tool/color-applies-as-one-step", test_color_applies_as_one_step);

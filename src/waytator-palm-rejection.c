@@ -11,12 +11,14 @@ waytator_palm_rejection_init(WaytatorPalmRejection *palm)
   palm->pen_has_left = FALSE;
   palm->pen_left_at = 0;
   palm->ignored = g_hash_table_new(NULL, NULL);
+  palm->let_through = g_hash_table_new(NULL, NULL);
 }
 
 void
 waytator_palm_rejection_clear(WaytatorPalmRejection *palm)
 {
   g_clear_pointer(&palm->ignored, g_hash_table_unref);
+  g_clear_pointer(&palm->let_through, g_hash_table_unref);
 }
 
 void
@@ -81,9 +83,11 @@ waytator_palm_rejection_touch_begin(WaytatorPalmRejection *palm,
   if (!palm->enabled || !waytator_palm_rejection_pen_near(palm, now)) {
     //an id is used again once its touch has ended
     g_hash_table_remove(palm->ignored, sequence);
+    g_hash_table_add(palm->let_through, (gpointer) sequence);
     return FALSE;
   }
 
+  g_hash_table_remove(palm->let_through, sequence);
   g_hash_table_add(palm->ignored, (gpointer) sequence);
   return TRUE;
 }
@@ -93,10 +97,19 @@ waytator_palm_rejection_touch_event(WaytatorPalmRejection *palm,
                                     gconstpointer          sequence,
                                     gboolean               ends)
 {
+  if (ends)
+    g_hash_table_remove(palm->let_through, sequence);
+
   if (!g_hash_table_contains(palm->ignored, sequence))
     return FALSE;
 
   if (ends)
     g_hash_table_remove(palm->ignored, sequence);
   return TRUE;
+}
+
+guint
+waytator_palm_rejection_touches_down(const WaytatorPalmRejection *palm)
+{
+  return g_hash_table_size(palm->let_through);
 }
