@@ -9,9 +9,34 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "fake-nvidia/fake-nvidia-test.h"
 #include "waytator-video-edit.h"
 #include "waytator-video-export.h"
 #include "waytator-video-source.h"
+
+//an encoder that won't open for the export, the way a stand-in ffmpeg lists for a library that was left out
+//doesn't. avcodec_open2 is wrapped at link time
+static const char *broken_encoder;
+//exports on the stand-in driver in fake-nvidia
+static gboolean nvidia;
+//how often it was asked to open
+static int broken_opens;
+
+int __real_avcodec_open2(AVCodecContext *context,
+                         const AVCodec  *codec,
+                         AVDictionary  **options);
+
+int
+__wrap_avcodec_open2(AVCodecContext *context,
+                     const AVCodec  *codec,
+                     AVDictionary  **options)
+{
+  if (broken_encoder != NULL && codec != NULL && g_str_equal(codec->name, broken_encoder)) {
+    broken_opens++;
+    return AVERROR(ENOSYS);
+  }
+  return __real_avcodec_open2(context, codec, options);
+}
 
 #define WIDTH 320
 #define HEIGHT 240
@@ -342,6 +367,20 @@ check_transform(const char  *input,
   g_unlink(output);
 }
 
+//what each export on the stand-in nvidia driver has to have done: frames from memory, at a quality or at a
+//rate
+static void
+check_nvidia_log(const char *how)
+{
+  g_autofree char *log = NULL;
+
+  if (!nvidia)
+    return;
+  log = fake_nvidia_take_log();
+  g_assert_nonnull(strstr(log, how));
+  g_assert_nonnull(strstr(log, "picture memory"));
+}
+
 static void
 test_transforms(gconstpointer data)
 {
@@ -354,6 +393,7 @@ test_transforms(gconstpointer data)
       for (int flips = 0; flips < 4; flips++)
         check_transform(input, source_turns, rotation, flips & 1, (flips & 2) != 0, encoder);
     }
+    check_nvidia_log(" constqp ");
     g_unlink(input);
   }
 }
@@ -391,6 +431,7 @@ test_crop_and_speed(void)
   for (int corner = 0; corner < 4; corner++)
     g_assert_cmpint(quarter_at(result, corner), ==, TOP_RIGHT);
   av_frame_free(&result);
+  check_nvidia_log(" constqp ");
 
   g_assert_cmpint(avformat_open_input(&demuxer, output, NULL, NULL), >=, 0);
   avformat_find_stream_info(demuxer, NULL);
@@ -491,7 +532,7 @@ test_sound(gconstpointer data)
 }
 
 static void
-test_size_limit(void)
+test_size_limit(gconstpointer data)
 {
   g_autofree char *input = make_video_with(0, TRUE);
   g_autoptr(GError) error = NULL;
@@ -505,7 +546,7 @@ test_size_limit(void)
   g_assert_no_error(error);
   edit = waytator_video_edit_new(waytator_video_source_get_frames(source), WIDTH, HEIGHT, TRUE);
   state = waytator_video_edit_get_state(edit);
-  profile->encoder = WAYTATOR_VIDEO_ENCODER_SOFTWARE;
+  profile->encoder = GPOINTER_TO_INT(data);
   profile->size_limit = 0.04;
   profile->sound = WAYTATOR_VIDEO_SOUND_AAC;
   profile->sound_bitrate = 64;
@@ -514,12 +555,57 @@ test_size_limit(void)
   g_assert_cmpint(g_stat(output, &info), ==, 0);
   g_test_message("size limited to %d bytes, came to %d", (int) (profile->size_limit * 1e6), (int) info.st_size);
   g_assert_cmpint(info.st_size, <=, (gint64) (profile->size_limit * 1000 * 1000));
+  check_nvidia_log(" rate ");
   g_unlink(output);
 
   //far too long for the limit says so
   profile->size_limit = 0.002;
   g_clear_pointer(&output, g_free);
   g_assert_false(export_to(source, state, profile, "mp4", &output));
+  g_unlink(output);
+  g_unlink(input);
+}
+
+//an encoder on the cpu that doesn't open leaves the export to the next one ffmpeg has for the format
+static void
+test_next_encoder(void)
+{
+  g_autofree char *input = NULL;
+  g_autoptr(GError) error = NULL;
+  g_autoptr(WaytatorVideoSource) source = NULL;
+  g_autoptr(WaytatorVideoEdit) edit = NULL;
+  g_autoptr(WaytatorVideoState) state = NULL;
+  g_autoptr(WaytatorVideoProfile) profile = test_profile();
+  g_autofree char *output = NULL;
+
+  if (avcodec_find_encoder_by_name("libsvtav1") == NULL || avcodec_find_encoder_by_name("libaom-av1") == NULL) {
+    g_test_skip("This FFmpeg doesn't have both libsvtav1 and libaom-av1");
+    return;
+  }
+
+  input = make_video(0);
+  source = waytator_video_source_open(input, NULL, &error);
+  g_assert_no_error(error);
+  edit = waytator_video_edit_new(waytator_video_source_get_frames(source), WIDTH, HEIGHT, TRUE);
+  state = waytator_video_edit_get_state(edit);
+  profile->codec = WAYTATOR_VIDEO_CODEC_AV1;
+  profile->encoder = WAYTATOR_VIDEO_ENCODER_SOFTWARE;
+
+  broken_encoder = "libsvtav1";
+  broken_opens = 0;
+  g_assert_true(export_to(source, state, profile, "mp4", &output));
+  //the export did start on the broken one
+  g_assert_cmpint(broken_opens, ==, 1);
+  g_unlink(output);
+  g_clear_pointer(&output, g_free);
+
+  //a size limit on Automatic has already tried them to pick the processor, and starts on the one that opened
+  profile->encoder = WAYTATOR_VIDEO_ENCODER_AUTO;
+  profile->size_limit = 0.5;
+  broken_opens = 0;
+  g_assert_true(export_to(source, state, profile, "mp4", &output));
+  g_assert_cmpint(broken_opens, ==, 1);
+  broken_encoder = NULL;
   g_unlink(output);
   g_unlink(input);
 }
@@ -626,7 +712,23 @@ int
 main(int   argc,
      char *argv[])
 {
+  nvidia = fake_nvidia_wanted(&argc, &argv);
   g_test_init(&argc, &argv, NULL);
+
+  if (nvidia) {
+    g_autofree char *folder = g_dir_make_tmp("waytator-test-export-nvidia-XXXXXX", NULL);
+    int result;
+
+    fake_nvidia_start(folder);
+    g_test_add_data_func("/video-export/transforms/nvidia",
+                         GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_AUTO), test_transforms);
+    g_test_add_func("/video-export/crop-and-speed/nvidia", test_crop_and_speed);
+    g_test_add_data_func("/video-export/size-limit/nvidia",
+                         GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_HARDWARE), test_size_limit);
+    result = g_test_run();
+    g_rmdir(folder);
+    return result;
+  }
 
   g_test_add_data_func("/video-export/transforms/software",
                        GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_SOFTWARE), test_transforms);
@@ -635,7 +737,9 @@ main(int   argc,
   g_test_add_func("/video-export/crop-and-speed", test_crop_and_speed);
   g_test_add_data_func("/video-export/sound/aac", GINT_TO_POINTER(WAYTATOR_VIDEO_SOUND_AAC), test_sound);
   g_test_add_data_func("/video-export/sound/opus", GINT_TO_POINTER(WAYTATOR_VIDEO_SOUND_OPUS), test_sound);
-  g_test_add_func("/video-export/size-limit", test_size_limit);
+  g_test_add_data_func("/video-export/size-limit",
+                       GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_SOFTWARE), test_size_limit);
+  g_test_add_func("/video-export/next-encoder", test_next_encoder);
   g_test_add_func("/video-export/gif", test_gif);
   g_test_add_func("/video-export/permissions", test_permissions);
 

@@ -30,6 +30,8 @@ struct _WaytatorPointerBrake {
   WaytatorPointerBrakeMoved moved;
   WaytatorPointerBrakeLost lost;
   gpointer user_data;
+  WaytatorPointerBrakeGone gone;
+  gpointer gone_data;
 };
 
 static void
@@ -112,6 +114,8 @@ waytator_pointer_brake_free(WaytatorPointerBrake *brake)
   g_clear_pointer(&brake->hint_applied, wl_callback_destroy);
   g_clear_pointer(&brake->relative_pointer, zwp_relative_pointer_v1_destroy);
   zwp_locked_pointer_v1_destroy(brake->lock);
+  if (brake->gone != NULL)
+    brake->gone(brake->gone_data);
   g_free(brake);
 }
 
@@ -258,12 +262,16 @@ waytator_pointer_brake_new(GtkWidget                *widget,
 }
 
 void
-waytator_pointer_brake_release(WaytatorPointerBrake *brake,
-                               double                x,
-                               double                y)
+waytator_pointer_brake_release(WaytatorPointerBrake    *brake,
+                               double                   x,
+                               double                   y,
+                               WaytatorPointerBrakeGone gone,
+                               gpointer                 gone_data)
 {
-  //the widget hears nothing more from it
+  //the widget hears nothing more from it but that the brake is gone
   brake->released = TRUE;
+  brake->gone = gone;
+  brake->gone_data = gone_data;
   g_clear_pointer(&brake->relative_pointer, zwp_relative_pointer_v1_destroy);
 
   if (!brake->locked) {

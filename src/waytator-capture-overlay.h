@@ -31,10 +31,12 @@ typedef void (*WaytatorCaptureOverlayRetakeCallback)(gboolean            hide_wa
                                                      gpointer            user_data);
 
 GdkTexture *waytator_capture_output_create_texture(WaytatorCaptureOutput *output);
-WaytatorCaptureOutput *waytator_capture_pick_output(GPtrArray          *outputs,
-                                                    WaytatorCaptureMode mode,
-                                                    const char         *output_name,
-                                                    GError            **error);
+//what a capture takes when there is nothing to ask: all the screens, the one named, or the only one there is.
+//NULL when the overlay has to ask, or with error set when no screen has that name
+GdkTexture *waytator_capture_pick_texture(GPtrArray          *outputs,
+                                          WaytatorCaptureMode mode,
+                                          const char         *output_name,
+                                          GError            **error);
 //offer_hide puts the hide box on the overlay, hide_waytator is what it starts out as
 gboolean waytator_capture_overlay_show(GPtrArray                           *outputs,
                                        WaytatorCaptureMode                  mode,

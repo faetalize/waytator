@@ -8,41 +8,74 @@ waytator_video_edit_sources = files(
 )
 waytator_include = include_directories('.')
 
+#everything but main.c, so the tests can open a real window
 waytator_sources = files(
-  'main.c',
   'waytator-canvas-input.c',
   'waytator-canvas-layout.c',
   'waytator-canvas-render.c',
+  'waytator-canvas-select.c',
   'waytator-canvas-state.c',
   'waytator-canvas-view.c',
   'waytator-canvas-view.h',
+  'waytator-choice-list.c',
+  'waytator-choice-list.h',
   'waytator-chrome-layout.c',
   'waytator-capture.c',
   'waytator-capture.h',
+  'waytator-capture-area.c',
+  'waytator-capture-area.h',
   'waytator-capture-overlay.c',
   'waytator-capture-overlay.h',
   'waytator-clipboard.c',
   'waytator-clipboard.h',
+  'waytator-color.c',
+  'waytator-color.h',
+  'waytator-color-widgets.c',
+  'waytator-color-widgets.h',
+  'waytator-command-line.c',
+  'waytator-command-line.h',
   'waytator-countdown.c',
   'waytator-countdown.h',
   'waytator-document.c',
   'waytator-document.h',
+  'waytator-dot-cursor.c',
+  'waytator-dot-cursor.h',
   'waytator-export.c',
   'waytator-export.h',
+  'waytator-file-name.c',
+  'waytator-file-name.h',
+  'waytator-incoming.c',
+  'waytator-key-hint.c',
+  'waytator-key-hint.h',
+  'waytator-incoming.h',
   'waytator-instance.c',
   'waytator-instance.h',
   'waytator-last-tool.c',
   'waytator-last-tool.h',
+  'waytator-save.c',
+  'waytator-save.h',
+  'waytator-tablet-button.c',
+  'waytator-tablet-button.h',
   'waytator-notification.c',
   'waytator-notification.h',
   'waytator-ocr.c',
   'waytator-ocr.h',
+  'waytator-palm-rejection.c',
+  'waytator-palm-rejection.h',
   'waytator-passthrough.c',
   'waytator-passthrough.h',
+  'waytator-paste-key.c',
+  'waytator-shortcut-defaults.c',
+  'waytator-stream-read.c',
+  'waytator-paste-key.h',
+  'waytator-pen-eraser.c',
+  'waytator-pen-eraser.h',
   'waytator-pointer-brake.c',
   'waytator-pointer-brake.h',
   'waytator-record-audio.c',
   'waytator-record-audio.h',
+  'waytator-record-draw.c',
+  'waytator-record-draw.h',
   'waytator-record-mixer.c',
   'waytator-record-mixer.h',
   'waytator-record-portal.c',
@@ -61,10 +94,16 @@ waytator_sources = files(
   'waytator-render.h',
   'waytator-screenshot.c',
   'waytator-screenshot.h',
+  'waytator-select.c',
+  'waytator-select.h',
   'waytator-settings.c',
   'waytator-settings.h',
   'waytator-stroke.c',
   'waytator-stroke.h',
+  'waytator-tool-behaviour.c',
+  'waytator-tool-behaviour.h',
+  'waytator-transform.c',
+  'waytator-transform.h',
   'waytator-types.h',
   'waytator-video-audio.c',
   'waytator-video-audio-output.c',
@@ -89,6 +128,8 @@ waytator_sources = files(
   'waytator-video-proxy.h',
   'waytator-video-source.c',
   'waytator-video-source.h',
+  'waytator-video-support.c',
+  'waytator-video-support.h',
   'waytator-video-thumbnails.c',
   'waytator-video-thumbnails.h',
   'waytator-video-timeline.c',
@@ -99,6 +140,8 @@ waytator_sources = files(
   'waytator-window.c',
   'waytator-window.h',
   'waytator-window-private.h',
+  'waytator-window-color.c',
+  'waytator-window-palette.c',
   'waytator-window-video.c',
 )
 
@@ -132,15 +175,38 @@ waytator_resources = gnome.compile_resources(
   c_name: 'waytator',
 )
 
-executable(
-  'waytator',
+#what the end to end tests read, only in builds made for them, see tests/e2e
+waytator_c_args = []
+if get_option('test_report')
+  waytator_sources += files(
+    'waytator-test-report.c',
+    'waytator-window-test-report.c',
+  )
+  waytator_c_args += '-DWAYTATOR_ENABLE_TEST_REPORT'
+endif
+
+#the layer shell has to be linked ahead of libwayland-client to hook into it
+waytator_deps = [layer_shell_dep, gtk_dep, adw_dep, wayland_client_dep, m_dep, video_deps]
+
+#linked whole, so every object goes in, the one that registers the resources included
+waytator_app = static_library(
+  'waytator-app',
   waytator_sources,
   waytator_commit,
   waytator_resources,
   waytator_video_edit_sources,
   wayland_protocol_sources,
-  #the layer shell has to be linked ahead of libwayland-client to hook into it
-  dependencies: [layer_shell_dep, gtk_dep, adw_dep, wayland_client_dep, m_dep, video_deps],
+  c_args: waytator_c_args,
+  dependencies: waytator_deps,
+)
+
+executable(
+  'waytator',
+  'main.c',
+  waytator_commit,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
   install: true,
 )
 

@@ -1,11 +1,21 @@
+//S_ISSOCK, for stdin handed over as a socket
+#define _DEFAULT_SOURCE
+
 #include <adwaita.h>
+#include <gio/gunixinputstream.h>
+#include <stdarg.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include "waytator-capture.h"
+#include "waytator-command-line.h"
+#include "waytator-export.h"
 #include "waytator-instance.h"
+#include "waytator-notification.h"
 #include "waytator-recording.h"
+#include "waytator-save.h"
 #include "waytator-screenshot.h"
+#include "waytator-stream-read.h"
 #include "waytator-video-cache.h"
 #include "waytator-video-editor.h"
 #include "waytator-window.h"
@@ -14,87 +24,149 @@
 //five minutes, longer than anyone needs to get the screen ready
 #define WAYTATOR_MAX_CAPTURE_DELAY 300
 
-//enough of a stream to tell what it holds, every format waytator opens says so in its first few bytes
-#define APP_STREAM_HEAD_SIZE 4096
+//what a launch tells the command it hands over: whether its stderr is a terminal someone is reading
+#define APP_STDERR_TERMINAL_KEY "waytator-stderr-terminal"
 
-//the start of a stream, which can come in smaller pieces than asked for through a pipe
-static GBytes *
-app_read_stream_head(GInputStream *stream,
-                     GError      **error)
+//a pipe or a file redirected in, not a terminal and not /dev/null
+static gboolean
+app_fd_is_piped(int fd)
 {
-  g_autoptr(GByteArray) buffer = g_byte_array_new();
+  struct stat fd_stat;
 
-  while (buffer->len < APP_STREAM_HEAD_SIZE) {
-    g_autoptr(GBytes) chunk = NULL;
-    gsize chunk_size;
-    const guint8 *chunk_data;
+  if (isatty(fd))
+    return FALSE;
 
-    chunk = g_input_stream_read_bytes(stream, APP_STREAM_HEAD_SIZE - buffer->len, NULL, error);
-    if (chunk == NULL)
-      return NULL;
+  if (fstat(fd, &fd_stat) != 0)
+    return FALSE;
 
-    chunk_data = g_bytes_get_data(chunk, &chunk_size);
-    if (chunk_size == 0)
-      break;
-
-    g_byte_array_append(buffer, chunk_data, chunk_size);
-  }
-
-  return g_byte_array_free_to_bytes(g_steal_pointer(&buffer));
-}
-
-//the rest of the stream after head
-static GBytes *
-app_read_stream_bytes(GInputStream *stream,
-                      GBytes       *head,
-                      GError      **error)
-{
-  g_autoptr(GByteArray) buffer = g_byte_array_new();
-  gsize head_size;
-  const guint8 *head_data = g_bytes_get_data(head, &head_size);
-
-  g_byte_array_append(buffer, head_data, head_size);
-
-  while (TRUE) {
-    g_autoptr(GBytes) chunk = NULL;
-    gsize chunk_size;
-    const guint8 *chunk_data;
-
-    chunk = g_input_stream_read_bytes(stream, 64 * 1024, NULL, error);
-    if (chunk == NULL)
-      return NULL;
-
-    chunk_data = g_bytes_get_data(chunk, &chunk_size);
-    if (chunk_size == 0)
-      break;
-
-    g_byte_array_append(buffer, chunk_data, chunk_size);
-  }
-
-  if (buffer->len == 0) {
-    g_set_error(error,
-                G_IO_ERROR,
-                G_IO_ERROR_INVALID_ARGUMENT,
-                "No image data was provided on stdin");
-    return NULL;
-  }
-
-  return g_byte_array_free_to_bytes(g_steal_pointer(&buffer));
+  return S_ISFIFO(fd_stat.st_mode)
+      || S_ISREG(fd_stat.st_mode);
 }
 
 static gboolean
 app_should_read_stdin(void)
 {
-  struct stat stdin_stat;
+  return app_fd_is_piped(STDIN_FILENO);
+}
 
-  if (isatty(STDIN_FILENO))
+//stdin of the launch that sent the command, which is not this process's own when waytator was already running.
+//--save-path only goes with a piped image, so a socket counts too, as some launchers pipe through one
+static gboolean
+app_stream_is_piped(GInputStream *stream)
+{
+  struct stat fd_stat;
+  int fd;
+
+  if (stream == NULL || !G_IS_UNIX_INPUT_STREAM(stream))
     return FALSE;
 
-  if (fstat(STDIN_FILENO, &stdin_stat) != 0)
-    return FALSE;
+  fd = g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(stream));
+  return app_fd_is_piped(fd)
+      || (!isatty(fd) && fstat(fd, &fd_stat) == 0 && S_ISSOCK(fd_stat.st_mode));
+}
 
-  return S_ISFIFO(stdin_stat.st_mode)
-      || S_ISREG(stdin_stat.st_mode);
+//a terminal this process is in the foreground of. a compositor started from a tty can hand its keybinds that tty
+//as stderr, where nobody reads it
+static gboolean
+app_stderr_is_watched(void)
+{
+  return isatty(STDERR_FILENO) && tcgetpgrp(STDERR_FILENO) == getpgrp();
+}
+
+//every launch says whether its stderr is a terminal, since only it can tell and the command may be handled by a
+//waytator that was already running
+static void (*app_parent_add_platform_data)(GApplication    *app,
+                                            GVariantBuilder *builder);
+
+static void
+app_add_platform_data(GApplication    *app,
+                      GVariantBuilder *builder)
+{
+  if (app_parent_add_platform_data != NULL)
+    app_parent_add_platform_data(app, builder);
+
+  g_variant_builder_add(builder, "{sv}", APP_STDERR_TERMINAL_KEY, g_variant_new_boolean(app_stderr_is_watched()));
+}
+
+static void
+app_report_stderr_terminal(void)
+{
+  GApplicationClass *app_class = g_type_class_ref(ADW_TYPE_APPLICATION);
+
+  app_parent_add_platform_data = app_class->add_platform_data;
+  app_class->add_platform_data = app_add_platform_data;
+}
+
+//a command this waytator was launched with has its stderr right here, gio passes no platform data for it. a launch
+//that doesn't say, like an older waytator handing over, is taken to have a terminal and gets stderr only
+static gboolean
+app_command_line_has_terminal(GApplicationCommandLine *command_line)
+{
+  g_autoptr(GVariant) data = NULL;
+  gboolean terminal = TRUE;
+
+  if (!g_application_command_line_get_is_remote(command_line))
+    return app_stderr_is_watched();
+
+  data = g_application_command_line_get_platform_data(command_line);
+  if (data != NULL)
+    g_variant_lookup(data, APP_STDERR_TERMINAL_KEY, "b", &terminal);
+  return terminal;
+}
+
+//a command started from a compositor keybind has nowhere to show stderr, so the mistake also comes up as a
+//notification. in a terminal the stderr line is enough
+static void
+app_command_line_notify(GApplication            *app,
+                        GApplicationCommandLine *command_line,
+                        const char              *message)
+{
+  WaytatorNotification *notification;
+
+  if (app_command_line_has_terminal(command_line))
+    return;
+
+  notification = waytator_notification_new(app, NULL, NULL, NULL);
+  if (notification == NULL)
+    return;
+
+  waytator_notification_post(notification, "Waytator command failed", message);
+  waytator_notification_free(notification);
+  //with nothing left open this waytator quits right after, the notification has to be out first
+  g_dbus_connection_flush_sync(g_application_get_dbus_connection(app), NULL, NULL);
+}
+
+static void app_command_line_fail(GApplication            *app,
+                                  GApplicationCommandLine *command_line,
+                                  const char              *format,
+                                  ...) G_GNUC_PRINTF(3, 4);
+
+static void
+app_command_line_fail(GApplication            *app,
+                      GApplicationCommandLine *command_line,
+                      const char              *format,
+                      ...)
+{
+  g_autofree char *message = NULL;
+  va_list args;
+
+  va_start(args, format);
+  message = g_strdup_vprintf(format, args);
+  va_end(args);
+
+  g_application_command_line_printerr(command_line, "%s\n", message);
+  app_command_line_notify(app, command_line, message);
+}
+
+//the launch's own folder, which a running waytator handling the command doesn't share
+static GFile *
+app_command_line_save_path_file(GApplicationCommandLine *command_line,
+                                const char              *arg)
+{
+  const char *cwd = g_application_command_line_get_cwd(command_line);
+  g_autofree char *own_cwd = cwd == NULL ? g_get_current_dir() : NULL;
+
+  return waytator_command_line_save_path_file(arg, cwd != NULL ? cwd : own_cwd, g_get_home_dir());
 }
 
 static WaytatorWindow *
@@ -109,16 +181,48 @@ app_get_or_create_window(AdwApplication *app)
 }
 
 static void
+quit_response(AdwAlertDialog *dialog,
+              const char     *response,
+              gpointer        user_data)
+{
+  (void) dialog;
+
+  if (g_strcmp0(response, "quit") == 0)
+    g_application_quit(G_APPLICATION(user_data));
+}
+
+//quitting closes every window at once and skips each one's own question, so it asks for all of them here
+static void
 quit_action(GSimpleAction *action,
             GVariant      *parameter,
             gpointer       user_data)
 {
   GApplication *app = G_APPLICATION(user_data);
+  GtkWindow *window = gtk_application_get_active_window(GTK_APPLICATION(app));
+  WaytatorLeaveQuestion question;
+  AdwDialog *dialog;
 
   (void) action;
   (void) parameter;
 
-  g_application_quit(app);
+  if (window == NULL
+      || !waytator_save_quit_question(waytator_window_count_with_progress(GTK_APPLICATION(app)),
+                                      waytator_instance_has_work(),
+                                      &question)) {
+    g_application_quit(app);
+    return;
+  }
+
+  dialog = adw_alert_dialog_new(question.heading, question.body);
+  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
+                                 "cancel", question.keep,
+                                 "quit", question.leave,
+                                 NULL);
+  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "quit", ADW_RESPONSE_DESTRUCTIVE);
+  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  g_signal_connect_object(dialog, "response", G_CALLBACK(quit_response), app, G_CONNECT_DEFAULT);
+  adw_dialog_present(dialog, GTK_WIDGET(window));
 }
 
 static const GActionEntry app_actions[] = {
@@ -161,13 +265,20 @@ app_open(GApplication  *app,
   "Usage: %s [OPTIONS] [IMAGE|VIDEO|-|--stdin]\n" \
   "\n" \
   "  --name NAME                             Name for an image or video read from stdin\n" \
-  "  --screenshot [area|screen]              Take a screenshot, of an area unless told\n" \
-  "                                          otherwise. Opens the editor unless that's\n" \
+  "  --save-path PATH                        Where Save puts an image read from stdin,\n" \
+  "                                          without asking. PATH includes the file\n" \
+  "                                          name, its extension picks the format,\n" \
+  "                                          and a file already there is overwritten\n" \
+  "  --screenshot [area|screen|all]          Take a screenshot, of an area unless told\n" \
+  "                                          otherwise. all takes every screen in one\n" \
+  "                                          picture. Opens the editor unless that's\n" \
   "                                          turned off in Preferences\n" \
   "  --record [area|screen|window]           Record the screen, an area unless told\n" \
   "                                          otherwise. Run it again while recording\n" \
   "                                          to stop. Opens the editor unless that's\n" \
   "                                          turned off in Preferences\n" \
+  "  --stop-recording                        Stop the recording under way, never start\n" \
+  "                                          one. Exits with 1 if none is\n" \
   "  --screen NAME                           With --screenshot or --record: use this\n" \
   "                                          screen, e.g. DP-1. Doesn't support GNOME\n" \
   "  --notify                                Use with --screenshot or --record. Shows\n" \
@@ -188,11 +299,13 @@ app_open(GApplication  *app,
   "  --save-copy-and-close-shortcut SHORTCUT\n" \
   "  --screenshot-area-shortcut SHORTCUT\n" \
   "  --screenshot-screen-shortcut SHORTCUT\n" \
+  "  --screenshot-all-shortcut SHORTCUT\n" \
   "\n" \
   "SHORTCUT is a key, or modifiers and a key joined with \"+\", for example\n" \
   "\"s\", \"F5\", \"escape\", \"ctrl+s\" or \"ctrl+shift+s\". It can also be\n" \
-  "\"right-click\", or \"none\" to unassign. Modifiers are ctrl, shift, alt and\n" \
-  "super. Overrides last for this launch only.\n"
+  "\"right-click\", a tablet button such as \"tablet-button-1\", or \"none\" to\n" \
+  "unassign. Modifiers are ctrl, shift, alt and super. Overrides last for this\n" \
+  "launch only.\n"
 
 static const struct {
   const char *option;
@@ -206,6 +319,7 @@ static const struct {
   { "--save-copy-and-close-shortcut", "save-copy-and-close" },
   { "--screenshot-area-shortcut", "capture-area" },
   { "--screenshot-screen-shortcut", "capture-screen" },
+  { "--screenshot-all-shortcut", "capture-all" },
   //their old names, so commands that still use them keep working
   { "--capture-area-shortcut", "capture-area" },
   { "--capture-screen-shortcut", "capture-screen" },
@@ -311,6 +425,152 @@ app_edit_recording(GFile   *file,
   gtk_window_present(GTK_WINDOW(window));
 }
 
+//an image or video piped in, read while the main loop goes on. the launch that sent it waits for its exit status
+//until this lets go of its command line
+typedef struct {
+  GApplication *app;
+  GApplicationCommandLine *command_line;
+  GInputStream *stream;
+  GBytes *head;
+  char *name;
+  GFile *save_path;
+  AppOverrides *overrides;
+} AppStdinRead;
+
+static void
+app_stdin_read_free(AppStdinRead *read)
+{
+  g_application_release(read->app);
+  g_clear_object(&read->command_line);
+  g_clear_object(&read->stream);
+  g_clear_pointer(&read->head, g_bytes_unref);
+  g_free(read->name);
+  g_clear_object(&read->save_path);
+  app_overrides_free(read->overrides);
+  g_free(read);
+}
+
+static WaytatorWindow *
+app_stdin_read_window(AppStdinRead *read,
+                      gboolean     *window_is_new)
+{
+  g_autoptr(GList) windows = g_list_copy(gtk_application_get_windows(GTK_APPLICATION(read->app)));
+  WaytatorWindow *window = waytator_window_for_new_image(GTK_APPLICATION(read->app));
+
+  *window_is_new = g_list_find(windows, window) == NULL;
+  app_apply_overrides(window, read->overrides->close_on_copy, (const char *const *) read->overrides->shortcuts);
+  return window;
+}
+
+static void
+app_stdin_read_failed(AppStdinRead *read,
+                      const char   *message)
+{
+  app_command_line_fail(read->app, read->command_line, "%s", message);
+  g_application_command_line_set_exit_status(read->command_line, 1);
+  app_stdin_read_free(read);
+}
+
+static void
+app_stdin_rest_ready(GObject      *source_object,
+                     GAsyncResult *result,
+                     gpointer      user_data)
+{
+  AppStdinRead *read = user_data;
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GBytes) bytes = waytator_stream_read_rest_finish(result, &error);
+  g_autofree char *save_name = read->save_path != NULL ? g_file_get_basename(read->save_path) : NULL;
+  g_autofree char *message = NULL;
+  WaytatorWindow *window;
+  gboolean window_is_new;
+
+  (void) source_object;
+
+  if (bytes != NULL) {
+    window = app_stdin_read_window(read, &window_is_new);
+    if (waytator_window_open_bytes(window,
+                                   bytes,
+                                   save_name != NULL ? save_name : read->name != NULL ? read->name : "stdin.png",
+                                   read->save_path,
+                                   &error)) {
+      gtk_window_present(GTK_WINDOW(window));
+      app_stdin_read_free(read);
+      return;
+    }
+
+    //left hidden it would keep waytator running with nothing on screen
+    if (window_is_new)
+      gtk_window_destroy(GTK_WINDOW(window));
+  }
+
+  message = g_strdup_printf("Error loading image from stdin: %s", error->message);
+  app_stdin_read_failed(read, message);
+}
+
+static void
+app_stdin_head_ready(GObject      *source_object,
+                     GAsyncResult *result,
+                     gpointer      user_data)
+{
+  AppStdinRead *read = user_data;
+  g_autoptr(GError) error = NULL;
+  WaytatorWindow *window;
+  gboolean window_is_new;
+
+  (void) source_object;
+
+  read->head = waytator_stream_read_head_finish(result, &error);
+  if (read->head == NULL) {
+    g_autofree char *message = g_strdup_printf("Error loading image from stdin: %s", error->message);
+
+    app_stdin_read_failed(read, message);
+    return;
+  }
+
+  //a video is read as it arrives, it can be far too big to hold, and it opens once the pipe closes
+  if (waytator_video_editor_handles_data(read->head)) {
+    if (read->save_path != NULL) {
+      app_stdin_read_failed(read, "--save-path only works with images, not videos");
+      return;
+    }
+
+    window = app_stdin_read_window(read, &window_is_new);
+    waytator_window_open_video_stream(window, read->stream, read->head, read->name != NULL ? read->name : "Video");
+    gtk_window_present(GTK_WINDOW(window));
+    app_stdin_read_free(read);
+    return;
+  }
+
+  waytator_stream_read_rest_async(read->stream, read->head, app_stdin_rest_ready, read);
+}
+
+static void
+app_stdin_read(GApplication            *app,
+               GApplicationCommandLine *command_line,
+               GInputStream            *stream,
+               const char              *name,
+               GFile                   *save_path,
+               AppOverrides            *overrides)
+{
+  AppStdinRead *read = g_new0(AppStdinRead, 1);
+
+  //nothing else may be open to keep waytator running while the pipe is read
+  g_application_hold(app);
+  read->app = app;
+  read->command_line = g_object_ref(command_line);
+  read->stream = stream;
+  read->name = g_strdup(name);
+  read->save_path = save_path != NULL ? g_object_ref(save_path) : NULL;
+  read->overrides = overrides;
+
+  if (stream == NULL) {
+    app_stdin_read_failed(read, "Error loading image from stdin: No image data was provided on stdin");
+    return;
+  }
+
+  waytator_stream_read_head_async(stream, app_stdin_head_ready, read);
+}
+
 //the preference for what a capture without --notify leads to
 static gboolean
 app_capture_opens_editor(gboolean recording)
@@ -396,8 +656,15 @@ app_command_line(GApplication            *app,
   int close_on_copy = -1;
   const char *shortcuts[G_N_ELEMENTS(app_shortcut_options)] = { NULL };
   const char *stdin_name = NULL;
+  g_autoptr(GFile) save_path = NULL;
+  const char *save_arg = NULL;
+  //gio hands over a launch's stdin only once, so it is taken once and kept
+  g_autoptr(GInputStream) stdin_stream = NULL;
   g_autoptr(GError) error = NULL;
   g_autoptr(GFile) file = NULL;
+  const char *file_arg = NULL;
+  //a window made for this command, which has no reason to stay if what it was made for fails to open
+  gboolean window_is_new;
   WaytatorCaptureEarly *early = NULL;
   WaytatorWindow *window;
 
@@ -405,16 +672,23 @@ app_command_line(GApplication            *app,
 
   arguments = g_application_command_line_get_arguments(command_line, &argc);
 
-  //one key starts and stops, so while a recording runs this is the stop, whatever else it says
-  if (waytator_recording_is_active()) {
-    for (int i = 1; i < argc; i++) {
-      if (g_strcmp0(arguments[i], "--record") == 0) {
-        const WaytatorRecordingRequest stop = { .mode = WAYTATOR_CAPTURE_AREA };
-
-        waytator_recording_toggle(app, &stop, NULL, NULL, NULL);
-        goto done;
-      }
-    }
+  switch (waytator_command_line_recording_command((const char *const *) arguments,
+                                                  argc,
+                                                  waytator_recording_is_active())) {
+  case WAYTATOR_RECORDING_COMMAND_NONE:
+    break;
+  case WAYTATOR_RECORDING_COMMAND_STOP:
+    waytator_recording_end();
+    goto done;
+  //a script can tell from the status, and a key pressed once too often shows nothing on screen
+  case WAYTATOR_RECORDING_COMMAND_NOTHING_TO_STOP:
+    g_application_command_line_printerr(command_line, "No recording to stop\n");
+    status = 1;
+    goto done;
+  case WAYTATOR_RECORDING_COMMAND_INVALID:
+    app_command_line_fail(app, command_line, "--stop-recording can't be combined with other options");
+    status = 1;
+    goto done;
   }
 
   for (int i = 1; i < argc; i++) {
@@ -422,18 +696,18 @@ app_command_line(GApplication            *app,
 
     if (shortcut_option >= 0) {
       if (i + 1 >= argc) {
-        g_application_command_line_printerr(command_line,
-                                            "Missing value for %s\n",
-                                            arguments[i]);
+        app_command_line_fail(app, command_line,
+                              "Missing value for %s",
+                              arguments[i]);
         status = 1;
         goto done;
       }
 
       if (!waytator_window_shortcut_is_valid(arguments[i + 1])) {
-        g_application_command_line_printerr(command_line,
-                                            "Invalid shortcut for %s: %s\n",
-                                            arguments[i],
-                                            arguments[i + 1]);
+        app_command_line_fail(app, command_line,
+                              "Invalid shortcut for %s: %s",
+                              arguments[i],
+                              arguments[i + 1]);
         status = 1;
         goto done;
       }
@@ -441,6 +715,10 @@ app_command_line(GApplication            *app,
       shortcuts[shortcut_option] = arguments[++i];
       continue;
     }
+
+    //only reaches here next to --help, which wins
+    if (g_strcmp0(arguments[i], "--stop-recording") == 0)
+      continue;
 
     if (g_strcmp0(arguments[i], "--close-on-copy") == 0) {
       close_on_copy = 1;
@@ -463,11 +741,15 @@ app_command_line(GApplication            *app,
       } else if (i + 1 < argc && g_strcmp0(arguments[i + 1], "screen") == 0) {
         capture_mode = WAYTATOR_CAPTURE_SCREEN;
         i++;
+      } else if (i + 1 < argc && g_strcmp0(arguments[i + 1], "all") == 0) {
+        capture_mode = WAYTATOR_CAPTURE_ALL;
+        capture_mode_given = "all";
+        i++;
       } else if (i + 1 < argc && arguments[i + 1][0] != '-') {
         //an image cannot go with a capture anyway, so this is most likely a mistyped mode
-        g_application_command_line_printerr(command_line,
-                                            "Unknown screenshot mode \"%s\", use area or screen\n",
-                                            arguments[i + 1]);
+        app_command_line_fail(app, command_line,
+                              "Unknown screenshot mode \"%s\", use area, screen or all",
+                              arguments[i + 1]);
         status = 1;
         goto done;
       }
@@ -491,9 +773,9 @@ app_command_line(GApplication            *app,
         capture_mode_given = "window";
         i++;
       } else if (i + 1 < argc && arguments[i + 1][0] != '-') {
-        g_application_command_line_printerr(command_line,
-                                            "Unknown recording mode \"%s\", use area, screen or window\n",
-                                            arguments[i + 1]);
+        app_command_line_fail(app, command_line,
+                              "Unknown recording mode \"%s\", use area, screen or window",
+                              arguments[i + 1]);
         status = 1;
         goto done;
       }
@@ -508,18 +790,18 @@ app_command_line(GApplication            *app,
 
     if (g_strcmp0(arguments[i], "--delay") == 0) {
       if (i + 1 >= argc) {
-        g_application_command_line_printerr(command_line,
-                                            "Missing value for --delay\n");
+        app_command_line_fail(app, command_line,
+                              "Missing value for --delay");
         status = 1;
         goto done;
       }
 
       delay_text = arguments[++i];
       if (!app_parse_delay(delay_text, &delay_seconds)) {
-        g_application_command_line_printerr(command_line,
-                                            "--delay takes a whole number of seconds from 0 to %d, not \"%s\"\n",
-                                            WAYTATOR_MAX_CAPTURE_DELAY,
-                                            delay_text);
+        app_command_line_fail(app, command_line,
+                              "--delay takes a whole number of seconds from 0 to %d, not \"%s\"",
+                              WAYTATOR_MAX_CAPTURE_DELAY,
+                              delay_text);
         status = 1;
         goto done;
       }
@@ -529,8 +811,8 @@ app_command_line(GApplication            *app,
 
     if (g_strcmp0(arguments[i], "--screen") == 0) {
       if (i + 1 >= argc) {
-        g_application_command_line_printerr(command_line,
-                                            "Missing value for --screen\n");
+        app_command_line_fail(app, command_line,
+                              "Missing value for --screen");
         status = 1;
         goto done;
       }
@@ -546,65 +828,115 @@ app_command_line(GApplication            *app,
 
     if (g_strcmp0(arguments[i], "--name") == 0) {
       if (i + 1 >= argc) {
-        g_application_command_line_printerr(command_line,
-                                            "Missing value for --name\n");
+        app_command_line_fail(app, command_line,
+                              "Missing value for --name");
         status = 1;
         goto done;
       }
 
       stdin_name = arguments[++i];
+    } else if (g_strcmp0(arguments[i], "--save-path") == 0) {
+      if (i + 1 >= argc) {
+        app_command_line_fail(app, command_line, "Missing value for --save-path");
+        status = 1;
+        goto done;
+      }
+
+      g_clear_object(&save_path);
+      save_arg = arguments[++i];
+      save_path = app_command_line_save_path_file(command_line, save_arg);
+      {
+        g_autofree char *path = g_file_get_path(save_path);
+        g_autofree char *unusable = waytator_command_line_save_path_unusable(arguments[i], save_path);
+
+        if (unusable == NULL)
+          unusable = waytator_export_save_path_problem(path);
+
+        if (unusable != NULL) {
+          app_command_line_fail(app, command_line, "%s", unusable);
+          status = 1;
+          goto done;
+        }
+      }
     } else if (g_strcmp0(arguments[i], "-") == 0 || g_strcmp0(arguments[i], "--stdin") == 0) {
       use_stdin = TRUE;
     } else if (arguments[i][0] == '-') {
-      g_application_command_line_printerr(command_line,
-                                          "Unknown option: %s\n",
-                                          arguments[i]);
+      app_command_line_fail(app, command_line,
+                            "Unknown option: %s",
+                            arguments[i]);
       status = 1;
       goto done;
     } else if (file == NULL) {
+      file_arg = arguments[i];
       file = g_application_command_line_create_file_for_arg(command_line, arguments[i]);
     } else {
       g_application_command_line_printerr(command_line, APP_USAGE, arguments[0]);
+      app_command_line_notify(app, command_line, "Only one image can be opened at a time");
       status = 1;
       goto done;
     }
   }
 
   if (screenshot && record) {
-    g_application_command_line_printerr(command_line,
-                                        "--screenshot and --record cannot be used together\n");
+    app_command_line_fail(app, command_line,
+                          "--screenshot and --record cannot be used together");
     status = 1;
     goto done;
   }
 
   if ((screenshot || record) && (use_stdin || file != NULL)) {
-    g_application_command_line_printerr(command_line,
-                                        "%s cannot be combined with an image to open\n",
-                                        screenshot ? "--screenshot" : "--record");
+    app_command_line_fail(app, command_line,
+                          "%s cannot be combined with an image to open",
+                          screenshot ? "--screenshot" : "--record");
     status = 1;
     goto done;
+  }
+
+  if (use_stdin || save_path != NULL)
+    stdin_stream = g_application_command_line_get_stdin(command_line);
+
+  if (save_path != NULL) {
+    gboolean read_stdin = FALSE;
+    const WaytatorSavePathUse use = {
+      .name = stdin_name != NULL,
+      .save_arg = save_arg,
+      .file_arg = file_arg,
+      .screenshot = screenshot,
+      .record = record,
+      .stdin_given = use_stdin,
+      .stdin_piped = app_stream_is_piped(stdin_stream),
+    };
+    g_autofree char *problem = waytator_command_line_save_path_problem(&use, &read_stdin);
+
+    if (problem != NULL) {
+      app_command_line_fail(app, command_line, "%s", problem);
+      status = 1;
+      goto done;
+    }
+
+    use_stdin = read_stdin;
   }
 
   //naming a screen is asking for that screen, there is no need to say screen twice
   if (capture_screen != NULL) {
     if (!screenshot && !record) {
-      g_application_command_line_printerr(command_line,
-                                          "--screen only works with --screenshot or --record\n");
+      app_command_line_fail(app, command_line,
+                            "--screen only works with --screenshot or --record");
       status = 1;
       goto done;
     }
 
     //GNOME's screenshot UI is where the screen is picked there, and nothing can pick it beforehand
     if (waytator_capture_uses_gnome_ui()) {
-      g_application_command_line_printerr(command_line, "--screen doesn't support GNOME\n");
+      app_command_line_fail(app, command_line, "--screen doesn't support GNOME");
       status = 1;
       goto done;
     }
 
     if (capture_mode_given != NULL) {
-      g_application_command_line_printerr(command_line,
-                                          "--screen captures a whole screen, remove \"%s\" from your command\n",
-                                          capture_mode_given);
+      app_command_line_fail(app, command_line,
+                            "--screen captures a whole screen, remove \"%s\" from your command",
+                            capture_mode_given);
       status = 1;
       goto done;
     }
@@ -613,15 +945,15 @@ app_command_line(GApplication            *app,
   }
 
   if (delay_text != NULL && !screenshot && !record) {
-    g_application_command_line_printerr(command_line,
-                                        "--delay only works with --screenshot or --record\n");
+    app_command_line_fail(app, command_line,
+                          "--delay only works with --screenshot or --record");
     status = 1;
     goto done;
   }
 
   if (notify && !screenshot && !record) {
-    g_application_command_line_printerr(command_line,
-                                        "--notify only works with --screenshot or --record\n");
+    app_command_line_fail(app, command_line,
+                          "--notify only works with --screenshot or --record");
     status = 1;
     goto done;
   }
@@ -650,7 +982,7 @@ app_command_line(GApplication            *app,
 
   //no window at all here, one only appears if the notification is used to ask for it,
   //or when the screenshot would otherwise end up nowhere
-  if (notify || !app_capture_opens_editor(FALSE)) {
+  if (waytator_command_line_captures_in_background(screenshot, notify, app_capture_opens_editor(FALSE))) {
     waytator_screenshot_capture_background(app,
                                            capture_mode,
                                            capture_screen,
@@ -662,6 +994,17 @@ app_command_line(GApplication            *app,
     goto done;
   }
 
+  //the window is picked once the data is in, so none waits hidden meanwhile for another launch to take
+  if (use_stdin) {
+    app_stdin_read(app,
+                   command_line,
+                   g_steal_pointer(&stdin_stream),
+                   stdin_name,
+                   save_path,
+                   app_overrides_new(app, close_on_copy, shortcuts));
+    goto done;
+  }
+
   //the capture has nothing to wait for on screen, so it runs while the window is built rather than after
   if (screenshot
       && delay_seconds == 0
@@ -670,9 +1013,14 @@ app_command_line(GApplication            *app,
     early = waytator_capture_early_start();
 
   //a bare launch brings back whatever is already open, anything carrying an image gets a window to itself
-  window = screenshot || use_stdin || file != NULL
-         ? waytator_window_for_new_image(GTK_APPLICATION(app))
-         : app_get_or_create_window(ADW_APPLICATION(app));
+  {
+    g_autoptr(GList) windows = g_list_copy(gtk_application_get_windows(GTK_APPLICATION(app)));
+
+    window = screenshot || file != NULL
+           ? waytator_window_for_new_image(GTK_APPLICATION(app))
+           : app_get_or_create_window(ADW_APPLICATION(app));
+    window_is_new = g_list_find(windows, window) == NULL;
+  }
   app_apply_overrides(window, close_on_copy, shortcuts);
 
   //the window shows itself once the capture is over
@@ -685,40 +1033,24 @@ app_command_line(GApplication            *app,
     goto done;
   }
 
-  if (use_stdin) {
-    g_autoptr(GInputStream) stream = g_application_command_line_get_stdin(command_line);
-    g_autoptr(GBytes) head = NULL;
-    g_autoptr(GBytes) bytes = NULL;
-
-    head = stream != NULL ? app_read_stream_head(stream, &error) : NULL;
-    //a video is read as it arrives, it can be far too big to hold, and it opens once the pipe closes
-    if (head != NULL && waytator_video_editor_handles_data(head)) {
-      waytator_window_open_video_stream(window, stream, head, stdin_name != NULL ? stdin_name : "Video");
-      gtk_window_present(GTK_WINDOW(window));
-      goto done;
-    }
-
-    bytes = head != NULL ? app_read_stream_bytes(stream, head, &error) : NULL;
-    if (bytes == NULL
-        || !waytator_window_open_bytes(window, bytes, stdin_name != NULL ? stdin_name : "stdin.png", &error)) {
-      g_application_command_line_printerr(command_line,
-                                          "Error loading image from stdin: %s\n",
-                                          error->message);
-      status = 1;
-      goto done;
-    }
-  } else if (file != NULL) {
+  if (file != NULL) {
     if (!waytator_window_open_file(window, file, &error)) {
-      g_application_command_line_printerr(command_line,
-                                          "Error loading image '%s': %s\n",
-                                          arguments[1],
-                                          error->message);
+      app_command_line_fail(app, command_line,
+                            "Error loading image '%s': %s",
+                            file_arg,
+                            error->message);
       status = 1;
-      goto done;
+      goto failed_to_open;
     }
   }
 
   gtk_window_present(GTK_WINDOW(window));
+  goto done;
+
+failed_to_open:
+  //left hidden it would keep waytator running with nothing on screen
+  if (window_is_new)
+    gtk_window_destroy(GTK_WINDOW(window));
 
 done:
   g_strfreev(arguments);
@@ -861,6 +1193,7 @@ main(int   argc,
   }
 
   app_skip_desktop_themes();
+  app_report_stderr_terminal();
   waytator_instance_set_launch_name(argv[0]);
   gtk_window_set_default_icon_name(WAYTATOR_APP_ID);
 

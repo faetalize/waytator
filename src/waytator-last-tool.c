@@ -7,6 +7,7 @@
 //names rather than numbers, so a tool added in the middle doesn't hand its neighbour's size to the wrong one
 static const char *const waytator_last_tool_names[WAYTATOR_N_TOOLS] = {
   [WAYTATOR_TOOL_PAN] = "pan",
+  [WAYTATOR_TOOL_SELECT] = "select",
   [WAYTATOR_TOOL_CROP] = "crop",
   [WAYTATOR_TOOL_BRUSH] = "brush",
   [WAYTATOR_TOOL_MARKER] = "highlighter",
@@ -18,7 +19,14 @@ static const char *const waytator_last_tool_names[WAYTATOR_N_TOOLS] = {
   [WAYTATOR_TOOL_OCR] = "ocr",
   [WAYTATOR_TOOL_TEXT] = "text",
   [WAYTATOR_TOOL_BLUR] = "blur",
+  [WAYTATOR_TOOL_COLOR] = "color",
 };
+
+const char *
+waytator_last_tool_name(WaytatorTool tool)
+{
+  return waytator_last_tool_names[tool];
+}
 
 static void
 waytator_last_tool_read_rgba(GKeyFile   *key_file,

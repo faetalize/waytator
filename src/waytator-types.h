@@ -8,6 +8,7 @@
 
 typedef enum {
   WAYTATOR_TOOL_PAN,
+  WAYTATOR_TOOL_SELECT,
   WAYTATOR_TOOL_CROP,
   WAYTATOR_TOOL_BRUSH,
   WAYTATOR_TOOL_MARKER,
@@ -19,7 +20,10 @@ typedef enum {
   WAYTATOR_TOOL_OCR,
   WAYTATOR_TOOL_TEXT,
   WAYTATOR_TOOL_BLUR,
+  WAYTATOR_TOOL_COLOR,
 } WaytatorTool;
+
+#define WAYTATOR_N_TOOLS (WAYTATOR_TOOL_COLOR + 1)
 
 typedef enum {
   WAYTATOR_ERASER_STYLE_DUAL_RING,
@@ -50,11 +54,14 @@ typedef enum {
   WAYTATOR_SHORTCUT_SAVE_COPY_CLOSE,
   WAYTATOR_SHORTCUT_CAPTURE_AREA,
   WAYTATOR_SHORTCUT_CAPTURE_SCREEN,
+  WAYTATOR_SHORTCUT_CAPTURE_ALL,
   //one per WaytatorTool, in the same order
   WAYTATOR_SHORTCUT_TOOL_FIRST,
-  WAYTATOR_SHORTCUT_TOOL_LAST = WAYTATOR_SHORTCUT_TOOL_FIRST + WAYTATOR_TOOL_BLUR,
+  WAYTATOR_SHORTCUT_TOOL_LAST = WAYTATOR_SHORTCUT_TOOL_FIRST + WAYTATOR_TOOL_COLOR,
   WAYTATOR_SHORTCUT_SIZE_DECREASE,
   WAYTATOR_SHORTCUT_SIZE_INCREASE,
+  //the Color tool's, acts while held: the image as it was until the key, click or button is let go
+  WAYTATOR_SHORTCUT_COMPARE_ORIGINAL,
   WAYTATOR_SHORTCUT_COLOR_FIRST,
   WAYTATOR_SHORTCUT_COLOR_LAST = WAYTATOR_SHORTCUT_COLOR_FIRST + WAYTATOR_MAX_PALETTE_COLORS - 1,
   WAYTATOR_N_SHORTCUTS,
@@ -65,6 +72,8 @@ typedef enum {
   WAYTATOR_CAPTURE_SCREEN,
   //only recordings offer it for now, the desktop has the window picked in its own list
   WAYTATOR_CAPTURE_WINDOW,
+  //every screen in one picture, only screenshots offer it: the portal records one screen per stream
+  WAYTATOR_CAPTURE_ALL,
 } WaytatorCaptureMode;
 
 typedef enum {
@@ -76,6 +85,8 @@ typedef enum {
 typedef struct {
   double x;
   double y;
+  //0 to 1, only read when the stroke has pressure
+  double pressure;
 } WaytatorPoint;
 
 typedef struct {
@@ -90,6 +101,11 @@ typedef struct {
   double fill_b;
   double fill_a;
   int blur_type;
+  //a pen stroke drawn with a stylus, its width follows each point's pressure
+  gboolean pressure;
+  //how far it is turned about its pivot, in radians, clockwise on screen. lines and arrows keep it at 0 and
+  //move their ends instead, see waytator_stroke_get_pivot
+  double rotation;
   GArray *points;
   char *text;
 } WaytatorStroke;

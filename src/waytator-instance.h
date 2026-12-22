@@ -30,6 +30,7 @@ void waytator_instance_finish(void);
 //on its way, saving, or a capture that only its notification still holds. windows count on their own
 void waytator_instance_work_begin(void);
 void waytator_instance_work_end(void);
+gboolean waytator_instance_has_work(void);
 
 //its binary was replaced on disk, or a newer version was launched while this one was busy
 gboolean waytator_instance_is_out_of_date(void);

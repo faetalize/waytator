@@ -448,6 +448,12 @@ waytator_instance_is_out_of_date(void)
 }
 
 gboolean
+waytator_instance_has_work(void)
+{
+  return instance.work > 0;
+}
+
+gboolean
 waytator_instance_can_restart(void)
 {
   return instance.newer_binary != NULL && instance.work == 0 && !instance.restarting;

@@ -477,6 +477,7 @@ waytator_recording_open(WaytatorRecording *rec)
     .show_pointer = rec->settings.recording_show_pointer,
     .rate = rec->settings.recording_rate,
     .folder = rec->settings.recording_save_dir,
+    .file_name = rec->settings.recording_file_name,
   };
 
   rec->state = WAYTATOR_RECORDING_OPENING;
@@ -702,19 +703,14 @@ waytator_recording_new(GApplication                   *app,
   waytator_recording_start(rec);
 }
 
+//the overlay that picks one has no way to be closed from here, Esc closes it, and one being saved is already ending
 void
-waytator_recording_toggle(GApplication                   *app,
-                          const WaytatorRecordingRequest *request,
-                          WaytatorRecordingEditFunc       edit,
-                          gpointer                        user_data,
-                          GDestroyNotify                  user_data_free)
+waytator_recording_end(void)
 {
   WaytatorRecording *rec = waytator_recording_current;
 
-  if (rec == NULL) {
-    waytator_recording_new(app, request, edit, user_data, user_data_free);
+  if (rec == NULL)
     return;
-  }
 
   switch (rec->state) {
   case WAYTATOR_RECORDING_PICKING:
@@ -730,6 +726,23 @@ waytator_recording_toggle(GApplication                   *app,
     waytator_recording_stop(rec);
     break;
   }
+}
+
+void
+waytator_recording_toggle(GApplication                   *app,
+                          const WaytatorRecordingRequest *request,
+                          WaytatorRecordingEditFunc       edit,
+                          gpointer                        user_data,
+                          GDestroyNotify                  user_data_free)
+{
+  WaytatorRecording *rec = waytator_recording_current;
+
+  if (rec == NULL) {
+    waytator_recording_new(app, request, edit, user_data, user_data_free);
+    return;
+  }
+
+  waytator_recording_end();
 
   //this one did not start anything, so nothing is left to use what it came with
   if (user_data_free != NULL)

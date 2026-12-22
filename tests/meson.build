@@ -43,6 +43,66 @@ test_video_audio = executable(
 )
 test('video-audio', test_video_audio, timeout: 120)
 
+#which gpu drivers get B-frames, from the names they give themselves
+test_video_encoder = executable(
+  'test-video-encoder',
+  'test-video-encoder.c',
+  '../src/waytator-video-encoder.c',
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, m_dep, video_deps],
+)
+test('video-encoder', test_video_encoder)
+
+#which formats are offered, against a made-up ffmpeg and gpu. the real gpu check isn't run here
+test_video_support = executable(
+  'test-video-support',
+  'test-video-support.c',
+  files('../src/waytator-video-encoder.c', '../src/waytator-video-profile.c', '../src/waytator-video-support.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep, video_deps],
+)
+test('video-support', test_video_support)
+
+#a drop-down with greyed out choices, on a Broadway display of the test's own
+test_choice_list = executable(
+  'test-choice-list',
+  'test-choice-list.c',
+  files('../src/waytator-choice-list.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep, gtk_dep, adw_dep],
+)
+test('choice-list', test_choice_list)
+
+#the key in a tool's corner, drawn whole inside the window's rounded corners, on a Broadway display of the test's own
+test_key_hint = executable(
+  'test-key-hint',
+  'test-key-hint.c',
+  files('../src/waytator-key-hint.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep, gtk_dep, m_dep],
+)
+test('key-hint', test_key_hint)
+
+#what a drop or Ctrl+V opens, read from a real clipboard on a Broadway display of the test's own
+test_incoming = executable(
+  'test-incoming',
+  'test-incoming.c',
+  files('../src/waytator-incoming.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep, gtk_dep],
+)
+test('incoming', test_incoming)
+
+#Ctrl+V held down, against a model of how its repeats arrive
+test_paste_key = executable(
+  'test-paste-key',
+  'test-paste-key.c',
+  files('../src/waytator-paste-key.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep],
+)
+test('paste-key', test_paste_key)
+
 #makes its own videos and saves them through every turn and flip, checking the corners land where the editor shows them
 test_video_export = executable(
   'test-video-export',
@@ -58,6 +118,8 @@ test_video_export = executable(
   waytator_video_edit_sources,
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep, video_deps],
+  #lets the test break an encoder, see broken_encoder there
+  link_args: ['-Wl,--wrap=avcodec_open2'],
 )
 test('video-export', test_video_export, timeout: 300)
 
@@ -120,7 +182,7 @@ test('record-audio', test_record_audio, timeout: 180)
 test_recording_bar_place = executable(
   'test-recording-bar-place',
   'test-recording-bar-place.c',
-  files('../src/waytator-recording-bar.c', '../src/waytator-settings.c'),
+  files('../src/waytator-file-name.c', '../src/waytator-recording-bar.c', '../src/waytator-settings.c'),
   include_directories: waytator_include,
   dependencies: [layer_shell_dep, gtk_dep, adw_dep, m_dep],
 )
@@ -131,6 +193,7 @@ test_record_writer = executable(
   'test-record-writer',
   'test-record-writer.c',
   files(
+    '../src/waytator-record-draw.c',
     '../src/waytator-record-writer.c',
     '../src/waytator-video-cache.c',
     '../src/waytator-video-encoder.c',
@@ -139,6 +202,48 @@ test_record_writer = executable(
   dependencies: [gio_unix_dep, m_dep, video_deps],
 )
 test('record-writer', test_record_writer, timeout: 300)
+#pictures in dma-bufs for the encoder on the cpu where va-api can't read them, with no more OpenGL than the
+#oldest gpus that can draw them have
+test(
+  'record-writer-no-vaapi',
+  test_record_writer,
+  args: ['--no-vaapi'],
+  env: {'MESA_GL_VERSION_OVERRIDE': '3.0', 'MESA_GLSL_VERSION_OVERRIDE': '130'},
+  timeout: 300,
+)
+
+#the same on a stand-in for nvidia's driver, which takes nvidia's headers to make
+ffnvcodec_dep = dependency('ffnvcodec', required: false)
+if ffnvcodec_dep.found()
+  subdir('fake-nvidia')
+  #the tests load the stand-in rather than link it, so meson has to be told to build it first
+  test(
+    'record-writer-nvidia',
+    test_record_writer,
+    args: ['--nvidia'],
+    env: fake_nvidia_env,
+    depends: fake_nvidia,
+    timeout: 300,
+  )
+  #cuda that won't share pictures with OpenGL, as when they are on different gpus
+  test(
+    'record-writer-nvidia-unshared',
+    test_record_writer,
+    args: ['--nvidia'],
+    env: fake_nvidia_unshared_env,
+    depends: fake_nvidia,
+    timeout: 300,
+  )
+  test('video-encoder-nvidia', test_video_encoder, args: ['--nvidia'], env: fake_nvidia_env, depends: fake_nvidia)
+  test(
+    'video-export-nvidia',
+    test_video_export,
+    args: ['--nvidia'],
+    env: fake_nvidia_env,
+    depends: fake_nvidia,
+    timeout: 300,
+  )
+endif
 
 #a PipeWire daemon of its own stands in for the compositor, sending pictures in memory and on the gpu
 test_record_stream = executable(
@@ -155,20 +260,129 @@ test('record-stream', test_record_stream, timeout: 120)
 test_recording_settings = executable(
   'test-recording-settings',
   'test-recording-settings.c',
-  files('../src/waytator-settings.c'),
+  files('../src/waytator-file-name.c', '../src/waytator-settings.c'),
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep],
 )
 test('recording-settings', test_recording_settings)
 
+#the names a template in the preferences gives screenshots and recordings
+test_file_name = executable(
+  'test-file-name',
+  'test-file-name.c',
+  files('../src/waytator-file-name.c'),
+  include_directories: waytator_include,
+  dependencies: [gobject_dep],
+)
+test('file-name', test_file_name)
+
 test_last_tool = executable(
   'test-last-tool',
   'test-last-tool.c',
-  files('../src/waytator-last-tool.c', '../src/waytator-settings.c'),
+  files('../src/waytator-file-name.c', '../src/waytator-last-tool.c', '../src/waytator-settings.c'),
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep],
 )
 test('last-tool', test_last_tool)
+
+test_pen_eraser = executable(
+  'test-pen-eraser',
+  'test-pen-eraser.c',
+  files('../src/waytator-pen-eraser.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep],
+)
+test('pen-eraser', test_pen_eraser)
+
+#touches held back while a pen is near, and the two settings for it
+test_palm_rejection = executable(
+  'test-palm-rejection',
+  'test-palm-rejection.c',
+  files('../src/waytator-palm-rejection.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep],
+)
+test('palm-rejection', test_palm_rejection)
+
+#how every tool works with a mouse and with a pen
+test_tool_behaviour = executable(
+  'test-tool-behaviour',
+  'test-tool-behaviour.c',
+  files('../src/waytator-tool-behaviour.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep],
+)
+test('tool-behaviour', test_tool_behaviour)
+
+#a shortcut added in a newer version gives way to a key the user already chose
+test_shortcut_defaults = executable(
+  'test-shortcut-defaults',
+  'test-shortcut-defaults.c',
+  files('../src/waytator-shortcut-defaults.c'),
+  include_directories: waytator_include,
+  dependencies: [gobject_dep],
+)
+test('shortcut-defaults', test_shortcut_defaults)
+
+#a piped image is read without holding up the main loop
+test_stream_read = executable(
+  'test-stream-read',
+  'test-stream-read.c',
+  files('../src/waytator-stream-read.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep],
+)
+test('stream-read', test_stream_read)
+
+#what a piped stream's first bytes say about whether it opens as a video
+test_video_stdin = executable(
+  'test-video-stdin',
+  'test-video-stdin.c',
+  include_directories: waytator_include,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+)
+test('video-stdin', test_video_stdin)
+
+#a real window on a Broadway display of the test's own, the whole app linked in
+test_window_tool = executable(
+  'test-window-tool',
+  'test-window-tool.c',
+  include_directories: waytator_include,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+)
+test('window-tool', test_window_tool, timeout: 60)
+
+#the pen's dot cursor, drawn for the screen's scale
+test_dot_cursor = executable(
+  'test-dot-cursor',
+  'test-dot-cursor.c',
+  files('../src/waytator-dot-cursor.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, m_dep],
+)
+test('dot-cursor', test_dot_cursor)
+
+test_tablet_button = executable(
+  'test-tablet-button',
+  'test-tablet-button.c',
+  files('../src/waytator-tablet-button.c'),
+  include_directories: waytator_include,
+  dependencies: [gobject_dep],
+)
+test('tablet-button', test_tablet_button)
+
+test_command_line = executable(
+  'test-command-line',
+  'test-command-line.c',
+  files('../src/waytator-command-line.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep],
+)
+test('command-line', test_command_line)
 
 test_document = executable(
   'test-document',
@@ -178,6 +392,96 @@ test_document = executable(
   dependencies: [gtk_dep, adw_dep, m_dep],
 )
 test('document', test_document)
+
+#pen strokes with and without stylus pressure, rendered offscreen and measured
+test_stroke = executable(
+  'test-stroke',
+  'test-stroke.c',
+  files('../src/waytator-stroke.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('stroke', test_stroke)
+
+#the select tool's arithmetic: what a press picks and where a drag leaves a stroke, with no window
+test_select = executable(
+  'test-select',
+  'test-select.c',
+  files('../src/waytator-select.c', '../src/waytator-stroke.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('select', test_select)
+
+#what a selection over the frozen screens takes in, on one screen and across several
+test_capture_area = executable(
+  'test-capture-area',
+  'test-capture-area.c',
+  files('../src/waytator-capture-area.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('capture-area', test_capture_area)
+
+#crops, turns and flips of an image with strokes on it, drawn offscreen and compared
+test_transform = executable(
+  'test-transform',
+  'test-transform.c',
+  files('../src/waytator-stroke.c', '../src/waytator-transform.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('transform', test_transform)
+
+#the Color tool's dials, looks and effects on pixels, and its preview drawn by GSK's cairo renderer, which needs no display
+test_color = executable(
+  'test-color',
+  'test-color.c',
+  files('../src/waytator-color.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, m_dep],
+)
+test('color', test_color)
+
+#the same, with the preview working out posterize and black and white on the CPU as it does before GTK 4.20
+test_color_cpu_preview = executable(
+  'test-color-cpu-preview',
+  'test-color.c',
+  files('../src/waytator-color.c'),
+  c_args: '-DWAYTATOR_COLOR_CPU_PREVIEW',
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, m_dep],
+)
+test('color-cpu-preview', test_color_cpu_preview)
+
+test_save = executable(
+  'test-save',
+  'test-save.c',
+  files('../src/waytator-save.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep],
+)
+test('save', test_save)
+
+#saving over a file that is already there, with no window
+test_export = executable(
+  'test-export',
+  'test-export.c',
+  files('../src/waytator-export.c', '../src/waytator-render.c', '../src/waytator-stroke.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('export', test_export)
+
+#notification text as it goes out, no server needed
+test_notification = executable(
+  'test-notification',
+  'test-notification.c',
+  files('../src/waytator-notification.c'),
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep],
+)
+test('notification', test_notification)
 
 #records a screen of a stand-in portal and a PipeWire daemon of the test's own and decodes the files, skipping without
 #pipewire or VA-API. the wait for the first picture is shortened so the case where none comes is quick
@@ -191,6 +495,8 @@ test_record_recorder = executable(
     '../src/waytator-record-mixer.c',
     '../src/waytator-record-portal.c',
     '../src/waytator-record-stream.c',
+    '../src/waytator-file-name.c',
+    '../src/waytator-record-draw.c',
     '../src/waytator-record-writer.c',
     '../src/waytator-recorder.c',
     '../src/waytator-video-cache.c',
@@ -201,3 +507,13 @@ test_record_recorder = executable(
   dependencies: [adw_dep, gio_unix_dep, m_dep, video_deps],
 )
 test('record-recorder', test_record_recorder, timeout: 180)
+
+#the lines the end to end tests read, built here whether or not the app has them
+test_test_report = executable(
+  'test-test-report',
+  'test-test-report.c',
+  files('../src/waytator-test-report.c'),
+  include_directories: waytator_include,
+  dependencies: [gobject_dep],
+)
+test('test-report', test_test_report)

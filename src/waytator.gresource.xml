@@ -5,6 +5,7 @@
     <file>ui/video-editor.ui</file>
     <file>ui/style.css</file>
     <file>ui/icons/hand-openyay-symbolic.svg</file>
+    <file>ui/icons/select-symbolic.svg</file>
     <file>ui/icons/pencil-symbolic.svg</file>
     <file>ui/icons/marker-symbolic.svg</file>
     <file>ui/icons/eraser-symbolic.svg</file>
@@ -15,6 +16,19 @@
     <file>ui/icons/shape-arrow-symbolic.svg</file>
     <file>ui/icons/text-insert2-symbolic.svg</file>
     <file>ui/icons/blur-symbolic.svg</file>
+    <file>ui/icons/color-symbolic.svg</file>
+    <file>ui/icons/color/color-auto-symbolic.svg</file>
+    <file>ui/icons/color/color-brightness-symbolic.svg</file>
+    <file>ui/icons/color/color-compare-symbolic.svg</file>
+    <file>ui/icons/color/color-hue-symbolic.svg</file>
+    <file>ui/icons/color/color-reset-symbolic.svg</file>
+    <file>ui/icons/color/color-saturation-symbolic.svg</file>
+    <file>ui/icons/color/color-tint-symbolic.svg</file>
+    <file>ui/icons/color/color-warmth-symbolic.svg</file>
+    <file>ui/icons/color/effect-black-white-symbolic.svg</file>
+    <file>ui/icons/color/effect-grayscale-symbolic.svg</file>
+    <file>ui/icons/color/effect-invert-symbolic.svg</file>
+    <file>ui/icons/color/effect-posterize-symbolic.svg</file>
     <file>ui/icons/scanner-symbolic.svg</file>
     <file>ui/icons/crop-symbolic.svg</file>
     <file>ui/icons/rotate-symbolic.svg</file>
@@ -31,6 +45,7 @@
   </gresource>
   <gresource prefix="/dev/faetalize/waytator/icons/hicolor/scalable/actions">
     <file alias="waytator-pan-symbolic.svg">ui/icons/hand-openyay-symbolic.svg</file>
+    <file alias="waytator-select-symbolic.svg">ui/icons/select-symbolic.svg</file>
     <file alias="waytator-crop-symbolic.svg">ui/icons/crop-symbolic.svg</file>
     <file alias="waytator-pencil-symbolic.svg">ui/icons/pencil-symbolic.svg</file>
     <file alias="waytator-highlight-symbolic.svg">ui/icons/marker-symbolic.svg</file>
@@ -42,6 +57,19 @@
     <file alias="waytator-arrow-symbolic.svg">ui/icons/shape-arrow-symbolic.svg</file>
     <file alias="waytator-text-symbolic.svg">ui/icons/text-insert2-symbolic.svg</file>
     <file alias="waytator-blur-symbolic.svg">ui/icons/blur-symbolic.svg</file>
+    <file alias="waytator-color-symbolic.svg">ui/icons/color-symbolic.svg</file>
+    <file alias="waytator-color-auto-symbolic.svg">ui/icons/color/color-auto-symbolic.svg</file>
+    <file alias="waytator-color-brightness-symbolic.svg">ui/icons/color/color-brightness-symbolic.svg</file>
+    <file alias="waytator-color-compare-symbolic.svg">ui/icons/color/color-compare-symbolic.svg</file>
+    <file alias="waytator-color-hue-symbolic.svg">ui/icons/color/color-hue-symbolic.svg</file>
+    <file alias="waytator-color-reset-symbolic.svg">ui/icons/color/color-reset-symbolic.svg</file>
+    <file alias="waytator-color-saturation-symbolic.svg">ui/icons/color/color-saturation-symbolic.svg</file>
+    <file alias="waytator-color-tint-symbolic.svg">ui/icons/color/color-tint-symbolic.svg</file>
+    <file alias="waytator-color-warmth-symbolic.svg">ui/icons/color/color-warmth-symbolic.svg</file>
+    <file alias="waytator-effect-black-white-symbolic.svg">ui/icons/color/effect-black-white-symbolic.svg</file>
+    <file alias="waytator-effect-grayscale-symbolic.svg">ui/icons/color/effect-grayscale-symbolic.svg</file>
+    <file alias="waytator-effect-invert-symbolic.svg">ui/icons/color/effect-invert-symbolic.svg</file>
+    <file alias="waytator-effect-posterize-symbolic.svg">ui/icons/color/effect-posterize-symbolic.svg</file>
     <file alias="waytator-scanner-symbolic.svg">ui/icons/scanner-symbolic.svg</file>
     <file alias="waytator-rotate-counter-clockwise-symbolic.svg">ui/icons/rotate-symbolic.svg</file>
     <file alias="waytator-copy-symbolic.svg">ui/icons/copy-symbolic.svg</file>
@@ -63,6 +91,7 @@
     <file alias="edit-redo-symbolic.svg">ui/icons/adwaita/edit-redo-symbolic.svg</file>
     <file alias="edit-undo-symbolic.svg">ui/icons/adwaita/edit-undo-symbolic.svg</file>
     <file alias="folder-open-symbolic.svg">ui/icons/adwaita/folder-open-symbolic.svg</file>
+    <file alias="help-about-symbolic.svg">ui/icons/adwaita/help-about-symbolic.svg</file>
     <file alias="list-drag-handle-symbolic.svg">ui/icons/adwaita/list-drag-handle-symbolic.svg</file>
     <file alias="media-skip-backward-symbolic.svg">ui/icons/adwaita/media-skip-backward-symbolic.svg</file>
     <file alias="media-skip-forward-symbolic.svg">ui/icons/adwaita/media-skip-forward-symbolic.svg</file>

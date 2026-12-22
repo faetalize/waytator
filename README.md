@@ -1,11 +1,13 @@
-!! this is still maintained, i just need issues to work on. if you face issues or have feature requests, don't hesitate to open issues and ping me !!
-
 # waytator
 
-`waytator` is a one stop shot for screenshotting and recording on supported wlroots based compositor. It is also a lightweight image and video editor.
+`waytator` is a fast screen-capture tool, image annotator and video editor, all in one.
+
+* Screenshot and record your screen
+* Edit images and videos
+* GPU-accelerated, super light on resources
+* CLI-friendly
 
 Using niri or GNOME? See [Desktop-specific notes](#desktop-specific-notes).
-
 
 <p  align="center">
   <img width="600" src="https://github.com/user-attachments/assets/489d2d45-5422-47c0-b8d4-d96d0b42dba1" />
@@ -25,9 +27,71 @@ Get it from the AUR:
 yay -S waytator
 ```
 
+### Fedora 45
+
+```bash
+curl -LO https://github.com/faetalize/waytator/releases/latest/download/waytator-fedora-x86_64.rpm
+```
+
+```bash
+dnf install ./waytator-fedora-x86_64.rpm
+```
+
+On ARM:
+
+```bash
+curl -LO https://github.com/faetalize/waytator/releases/latest/download/waytator-fedora-aarch64.rpm
+```
+
+```bash
+dnf install ./waytator-fedora-aarch64.rpm
+```
+
+For GPU-accelerated H.264 recording, add RPM Fusion's ffmpeg and drivers: see [RPM Fusion's multimedia guide](https://rpmfusion.org/Howto/Multimedia).
+
+### Debian 13
+
+```bash
+curl -LO https://github.com/faetalize/waytator/releases/latest/download/waytator-debian-amd64.deb
+```
+
+```bash
+apt install ./waytator-debian-amd64.deb
+```
+
+On ARM:
+
+```bash
+curl -LO https://github.com/faetalize/waytator/releases/latest/download/waytator-debian-arm64.deb
+```
+
+```bash
+apt install ./waytator-debian-arm64.deb
+```
+
+### Ubuntu 26.04 and 26.10
+
+```bash
+curl -LO https://github.com/faetalize/waytator/releases/latest/download/waytator-ubuntu-amd64.deb
+```
+
+```bash
+apt install ./waytator-ubuntu-amd64.deb
+```
+
+On ARM:
+
+```bash
+curl -LO https://github.com/faetalize/waytator/releases/latest/download/waytator-ubuntu-arm64.deb
+```
+
+```bash
+apt install ./waytator-ubuntu-arm64.deb
+```
+
 ### Nix
 
-Waytator is in nixpkgs, though it can lag a release or two behind:
+Waytator is in nixpkgs:
 
 ```bash
 nix run nixpkgs#waytator
@@ -45,17 +109,24 @@ To follow `master` instead:
 nix run github:faetalize/waytator
 ```
 
-On NixOS, add it as a flake input:
+For a smaller download without OCR, add `#waytator-minimal` to either:
+
+```bash
+nix run github:faetalize/waytator/stable#waytator-minimal
+# OR
+nix run github:faetalize/waytator#waytator-minimal
+```
+
+**Installing on NixOS:** add it as a flake input:
 
 ```nix
 # flake.nix
 inputs.waytator = {
   url = "github:faetalize/waytator/stable";
+  # to follow master instead: url = "github:faetalize/waytator";
   inputs.nixpkgs.follows = "nixpkgs";
 };
 ```
-
-To follow `master` instead, use `url = "github:faetalize/waytator";`.
 
 Then add the package to your system:
 
@@ -63,16 +134,17 @@ Then add the package to your system:
 # configuration.nix
 environment.systemPackages = [
   inputs.waytator.packages.${pkgs.stdenv.hostPlatform.system}.default
+  # use .waytator-minimal instead of .default to install without OCR
 ];
 ```
 
-OCR is included. For a smaller install without it, use `.default.override { withOcr = false; }` instead of `.default`.
+To turn OCR off on a package you build yourself, override it with `enableOcr = false`.
 
 ### From source
 
 1) Required build dependencies:
 
-`meson` - `ninja` - `pkg-config` - `gtk4` - `libadwaita-1` - `gtk4-layer-shell` - `wayland` - `wayland-protocols` - `ffmpeg` - `pipewire` - `rubberband` - `libdrm` - `gcc`/`clang`/any C compiler
+`meson` - `ninja` - `pkg-config` - `gtk4` - `libadwaita-1` - `gtk4-layer-shell` - `wayland` - `wayland-protocols` - `ffmpeg` - `libva` - `pipewire` - `rubberband` - `libdrm` - `gcc`/`clang`/any C compiler
 
 2) Required runtime dependencies:
 
@@ -97,7 +169,7 @@ Result:
 
 - the `waytator` binary: `${HOME}/.local/bin/waytator`
 - the desktop entry: `${HOME}/.local/share/applications/dev.faetalize.waytator.desktop`
-- the app icon: `${HOME}/.local/share/icons/hicolor/scalable/apps/dev.faetalize.waytator.svg`
+- the app icon: `dev.faetalize.waytator.png` under `${HOME}/.local/share/icons/hicolor/{128x128,256x256,512x512}/apps/`
 
 The app's identifier is `dev.faetalize.waytator`. If you have an older version of the app installed with a different identifier (e.g. `dev.waytator.Waytator`), make sure to remove it first to avoid conflicts.
 
@@ -123,9 +195,28 @@ grim -g "$(slurp)" - | waytator     # open an image piped in
 waytator                            # open the app empty
 ```
 
-Add `--name "Screenshot.png"` to name a piped image.
+Add `--name "Screenshot.png"` to name a piped image, or `--save-path ~/shot.png` to have Save write it there without asking. The extension picks the format.
 
-Tools have single-key shortcuts, shown on their buttons, and `[` and `]` change the size. They can all be changed in Preferences → Shortcuts.
+You can also drop images and videos onto the window, or paste a copied one with `Ctrl+V`. Each one gets its own window unless the current one is empty.
+
+Tools have single-key shortcuts, shown on their buttons, and `[` and `]` change the size. Your pinned colors sit on the toolbar on keys `1` to `9`: right-click one to change it, or pin another color from the rainbow circle. They can all be changed in Preferences → Shortcuts, where any shortcut can also go on a right click or a drawing tablet's buttons.
+
+Annotations stay editable. With the Select tool, click one to get a box around it:
+
+* drag it to move it
+* drag a corner to resize a rectangle, an ellipse or a text, or an end to reshape a line or an arrow
+* drag the knob above the box to turn it
+* use the buttons beside the box to edit a text or delete the annotation, or press `Delete`
+
+Hold the snap key (`Shift`, changeable in Preferences) to turn in steps of 15°, keep a shape square and snap a line's end to 45°. Annotations stay editable after cropping, rotating or flipping the image.
+
+The Color tool corrects the whole image, in three tabs:
+
+* **Adjust**: Auto, brightness, contrast, saturation, warmth, tint and hue
+* **Looks**: Vivid, Warm, Cool, Fade, Noir and Sepia, each as strong as you like
+* **Effects**: Grayscale, Black & white, Posterize and Invert, which add up
+
+Changes show live. Hold the image or `\` to see the original. They are kept when you press Apply or `Enter`, switch tools, copy or save, and `Escape` or Undo puts everything back. Annotations keep their colours.
 
 To start each time with the tool you last used, and its colour and size, turn on Remember last tool in Preferences.
 
@@ -151,12 +242,15 @@ waytator can take the screenshot itself and open it for annotating straight away
 ```bash
 waytator --screenshot               # select an area of the screen
 waytator --screenshot screen        # screenshot a whole screen
+waytator --screenshot all           # screenshot every screen in one picture
 waytator --screenshot --notify      # show a notification that lets you edit the screenshot, optionally copying/saving it
 ```
 
-While you pick what to screenshot, the bar on screen switches between area and screen, waits a few seconds first, and turns on a magnifier for pixel-exact selections. Hold `Shift` to slow the cursor down. `Esc` or a right click cancels. The app itself has the same Screenshot and Record buttons.
+While you pick what to screenshot, the bar on screen switches between area, screen and, with more than one screen, all of them. It also waits a few seconds first and turns on a magnifier for pixel-exact selections. An area can run across screens. Hold `Shift` to slow the cursor down. `Esc` or a right click cancels. The app itself has the same Screenshot and Record buttons.
 
 Screenshots are saved to your Screenshots folder and copied to the clipboard. Both can be changed in Preferences.
+
+Files are named like `Screenshot from 2026-11-27 14-05-09.png`. Preferences → Screenshots and Preferences → Recordings take your own name with strftime codes, such as `%y%m%d-%H%M%S`, and show an example as you type.
 
 To prevent the editor from spawning after every screenshot, turn off Open in the editor in Preferences → Screenshots. `--notify` still lets you choose each time.
 
@@ -178,9 +272,10 @@ waytator --record               # record an area of the screen
 waytator --record screen        # record a whole screen
 waytator --record window        # record a window
 waytator --record --notify      # save without opening the editor, but show a notification that lets you edit it. optionally also copies to clipboard
+waytator --stop-recording       # stop the recording, never start one
 ```
 
-Run the same command again to stop. Recordings are saved to your Screencasts folder, copied to the clipboard and opened in the editor. Copying and opening the editor can be turned off in Preferences → Recordings, and the folder changed there.
+Run the same command again to stop, or bind `--stop-recording` to a key of its own. Recordings are saved to your Screencasts folder, copied to the clipboard and opened in the editor. Copying and opening the editor can be turned off in Preferences → Recordings, and the folder changed there.
 
 ### Running in background
 

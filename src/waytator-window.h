@@ -15,9 +15,11 @@ WaytatorWindow *waytator_window_new(AdwApplication *app);
 gboolean waytator_window_open_file(WaytatorWindow *self,
                                    GFile          *file,
                                    GError        **error);
+//save_target is where its first save goes without asking, or NULL to ask
 gboolean waytator_window_open_bytes(WaytatorWindow *self,
                                     GBytes         *bytes,
                                     const char     *display_name,
+                                    GFile          *save_target,
                                     GError        **error);
 //a video coming through a pipe, head being what was already read of it to tell it apart from an image
 void waytator_window_open_video_stream(WaytatorWindow *self,
@@ -43,6 +45,9 @@ gboolean waytator_window_any_visible(GtkApplication *app);
 //whether a screenshot or a recording is still being picked, waited for or counted down anywhere,
 //so that another one would stack on top of it
 gboolean waytator_window_capture_busy(GtkApplication *app);
+//how many windows have something a quit would lose: edits, a picture or video that exists nowhere else, or a save
+//or export under way
+guint waytator_window_count_with_progress(GtkApplication *app);
 //brings every window's record button up to date with the recording under way, or the lack of one
 void waytator_window_update_recording_all(GtkApplication *app);
 //shows or hides the banner that says a newer waytator was installed, and whether it offers a restart

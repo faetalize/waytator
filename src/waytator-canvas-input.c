@@ -1,6 +1,11 @@
 #include "waytator-window-private.h"
 
 #include "waytator-stroke.h"
+#include "waytator-tablet-button.h"
+#include "waytator-transform.h"
+#include "waytator-dot-cursor.h"
+#include "waytator-tool-behaviour.h"
+#include "waytator-window-test-report.h"
 
 #include <math.h>
 
@@ -82,18 +87,19 @@ waytator_window_show_blur_warning(WaytatorWindow *self)
                           g_object_ref(self));
 }
 
-static gboolean
-waytator_window_cancel_current_interaction(WaytatorWindow *self)
+//undoes whatever the drag under way has done so far
+static void
+waytator_window_call_off_interaction(WaytatorWindow *self)
 {
   GPtrArray *strokes;
 
-  if (!self->drawing)
-    return FALSE;
-
-  self->drawing = FALSE;
-
   if (self->active_tool == WAYTATOR_TOOL_PAN)
-    return TRUE;
+    return;
+
+  if (self->active_tool == WAYTATOR_TOOL_SELECT) {
+    waytator_window_cancel_selection_drag(self);
+    return;
+  }
 
   if (self->active_tool == WAYTATOR_TOOL_CROP) {
     self->crop_start_x = 0.0;
@@ -101,7 +107,7 @@ waytator_window_cancel_current_interaction(WaytatorWindow *self)
     self->crop_end_x = 0.0;
     self->crop_end_y = 0.0;
     gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
-    return TRUE;
+    return;
   }
 
   if (self->active_touch_draw_sequence != NULL) {
@@ -116,12 +122,25 @@ waytator_window_cancel_current_interaction(WaytatorWindow *self)
   self->current_stroke = NULL;
   if (!self->interaction_has_undo_step) {
     gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
-    return TRUE;
+    return;
   }
 
   waytator_document_discard_undo_step(self->document);
   waytator_window_refresh_document_state(self);
   waytator_window_update_history_buttons(self);
+}
+
+gboolean
+waytator_window_cancel_current_interaction(WaytatorWindow *self)
+{
+  const gboolean had_stroke = self->current_stroke != NULL;
+
+  if (!self->drawing)
+    return FALSE;
+
+  self->drawing = FALSE;
+  waytator_window_call_off_interaction(self);
+  waytator_window_report_cancel(self, had_stroke);
   return TRUE;
 }
 
@@ -136,6 +155,25 @@ waytator_window_cancel_touch_tool_gestures(WaytatorWindow *self)
 
   if (self->draw_gesture != NULL)
     gtk_gesture_set_state(self->draw_gesture, GTK_EVENT_SEQUENCE_DENIED);
+
+  if (self->select_gesture != NULL)
+    gtk_gesture_set_state(self->select_gesture, GTK_EVENT_SEQUENCE_DENIED);
+}
+
+//like waytator_window_cancel_touch_tool_gestures, but the touches' points are dropped rather than turned away.
+//a gesture holding a point from one device ignores every other device until that point ends, so a palm that was
+//only turned away kept the pen from drawing for as long as it rested there
+static void
+waytator_window_reset_touch_tool_gestures(WaytatorWindow *self)
+{
+  GtkGesture *gestures[] = {
+    self->touch_pan_gesture, self->crop_gesture, self->draw_gesture, self->select_gesture,
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS(gestures); i++) {
+    if (gestures[i] != NULL)
+      gtk_event_controller_reset(GTK_EVENT_CONTROLLER(gestures[i]));
+  }
 }
 
 static void
@@ -275,10 +313,211 @@ waytator_window_touch_event(GtkEventControllerLegacy *controller,
     break;
   }
 
+  waytator_window_report_touch(self, event, FALSE);
   return FALSE;
 }
 
+//the pen has come near: whatever a touch had under way stops and leaves nothing behind. the touches go on to their
+//end, with every gesture turned away from them
 static void
+waytator_window_call_off_touches(WaytatorWindow *self)
+{
+  if (g_hash_table_size(self->active_touch_sequences) == 0)
+    return;
+
+  waytator_window_cancel_current_interaction(self);
+  waytator_window_reset_touch_tool_gestures(self);
+  if (self->zoom_gesture != NULL)
+    gtk_gesture_set_state(self->zoom_gesture, GTK_EVENT_SEQUENCE_DENIED);
+  if (self->view_pan_gesture != NULL)
+    gtk_gesture_set_state(self->view_pan_gesture, GTK_EVENT_SEQUENCE_DENIED);
+  waytator_window_cancel_touch_tap(self, "after the pen came near");
+}
+
+//a touch landing on the buttons beside the selected stroke, which are controls like the toolbar
+static gboolean
+waytator_window_touch_on_selection_actions(WaytatorWindow *self,
+                                           GdkEvent       *event)
+{
+  graphene_point_t in_window;
+  graphene_point_t in_view;
+  double surface_x;
+  double surface_y;
+  double x;
+  double y;
+
+  if (!gtk_widget_get_mapped(self->selection_actions) || !gdk_event_get_position(event, &x, &y))
+    return FALSE;
+
+  //events come in surface coordinates, the window's own moved by its shadow when it has one
+  gtk_native_get_surface_transform(GTK_NATIVE(self), &surface_x, &surface_y);
+  in_window = GRAPHENE_POINT_INIT(x - surface_x, y - surface_y);
+  return gtk_widget_compute_point(GTK_WIDGET(self), GTK_WIDGET(self->canvas_view), &in_window, &in_view)
+      && waytator_window_selection_actions_at(self, in_view.x, in_view.y);
+}
+
+//ahead of everything on the canvas view, image and the space around it, so an ignored touch reaches none of it.
+//the toolbars aren't inside it, and the selection's buttons, which are, are let through: both keep taking taps
+static gboolean
+waytator_window_palm_rejection_touch(GtkEventControllerLegacy *controller,
+                                     GdkEvent                 *event,
+                                     gpointer                  user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+  GdkEventSequence *sequence = gdk_event_get_event_sequence(event);
+  gboolean ignored;
+
+  (void) controller;
+
+  //a popover on the canvas is a surface of its own, with its own controls
+  if (gdk_event_get_surface(event) != gtk_native_get_surface(GTK_NATIVE(self)))
+    return FALSE;
+
+  switch (gdk_event_get_event_type(event)) {
+  case GDK_TOUCH_BEGIN:
+    if (waytator_window_touch_on_selection_actions(self, event)) {
+      //its id may be one an ignored touch had, whose end never came
+      waytator_palm_rejection_touch_event(&self->palm_rejection, sequence, TRUE);
+      return FALSE;
+    }
+    ignored = waytator_palm_rejection_touch_begin(&self->palm_rejection, sequence, g_get_monotonic_time());
+    break;
+  case GDK_TOUCH_UPDATE:
+    ignored = waytator_palm_rejection_touch_event(&self->palm_rejection, sequence, FALSE);
+    break;
+  case GDK_TOUCH_END:
+  case GDK_TOUCH_CANCEL:
+    ignored = waytator_palm_rejection_touch_event(&self->palm_rejection, sequence, TRUE);
+    break;
+  default:
+    return FALSE;
+  }
+
+  if (ignored)
+    waytator_window_report_touch(self, event, TRUE);
+  return ignored;
+}
+
+static WaytatorPenInput
+waytator_window_classify_pen_input(GdkEvent *event)
+{
+  GdkDeviceTool *tool = gdk_event_get_device_tool(event);
+  GdkDevice *device = gdk_event_get_device(event);
+
+  return waytator_pen_input_classify(tool != NULL,
+                                     tool != NULL ? gdk_device_tool_get_tool_type(tool) : GDK_DEVICE_TOOL_TYPE_UNKNOWN,
+                                     device != NULL ? gdk_device_get_source(device) : GDK_SOURCE_KEYBOARD,
+                                     gdk_event_get_pointer_emulated(event),
+                                     gdk_event_get_time(event));
+}
+
+gboolean
+waytator_window_pointer_is_pen(WaytatorWindow *self)
+{
+  return self->last_pointer_input == WAYTATOR_PEN_INPUT_NIB || self->last_pointer_input == WAYTATOR_PEN_INPUT_ERASER;
+}
+
+gboolean
+waytator_window_shows_preview(WaytatorWindow *self)
+{
+  const WaytatorToolBehaviour behaviour = waytator_tool_behaviour(self->active_tool);
+
+  return waytator_window_pointer_is_pen(self) ? behaviour.pen.preview : behaviour.mouse.preview;
+}
+
+//GTK has one cursor for a widget, whatever pointer is over it, so it follows whichever moved last. with a mouse
+//and a pen both over the image, the one left still shows the other's cursor until it moves
+void
+waytator_window_update_canvas_cursor(WaytatorWindow *self)
+{
+  const WaytatorToolBehaviour behaviour = waytator_tool_behaviour(self->active_tool);
+  const WaytatorToolCursor cursor = waytator_window_pointer_is_pen(self) ? behaviour.pen.cursor
+                                                                         : behaviour.mouse.cursor;
+  GtkWidget *area = GTK_WIDGET(self->drawing_area);
+
+  switch (cursor) {
+  case WAYTATOR_TOOL_CURSOR_ARROW:
+  case WAYTATOR_TOOL_CURSOR_OWN:
+    gtk_widget_set_cursor(area, NULL);
+    break;
+  case WAYTATOR_TOOL_CURSOR_NONE:
+    gtk_widget_set_cursor_from_name(area, "none");
+    break;
+  case WAYTATOR_TOOL_CURSOR_DOT:
+    if (self->pen_dot_cursor == NULL)
+      self->pen_dot_cursor = waytator_dot_cursor_new();
+    gtk_widget_set_cursor(area, self->pen_dot_cursor);
+    break;
+  case WAYTATOR_TOOL_CURSOR_CROSSHAIR:
+    gtk_widget_set_cursor_from_name(area, "crosshair");
+    break;
+  }
+
+  gtk_widget_queue_draw(area);
+  waytator_window_report_cursor(self);
+}
+
+//flipping the pen to its eraser end picks the eraser, the nib or the mouse brings the tool back, see waytator-pen-eraser.c
+static gboolean
+waytator_window_pen_eraser_event(GtkEventControllerLegacy *controller,
+                                 GdkEvent                 *event,
+                                 gpointer                  user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+  const GdkEventType type = gdk_event_get_event_type(event);
+  WaytatorPenInput input;
+  WaytatorTool next_tool;
+
+  (void) controller;
+
+  waytator_window_report_pen(self, event);
+  if (type == GDK_PROXIMITY_OUT && self->palm_rejection.pen_in_range)
+    waytator_palm_rejection_pen_out(&self->palm_rejection, g_get_monotonic_time());
+
+  if (type != GDK_MOTION_NOTIFY && type != GDK_PROXIMITY_IN && type != GDK_BUTTON_PRESS)
+    return FALSE;
+
+  input = waytator_window_classify_pen_input(event);
+
+  //any event of the nib or the eraser end says the pen is near, should its coming into range have gone unseen
+  if ((input == WAYTATOR_PEN_INPUT_NIB || input == WAYTATOR_PEN_INPUT_ERASER)
+      && waytator_palm_rejection_pen_in(&self->palm_rejection, g_get_monotonic_time()))
+    waytator_window_call_off_touches(self);
+
+  //GTK's layout motion, kept from every gesture in the window, mid-stroke included
+  if (type == GDK_MOTION_NOTIFY && waytator_pen_input_swallows_layout_motion(self->last_pointer_input, input))
+    return TRUE;
+
+  {
+    const gboolean was_pen = waytator_window_pointer_is_pen(self);
+
+    self->last_pointer_input = waytator_pen_input_note(self->last_pointer_input, input);
+    if (waytator_window_pointer_is_pen(self) != was_pen)
+      waytator_window_update_canvas_cursor(self);
+  }
+
+  //not halfway through a drag, the tool under it would change
+  if (type == GDK_MOTION_NOTIFY
+      && (gdk_event_get_modifier_state(event) & (GDK_BUTTON1_MASK | GDK_BUTTON2_MASK | GDK_BUTTON3_MASK)))
+    return FALSE;
+
+  //like the tool shortcuts: the image tools have nothing to work on in a video, and dialogs aren't the canvas
+  if (self->drawing
+      || waytator_window_is_video(self)
+      || adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(self)) != NULL)
+    return FALSE;
+
+  if (!waytator_pen_eraser_step(&self->pen_eraser, input, self->active_tool, &next_tool))
+    return FALSE;
+
+  self->pen_eraser_switching = TRUE;
+  waytator_window_select_tool(self, next_tool);
+  self->pen_eraser_switching = FALSE;
+
+  return FALSE;
+}
+
+void
 waytator_window_record_interaction_undo_step(WaytatorWindow *self)
 {
   if (self->interaction_has_undo_step)
@@ -286,6 +525,38 @@ waytator_window_record_interaction_undo_step(WaytatorWindow *self)
 
   waytator_window_record_undo_step(self);
   self->interaction_has_undo_step = TRUE;
+}
+
+//only for a tool whose width follows the pen's pressure, see waytator-tool-behaviour.c
+static double
+waytator_window_event_pressure(WaytatorWindow     *self,
+                               GtkEventController *controller)
+{
+  GdkEvent *event = gtk_event_controller_get_current_event(controller);
+  GdkDeviceTool *tool;
+  double pressure = 0.0;
+  gboolean has_axis;
+
+  if (event == NULL)
+    return -1.0;
+
+  has_axis = gdk_event_get_axis(event, GDK_AXIS_PRESSURE, &pressure);
+  tool = gdk_event_get_device_tool(event);
+  return waytator_tool_event_pressure(self->active_tool,
+                                      has_axis,
+                                      pressure,
+                                      tool != NULL ? gdk_device_tool_get_axes(tool) : GDK_AXIS_FLAG_PRESSURE);
+}
+
+static void
+waytator_window_add_draw_point(WaytatorWindow *self,
+                               double          x,
+                               double          y)
+{
+  if (self->draw_pressure >= 0.0)
+    waytator_stroke_add_pressure_point(self->current_stroke, x, y, self->draw_pressure);
+  else
+    waytator_stroke_add_point(self->current_stroke, x, y);
 }
 
 static void
@@ -300,12 +571,16 @@ waytator_window_begin_draw_stroke(WaytatorWindow *self)
                                              &self->tool_colors[self->active_tool],
                                              &self->tool_fill_colors[self->active_tool],
                                              self->blur_type);
-  waytator_stroke_add_point(self->current_stroke, self->last_draw_x, self->last_draw_y);
+  waytator_window_add_draw_point(self, self->last_draw_x, self->last_draw_y);
 
   if (waytator_tool_is_shape(self->active_tool))
     waytator_stroke_add_point(self->current_stroke, self->last_draw_x, self->last_draw_y);
 
-  g_ptr_array_add(waytator_window_strokes(self), self->current_stroke);
+  //a blur becomes part of the image, which is under every stroke, so it is shown under them while it is drawn too
+  if (self->active_tool == WAYTATOR_TOOL_BLUR)
+    g_ptr_array_insert(waytator_window_strokes(self), 0, self->current_stroke);
+  else
+    g_ptr_array_add(waytator_window_strokes(self), self->current_stroke);
   waytator_window_reset_save_button(self);
   gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
 }
@@ -337,6 +612,8 @@ waytator_window_surface_copy_bytes(cairo_surface_t *surface,
   return g_bytes_new_take(pixels, rowstride * image_height);
 }
 
+//the blur is merged into the image and stops being a stroke. the other strokes are left as they are, on top of
+//it: they are notes on the picture, not part of what the blur hides
 static void
 waytator_window_commit_blur_stroke(WaytatorWindow *self)
 {
@@ -346,20 +623,23 @@ waytator_window_commit_blur_stroke(WaytatorWindow *self)
   int height = 0;
   gsize stride = 0;
 
-  if (self->current_stroke == NULL || self->current_stroke->tool != WAYTATOR_TOOL_BLUR)
+  if (self->current_stroke == NULL
+      || self->current_stroke->tool != WAYTATOR_TOOL_BLUR
+      || self->image_surface == NULL)
     return;
 
-  surface = waytator_window_render_composited_surface(self);
-  if (surface == NULL)
-    return;
+  //a blur stops being a stroke once it is merged, so it is reported while it still is one
+  waytator_window_report_stroke(self, self->current_stroke);
 
+  surface = waytator_transform_merge_stroke(self->image_surface, self->current_stroke);
   pixels = waytator_window_surface_copy_bytes(surface, &width, &height, &stride);
   cairo_surface_destroy(surface);
   if (pixels == NULL)
     return;
 
   waytator_document_set_image(self->document, pixels, width, height, stride);
-  g_ptr_array_set_size(waytator_window_strokes(self), 0);
+  g_ptr_array_remove(waytator_window_strokes(self), self->current_stroke);
+  self->current_stroke = NULL;
   waytator_window_refresh_document_state(self);
 }
 
@@ -444,7 +724,6 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
   GtkWidget *focus;
 
   (void) controller;
-  (void) keycode;
 
   focus = gtk_root_get_focus(GTK_ROOT(self));
   if (focus != NULL && GTK_IS_EDITABLE(focus))
@@ -462,10 +741,43 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
     if (waytator_window_cancel_current_interaction(self))
       return TRUE;
 
+    //the Color tool's sliders go back before the window would close
+    if (waytator_window_reset_color(self))
+      return TRUE;
+
+    //the first press lets go of the selected stroke, the window only closes on the next
+    if (waytator_window_clear_selection(self))
+      return TRUE;
+
     if (adw_bottom_sheet_get_open(self->ocr_panel_bottom_sheet)) {
       gtk_widget_activate_action(GTK_WIDGET(self), "win.dismiss", NULL);
       return TRUE;
     }
+  }
+
+  //applies the Color tool's sliders, unless a button has the focus and Enter is for it. not from inside preferences
+  //and friends either
+  if ((keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter)
+      && (state & gtk_accelerator_get_default_mod_mask()) == 0
+      && (focus == NULL || (!GTK_IS_BUTTON(focus) && gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL))
+      && waytator_window_color_pending(self)) {
+    waytator_window_apply_color(self);
+    return TRUE;
+  }
+
+  //like the tool shortcuts, not from inside preferences and friends
+  if ((keyval == GDK_KEY_Delete || keyval == GDK_KEY_KP_Delete || keyval == GDK_KEY_BackSpace)
+      && (state & gtk_accelerator_get_default_mod_mask()) == 0
+      && (focus == NULL || gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL)
+      && waytator_window_delete_selection(self))
+    return TRUE;
+
+  //here rather than bound in main.c, where it would come before a text field's own paste
+  if (waytator_paste_key_matches(keyval, state)
+      && (focus == NULL || gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL)) {
+    if (waytator_paste_key_press(&self->paste_key))
+      gtk_widget_activate_action(GTK_WIDGET(self), "win.paste", NULL);
+    return TRUE;
   }
 
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
@@ -477,6 +789,89 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
       continue;
 
     //the toolbar ones are mostly bare letters, keep them out of preferences and friends
+    if (i >= WAYTATOR_SHORTCUT_TOOL_FIRST
+        && focus != NULL
+        && gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) != NULL)
+      return FALSE;
+
+    //compare lasts until this key comes up
+    if (i == WAYTATOR_SHORTCUT_COMPARE_ORIGINAL)
+      self->color_compare_keycode = keycode;
+    waytator_window_activate_shortcut(self, i);
+    return TRUE;
+  }
+
+  return FALSE;
+}
+
+static void
+waytator_window_global_key_released(GtkEventControllerKey *controller,
+                                    guint                  keyval,
+                                    guint                  keycode,
+                                    GdkModifierType        state,
+                                    gpointer               user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+
+  (void) controller;
+  (void) state;
+
+  waytator_paste_key_release(&self->paste_key, keyval);
+  waytator_window_release_shortcut(self, keycode, NULL);
+}
+
+static void
+waytator_window_active_changed(GtkWindow  *window,
+                               GParamSpec *pspec,
+                               gpointer    user_data)
+{
+  (void) pspec;
+  (void) user_data;
+
+  //the key may be let go of somewhere else, where this window never hears of it
+  if (!gtk_window_is_active(window)) {
+    waytator_paste_key_reset(&WAYTATOR_WINDOW(window)->paste_key);
+    waytator_window_color_compare(WAYTATOR_WINDOW(window), FALSE);
+  }
+}
+
+//tablet pad buttons reach the window itself, whatever has focus, and fire their shortcut the way a key does
+static gboolean
+waytator_window_pad_event(GtkEventControllerLegacy *controller,
+                          GdkEvent                 *event,
+                          gpointer                  user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+  g_autofree char *accelerator = NULL;
+  GtkWidget *focus;
+  guint button;
+
+  (void) controller;
+
+  if (gdk_event_get_event_type(event) == GDK_PAD_BUTTON_RELEASE) {
+    accelerator = waytator_tablet_button_shortcut(gdk_pad_event_get_button(event));
+    waytator_window_release_shortcut(self, 0, accelerator);
+    return FALSE;
+  }
+
+  if (gdk_event_get_event_type(event) != GDK_PAD_BUTTON_PRESS)
+    return FALSE;
+
+  button = gdk_pad_event_get_button(event);
+  if (waytator_window_capture_tablet_button(self, button))
+    return TRUE;
+
+  accelerator = waytator_tablet_button_shortcut(button);
+  focus = gtk_root_get_focus(GTK_ROOT(self));
+  for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
+    if (!waytator_window_shortcut_is_active(self, i)
+        || g_strcmp0(waytator_window_shortcut_accel(self, i), accelerator) != 0)
+      continue;
+
+    if (i >= WAYTATOR_SHORTCUT_TOOL_FIRST && waytator_window_is_video(self))
+      continue;
+
+    //same as the keys, the toolbar ones stay out of preferences and friends
     if (i >= WAYTATOR_SHORTCUT_TOOL_FIRST
         && focus != NULL
         && gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) != NULL)
@@ -503,7 +898,7 @@ waytator_tool_uses_aspect_ratio_snapping(WaytatorTool tool)
   return tool == WAYTATOR_TOOL_RECTANGLE || tool == WAYTATOR_TOOL_CIRCLE;
 }
 
-static gboolean
+gboolean
 waytator_window_snap_modifier_active(GtkGestureDrag *gesture,
                                      WaytatorWindow *self)
 {
@@ -513,7 +908,7 @@ waytator_window_snap_modifier_active(GtkGestureDrag *gesture,
       && (state & self->angle_snap_modifiers) == self->angle_snap_modifiers;
 }
 
-static gboolean
+gboolean
 waytator_window_event_is_touch(GtkEventController *controller)
 {
   GdkDevice *device = gtk_event_controller_get_current_event_device(controller);
@@ -562,6 +957,17 @@ waytator_window_maybe_snap_shape_endpoint(GtkGestureDrag *gesture,
   }
 }
 
+double
+waytator_window_eraser_radius(WaytatorWindow *self)
+{
+  const double radius = self->tool_widths[WAYTATOR_TOOL_ERASER] / 2.0;
+
+  //pressed with a pen, as wide as it's pressed. never nothing, a light touch still erases under the nib
+  if (self->drawing && self->draw_pressure >= 0.0)
+    return radius * MAX(self->draw_pressure, 0.05);
+  return radius;
+}
+
 static gboolean
 waytator_window_erase_strokes(WaytatorWindow *self,
                                double          x0,
@@ -569,13 +975,16 @@ waytator_window_erase_strokes(WaytatorWindow *self,
                               double          x1,
                               double          y1)
 {
-  const double radius = self->tool_widths[WAYTATOR_TOOL_ERASER] / 2.0;
+  const double radius = waytator_window_eraser_radius(self);
   GPtrArray *strokes = waytator_window_strokes(self);
   gboolean removed_stroke = FALSE;
+  guint n_before;
   guint i;
 
   if (strokes == NULL)
     return FALSE;
+
+  n_before = strokes->len;
 
   for (i = strokes->len; i > 0; i--) {
     WaytatorStroke *stroke = g_ptr_array_index(strokes, i - 1);
@@ -587,8 +996,10 @@ waytator_window_erase_strokes(WaytatorWindow *self,
     }
   }
 
-  if (removed_stroke)
+  if (removed_stroke) {
     waytator_window_reset_save_button(self);
+    waytator_window_report_erase(self, n_before - strokes->len);
+  }
 
   gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
   return removed_stroke;
@@ -860,15 +1271,22 @@ waytator_window_crop_end(GtkGestureDrag *gesture,
   self->drawing = FALSE;
 
   if (gtk_gesture_drag_get_start_point(gesture, NULL, NULL)) {
-    const int image_width = gdk_texture_get_width(self->texture);
-    const int image_height = gdk_texture_get_height(self->texture);
-    const int left = CLAMP((int) floor(MIN(self->crop_start_x, self->crop_end_x)), 0, MAX(0, image_width - 1));
-    const int top = CLAMP((int) floor(MIN(self->crop_start_y, self->crop_end_y)), 0, MAX(0, image_height - 1));
-    const int right = CLAMP((int) ceil(MAX(self->crop_start_x, self->crop_end_x)), 1, image_width);
-    const int bottom = CLAMP((int) ceil(MAX(self->crop_start_y, self->crop_end_y)), 1, image_height);
+    int left;
+    int top;
+    int width;
+    int height;
 
-    if (right > left && bottom > top)
-      waytator_window_apply_crop(self, left, top, right - left, bottom - top);
+    if (waytator_transform_crop_rect(self->crop_start_x,
+                                     self->crop_start_y,
+                                     self->crop_end_x,
+                                     self->crop_end_y,
+                                     gdk_texture_get_width(self->texture),
+                                     gdk_texture_get_height(self->texture),
+                                     &left,
+                                     &top,
+                                     &width,
+                                     &height))
+      waytator_window_apply_crop(self, left, top, width, height);
   }
 
   self->crop_start_x = 0.0;
@@ -877,6 +1295,37 @@ waytator_window_crop_end(GtkGestureDrag *gesture,
   self->crop_end_y = 0.0;
   self->interaction_has_undo_step = FALSE;
   gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
+}
+
+GtkWidget *
+waytator_window_new_text_popover(WaytatorWindow *self,
+                                 double          image_x,
+                                 double          image_y,
+                                 GtkWidget     **entry)
+{
+  GtkWidget *popover = gtk_popover_new();
+  GdkRectangle rect;
+  const int img_w = gdk_paintable_get_intrinsic_width(GDK_PAINTABLE(self->texture));
+  const int img_h = gdk_paintable_get_intrinsic_height(GDK_PAINTABLE(self->texture));
+  const double disp_w = gtk_widget_get_width(GTK_WIDGET(self->drawing_area));
+  const double disp_h = gtk_widget_get_height(GTK_WIDGET(self->drawing_area));
+
+  *entry = gtk_entry_new();
+  gtk_popover_set_child(GTK_POPOVER(popover), *entry);
+  gtk_widget_set_parent(popover, self->canvas_surface);
+
+  rect.x = (int) lround(image_x * (disp_w / img_w));
+  rect.y = (int) lround(image_y * (disp_h / img_h));
+  rect.width = 1;
+  rect.height = 1;
+
+  gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
+  gtk_popover_set_position(GTK_POPOVER(popover),
+                           rect.y < gtk_widget_get_height(GTK_WIDGET(self->drawing_area)) / 2
+                             ? GTK_POS_BOTTOM
+                             : GTK_POS_TOP);
+  gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
+  return popover;
 }
 
 static void
@@ -911,6 +1360,7 @@ waytator_window_text_entry_activated(GtkEntry       *entry,
   if (text != NULL && *text != '\0' && self->current_stroke != NULL) {
     g_free(self->current_stroke->text);
     self->current_stroke->text = g_strdup(text);
+    waytator_window_report_stroke(self, self->current_stroke);
     gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
     waytator_window_maybe_auto_copy_latest_change(self);
     self->current_stroke = NULL;
@@ -947,6 +1397,8 @@ waytator_window_draw_begin(GtkGestureDrag *gesture,
 
   self->drawing = TRUE;
   self->interaction_has_undo_step = FALSE;
+  //a stroke follows pressure only if it starts with it, so it never jumps from full width to the pen's
+  self->draw_pressure = waytator_window_event_pressure(self, GTK_EVENT_CONTROLLER(gesture));
   if (is_touch) {
     self->active_touch_draw_sequence = gtk_gesture_single_get_current_sequence(GTK_GESTURE_SINGLE(gesture));
     self->cancelled_touch_draw_sequence = NULL;
@@ -1006,6 +1458,12 @@ waytator_window_draw_update(GtkGestureDrag *gesture,
     return;
 
   if (self->active_tool == WAYTATOR_TOOL_ERASER) {
+    if (self->draw_pressure >= 0.0) {
+      const double pressure = waytator_window_event_pressure(self, GTK_EVENT_CONTROLLER(gesture));
+
+      if (pressure >= 0.0)
+        self->draw_pressure = pressure;
+    }
     self->pointer_x = image_x;
     self->pointer_y = image_y;
     waytator_window_erase_strokes(self,
@@ -1021,10 +1479,17 @@ waytator_window_draw_update(GtkGestureDrag *gesture,
 
     waytator_window_maybe_snap_shape_endpoint(gesture, self, &image_x, &image_y);
 
+    if (self->draw_pressure >= 0.0) {
+      const double pressure = waytator_window_event_pressure(self, GTK_EVENT_CONTROLLER(gesture));
+
+      if (pressure >= 0.0)
+        self->draw_pressure = pressure;
+    }
+
     if (waytator_tool_is_shape(self->active_tool))
       waytator_stroke_set_last_point(self->current_stroke, image_x, image_y);
     else
-      waytator_stroke_add_point(self->current_stroke, image_x, image_y);
+      waytator_window_add_draw_point(self, image_x, image_y);
 
     gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
   }
@@ -1046,6 +1511,11 @@ waytator_window_draw_end(GtkGestureDrag *gesture,
   double start_y;
   double image_x;
   double image_y;
+
+  //a finger is seen by the crop, select and pan gestures too, and nothing claims it for them. this gesture's end
+  //comes first and leaves their drag alone, or the crop finds it over and drops the crop
+  if (!waytator_tool_uses_draw_gesture(self->active_tool))
+    return;
 
   self->drawing = FALSE;
 
@@ -1099,7 +1569,7 @@ waytator_window_draw_end(GtkGestureDrag *gesture,
   if (waytator_tool_is_shape(self->active_tool))
     waytator_stroke_set_last_point(self->current_stroke, image_x, image_y);
   else
-    waytator_stroke_add_point(self->current_stroke, image_x, image_y);
+    waytator_stroke_add_release_point(self->current_stroke, image_x, image_y);
 
   if (self->active_tool == WAYTATOR_TOOL_BLUR && !self->blur_commit_warning_accepted) {
     if (sequence != NULL && sequence == self->cancelled_touch_draw_sequence)
@@ -1112,29 +1582,10 @@ waytator_window_draw_end(GtkGestureDrag *gesture,
     waytator_window_commit_blur_stroke(self);
 
   if (self->active_tool == WAYTATOR_TOOL_TEXT) {
-    GtkWidget *popover = gtk_popover_new();
-    GtkWidget *entry = gtk_entry_new();
-    GdkRectangle rect;
-    const int img_w = gdk_paintable_get_intrinsic_width(GDK_PAINTABLE(self->texture));
-    const int img_h = gdk_paintable_get_intrinsic_height(GDK_PAINTABLE(self->texture));
-    const double disp_w = gtk_widget_get_width(GTK_WIDGET(self->drawing_area));
-    const double disp_h = gtk_widget_get_height(GTK_WIDGET(self->drawing_area));
     const WaytatorPoint *p = &g_array_index(self->current_stroke->points, WaytatorPoint, 0);
+    GtkWidget *entry;
+    GtkWidget *popover = waytator_window_new_text_popover(self, p->x, p->y, &entry);
 
-    gtk_popover_set_child(GTK_POPOVER(popover), entry);
-    gtk_widget_set_parent(popover, self->canvas_surface);
-
-    rect.x = (int) lround(p->x * (disp_w / img_w));
-    rect.y = (int) lround(p->y * (disp_h / img_h));
-    rect.width = 1;
-    rect.height = 1;
-
-    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
-    gtk_popover_set_position(GTK_POPOVER(popover),
-                             rect.y < gtk_widget_get_height(GTK_WIDGET(self->drawing_area)) / 2
-                               ? GTK_POS_BOTTOM
-                               : GTK_POS_TOP);
-    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
     g_signal_connect(entry, "activate", G_CALLBACK(waytator_window_text_entry_activated), self);
     g_signal_connect(popover, "closed", G_CALLBACK(waytator_window_text_popover_closed), self);
 
@@ -1143,8 +1594,12 @@ waytator_window_draw_end(GtkGestureDrag *gesture,
   }
 
   gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
-  if (self->active_tool != WAYTATOR_TOOL_TEXT)
+  if (self->active_tool != WAYTATOR_TOOL_TEXT) {
+    //a blur has been reported and merged into the image by now
+    if (self->active_tool != WAYTATOR_TOOL_BLUR)
+      waytator_window_report_stroke(self, self->current_stroke);
     waytator_window_maybe_auto_copy_latest_change(self);
+  }
 
 done:
   self->interaction_has_undo_step = FALSE;
@@ -1280,6 +1735,7 @@ waytator_window_canvas_pointer_motion(GtkEventControllerMotion *controller,
   self->pointer_over_canvas = TRUE;
   self->pointer_viewport_x = x;
   self->pointer_viewport_y = y;
+  waytator_window_update_select_cursor(self, x, y);
 }
 
 static void
@@ -1362,13 +1818,20 @@ waytator_window_canvas_right_clicked(GtkGestureClick *gesture,
 
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
     if (!waytator_window_shortcut_is_active(self, i)
-        || g_strcmp0(waytator_window_shortcut_accel(self, i), "right-click") != 0)
+        || g_strcmp0(waytator_window_shortcut_accel(self, i), WAYTATOR_SHORTCUT_RIGHT_CLICK) != 0)
       continue;
 
     gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
     waytator_window_activate_shortcut(self, i);
     return;
   }
+}
+
+//letting go of the right button, or another gesture taking it, ends a shortcut that acts while it is held
+static void
+waytator_window_canvas_right_ended(WaytatorWindow *self)
+{
+  waytator_window_release_shortcut(self, 0, WAYTATOR_SHORTCUT_RIGHT_CLICK);
 }
 
 void
@@ -1384,6 +1847,9 @@ waytator_window_setup_controllers(WaytatorWindow *self)
   GtkGesture *zoom;
   GtkGesture *right_click;
   GtkEventController *legacy;
+  GtkEventController *palm_rejection;
+  GtkEventController *pen_eraser;
+  GtkEventController *pad;
   GtkEventController *motion;
   GtkEventController *canvas_motion;
 
@@ -1399,6 +1865,7 @@ waytator_window_setup_controllers(WaytatorWindow *self)
   g_signal_connect(pan_drag, "drag-update", G_CALLBACK(waytator_window_pan_update), self);
   g_signal_connect(pan_drag, "drag-end", G_CALLBACK(waytator_window_pan_end), self);
   gtk_widget_add_controller(GTK_WIDGET(self->canvas_view), GTK_EVENT_CONTROLLER(pan_drag));
+  self->view_pan_gesture = pan_drag;
 
   pan_drag_touch = gtk_gesture_drag_new();
   gtk_gesture_single_set_touch_only(GTK_GESTURE_SINGLE(pan_drag_touch), TRUE);
@@ -1433,13 +1900,26 @@ waytator_window_setup_controllers(WaytatorWindow *self)
   right_click = gtk_gesture_click_new();
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(right_click), GDK_BUTTON_SECONDARY);
   g_signal_connect(right_click, "pressed", G_CALLBACK(waytator_window_canvas_right_clicked), self);
+  g_signal_connect_swapped(right_click, "released", G_CALLBACK(waytator_window_canvas_right_ended), self);
+  g_signal_connect_swapped(right_click, "cancel", G_CALLBACK(waytator_window_canvas_right_ended), self);
   gtk_widget_add_controller(GTK_WIDGET(self->canvas_view), GTK_EVENT_CONTROLLER(right_click));
+
+  palm_rejection = gtk_event_controller_legacy_new();
+  gtk_event_controller_set_propagation_phase(palm_rejection, GTK_PHASE_CAPTURE);
+  g_signal_connect(palm_rejection, "event", G_CALLBACK(waytator_window_palm_rejection_touch), self);
+  gtk_widget_add_controller(GTK_WIDGET(self->canvas_view), palm_rejection);
 
   legacy = gtk_event_controller_legacy_new();
   gtk_event_controller_set_propagation_phase(legacy, GTK_PHASE_CAPTURE);
   g_signal_connect(legacy, "event", G_CALLBACK(waytator_window_touch_event), self);
   gtk_widget_add_controller(self->canvas_surface, legacy);
   self->touch_legacy_controller = legacy;
+
+  //on the whole window, so the mouse over the toolbar takes back control too
+  pen_eraser = gtk_event_controller_legacy_new();
+  gtk_event_controller_set_propagation_phase(pen_eraser, GTK_PHASE_CAPTURE);
+  g_signal_connect(pen_eraser, "event", G_CALLBACK(waytator_window_pen_eraser_event), self);
+  gtk_widget_add_controller(GTK_WIDGET(self), pen_eraser);
 
   motion = gtk_event_controller_motion_new();
   g_signal_connect(motion, "enter", G_CALLBACK(waytator_window_pointer_enter), self);
@@ -1457,7 +1937,13 @@ waytator_window_setup_controllers(WaytatorWindow *self)
   g_signal_connect(scroll, "scroll", G_CALLBACK(waytator_window_scroll_zoom), self);
   gtk_widget_add_controller(GTK_WIDGET(self->canvas_view), scroll);
 
+  pad = gtk_event_controller_legacy_new();
+  g_signal_connect(pad, "event", G_CALLBACK(waytator_window_pad_event), self);
+  gtk_widget_add_controller(GTK_WIDGET(self), pad);
+
   keys = gtk_event_controller_key_new();
   g_signal_connect(keys, "key-pressed", G_CALLBACK(waytator_window_global_key_pressed), self);
+  g_signal_connect(keys, "key-released", G_CALLBACK(waytator_window_global_key_released), self);
   gtk_widget_add_controller(GTK_WIDGET(self), keys);
+  g_signal_connect(self, "notify::is-active", G_CALLBACK(waytator_window_active_changed), NULL);
 }
