@@ -575,18 +575,6 @@ waytator_record_writer_region(const WaytatorRecordWriterOptions *options,
     *height = valid_height;
   }
 
-  //an area that starts on an odd pixel needs a crop of its own on the gpu in the picture's own colours, and a gpu
-  //that can't give those back (Intel Xe has no bgr0 output) fails the whole recording on it. starting one pixel
-  //earlier keeps both offsets even, and is all that is needed to leave that crop out
-  if ((*x & 1) != 0 && *x > left) {
-    (*x)--;
-    (*width)++;
-  }
-  if ((*y & 1) != 0 && *y > top) {
-    (*y)--;
-    (*height)++;
-  }
-
   *width = waytator_record_writer_even(*width);
   *height = waytator_record_writer_even(*height);
   *x = MAX(MIN(*x, frame->width - *width), 0);
@@ -651,9 +639,10 @@ waytator_record_writer_graph_description(const WaytatorRecordWriter *writer,
 
   //the crop rides along on the frame, and scaling on the gpu is what applies it. the gpu pairs up pixels
   //for the colour from the picture's edge rather than the crop's, so a crop that starts on an odd pixel
-  //would take a tint from the pixel before it. cropping alone first, in the colours it has, avoids that
+  //would take a tint from the pixel before it. cropping alone first, still in rgb, avoids that. in bgra, as
+  //intel's gpus can't put out the bgr0 that pictures mostly come in
   if (hardware && ((frame->crop_left | frame->crop_top) & 1) != 0)
-    g_string_append_printf(description, "scale_vaapi=w=%d:h=%d,", width, height);
+    g_string_append_printf(description, "scale_vaapi=w=%d:h=%d:format=bgra,", width, height);
   if (hardware)
     g_string_append_printf(description, "scale_vaapi=w=%d:h=%d:format=nv12:out_color_matrix=bt709:out_range=tv",
                            fitted_width, fitted_height);

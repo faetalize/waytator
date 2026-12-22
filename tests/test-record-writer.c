@@ -1,9 +1,10 @@
 //records made-up pictures and sound through the writer and decodes the files it leaves, no display and no
 //pipewire involved. the gpu is used off screen, and the cases that need it are skipped without one
 
-//memmem
+//memmem and RTLD_NEXT
 #define _GNU_SOURCE
 
+#include <dlfcn.h>
 #include <glib/gstdio.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -17,6 +18,7 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <va/va.h>
 
 #include "fake-nvidia/fake-nvidia-test.h"
 #include "waytator-record-writer.h"
@@ -67,6 +69,37 @@ static const int square_origins[N_SQUARES][2] = {
   [BLUE] = { 40, 240 },
   [WHITE] = { 520, 240 },
 };
+
+//leaves bgr0 out of what the gpu's filters say they can put out, as on intel
+static gboolean gpu_hides_bgr0;
+
+//stands in front of libva's own, which is where FFmpeg asks what a gpu's filters can put out. assumes that intel's
+//driver takes bgr0 and only leaves it out of this list, as its source and the error it gives say
+VAStatus
+vaQuerySurfaceAttributes(VADisplay        display,
+                         VAConfigID       config,
+                         VASurfaceAttrib *attributes,
+                         unsigned int    *n_attributes)
+{
+  static VAStatus (*query)(VADisplay, VAConfigID, VASurfaceAttrib *, unsigned int *);
+  VAStatus status;
+
+  if (query == NULL)
+    query = (VAStatus (*)(VADisplay, VAConfigID, VASurfaceAttrib *, unsigned int *))
+              dlsym(RTLD_NEXT, "vaQuerySurfaceAttributes");
+  g_assert_nonnull(query);
+
+  status = query(display, config, attributes, n_attributes);
+  if (!gpu_hides_bgr0 || status != VA_STATUS_SUCCESS || attributes == NULL)
+    return status;
+
+  //another that is listed anyway takes its place, the list keeps its length
+  for (unsigned int i = 0; i < *n_attributes; i++) {
+    if (attributes[i].type == VASurfaceAttribPixelFormat && attributes[i].value.value.i == VA_FOURCC_BGRX)
+      attributes[i].value.value.i = VA_FOURCC_NV12;
+  }
+  return status;
+}
 
 //the writer says how many pictures it dropped with a debug message
 static void
@@ -1220,6 +1253,19 @@ test_crop_gpu(void)
   check_crop(WAYTATOR_VIDEO_ENCODER_HARDWARE, NULL, "crop-gpu");
 }
 
+//an area at an odd place, on a gpu whose filters can't put out the bgr0 the pictures come in
+static void
+test_crop_gpu_without_bgr0(void)
+{
+  if (!gpu_available) {
+    g_test_skip("no VA-API device here");
+    return;
+  }
+  gpu_hides_bgr0 = TRUE;
+  check_crop(WAYTATOR_VIDEO_ENCODER_HARDWARE, NULL, "crop-gpu-without-bgr0");
+  gpu_hides_bgr0 = FALSE;
+}
+
 static void
 test_crop_cpu(void)
 {
@@ -1972,6 +2018,8 @@ main(int    argc,
   g_test_add_func("/record-writer/memory-gpu", test_memory_gpu);
   g_test_add_func("/record-writer/memory-formats", test_memory_formats);
   g_test_add_func("/record-writer/crop-gpu", test_crop_gpu);
+  if (!nvidia)
+    g_test_add_func("/record-writer/crop-gpu-without-bgr0", test_crop_gpu_without_bgr0);
   g_test_add_func("/record-writer/resize-gpu", test_resize_gpu);
   //the rest is the same whichever gpu there is
   if (nvidia) {
