@@ -82,6 +82,113 @@ test_tool_change_calls_off_the_stroke(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//shows the window and waits until its image has been laid out, for tests that say where on it something happens
+static void
+test_show(WaytatorWindow *window)
+{
+  gtk_window_present(GTK_WINDOW(window));
+  while (!gtk_widget_get_mapped(GTK_WIDGET(window->drawing_area))
+         || gtk_widget_get_width(GTK_WIDGET(window->drawing_area)) == 0)
+    g_main_context_iteration(NULL, TRUE);
+}
+
+//what a press of another button does to a drag under way. GTK takes the drag's point away before it says the drag
+//is over, so the gesture has no start point by then, which is how one that never saw an event is here
+static void
+test_end_without_point(GtkGesture *gesture)
+{
+  g_assert_false(gtk_gesture_drag_get_start_point(GTK_GESTURE_DRAG(gesture), NULL, NULL));
+  g_signal_emit_by_name(gesture, "drag-end", 0.0, 0.0);
+}
+
+//a drag of a drawing tool from its press on, moved once
+static void
+test_begin_drag(WaytatorWindow *window)
+{
+  g_signal_emit_by_name(window->draw_gesture, "drag-begin", 5.0, 5.0);
+  g_assert_true(window->drawing);
+  g_assert_nonnull(window->current_stroke);
+  waytator_stroke_add_point(window->current_stroke, 30.0, 20.0);
+  window->last_draw_x = 30.0;
+  window->last_draw_y = 20.0;
+}
+
+//a brush stroke cut off by another button is a finished stroke: auto-copy copies it
+static void
+test_button_mid_stroke_finishes_brush(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+
+  test_show(window);
+  window->auto_copy_latest_change = TRUE;
+  test_begin_drag(window);
+  test_end_without_point(window->draw_gesture);
+
+  g_assert_false(window->drawing);
+  g_assert_null(window->current_stroke);
+  g_assert_cmpuint(waytator_window_strokes(window)->len, ==, 1);
+  g_assert_true(window->copy_in_progress);
+
+  while (window->copy_in_progress)
+    g_main_context_iteration(NULL, TRUE);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//a blur is merged into the image like any other, rather than left behind as a stroke
+static void
+test_button_mid_stroke_merges_blur(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+
+  test_show(window);
+  gtk_toggle_button_set_active(window->blur_tool_button, TRUE);
+  window->blur_commit_warning_accepted = TRUE;
+  test_begin_drag(window);
+  test_end_without_point(window->draw_gesture);
+
+  g_assert_null(window->current_stroke);
+  g_assert_cmpuint(waytator_window_strokes(window)->len, ==, 0);
+  g_assert_true(waytator_document_can_undo(window->document));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+static GtkWidget *
+test_find_popover(WaytatorWindow *window)
+{
+  for (GtkWidget *child = gtk_widget_get_first_child(window->canvas_surface); child != NULL;
+       child = gtk_widget_get_next_sibling(child)) {
+    if (GTK_IS_POPOVER(child))
+      return child;
+  }
+  return NULL;
+}
+
+//a text asks for its words, and closing that leaves nothing for the next stroke to be added to
+static void
+test_button_mid_stroke_asks_for_text(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  GtkWidget *popover;
+
+  test_show(window);
+  gtk_toggle_button_set_active(window->text_tool_button, TRUE);
+  test_begin_drag(window);
+  test_end_without_point(window->draw_gesture);
+
+  popover = test_find_popover(window);
+  g_assert_nonnull(popover);
+  gtk_popover_popdown(GTK_POPOVER(popover));
+  //closing takes it off the canvas
+  while (test_find_popover(window) != NULL)
+    g_main_context_iteration(NULL, TRUE);
+  g_assert_null(window->current_stroke);
+  g_assert_cmpuint(waytator_window_strokes(window)->len, ==, 0);
+  g_assert_false(waytator_document_can_undo(window->document));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 //an opaque orange image in the Color tool
 static WaytatorWindow *
 test_window_in_color_tool(void)
@@ -853,6 +960,9 @@ main(int   argc,
     g_application_set_resource_base_path(G_APPLICATION(test_app), "/dev/faetalize/waytator");
     g_assert_true(g_application_register(G_APPLICATION(test_app), NULL, NULL));
     g_test_add_func("/window-tool/tool-change-calls-off-the-stroke", test_tool_change_calls_off_the_stroke);
+    g_test_add_func("/window-tool/button-mid-stroke-finishes-brush", test_button_mid_stroke_finishes_brush);
+    g_test_add_func("/window-tool/button-mid-stroke-merges-blur", test_button_mid_stroke_merges_blur);
+    g_test_add_func("/window-tool/button-mid-stroke-asks-for-text", test_button_mid_stroke_asks_for_text);
     g_test_add_func("/window-tool/color-applies-on-leaving", test_color_applies_on_leaving);
     g_test_add_func("/window-tool/color-undo-resets", test_color_undo_resets);
     g_test_add_func("/window-tool/color-applies-as-one-step", test_color_applies_as_one_step);

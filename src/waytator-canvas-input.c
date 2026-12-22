@@ -1547,16 +1547,23 @@ waytator_window_draw_end(GtkGestureDrag *gesture,
     goto done;
   }
 
-  if (!gtk_gesture_drag_get_start_point(gesture, &start_x, &start_y))
-    goto done;
-
-  if (!waytator_window_get_image_point(self,
-                                       start_x + offset_x,
-                                       start_y + offset_y,
-                                       TRUE,
-                                       &image_x,
-                                       &image_y))
-    goto done;
+  if (gtk_gesture_drag_get_start_point(gesture, &start_x, &start_y)) {
+    if (!waytator_window_get_image_point(self,
+                                         start_x + offset_x,
+                                         start_y + offset_y,
+                                         TRUE,
+                                         &image_x,
+                                         &image_y))
+      goto done;
+  } else {
+    //GTK drops the drag when another button is pressed, a pen's barrel button too, and has taken its point away by
+    //now. the stroke ends where it last got to, like any other. a finger that drew nothing yet has none to end, and
+    //a canvas going away has nowhere to ask about a blur or a text
+    if (self->current_stroke == NULL || !gtk_widget_get_mapped(GTK_WIDGET(self->drawing_area)))
+      goto done;
+    image_x = self->last_draw_x;
+    image_y = self->last_draw_y;
+  }
 
   if (self->current_stroke == NULL)
     waytator_window_begin_draw_stroke(self);
