@@ -21,6 +21,18 @@ waytator_save_first_destination(gboolean has_target,
   return WAYTATOR_FIRST_SAVE_DIALOG;
 }
 
+WaytatorAfterCapture
+waytator_save_after_capture(gboolean saved,
+                            gboolean copied,
+                            gboolean save_failed,
+                            gboolean notify)
+{
+  if (notify || save_failed)
+    return WAYTATOR_AFTER_CAPTURE_NOTIFY;
+  //the editor is the only place left for it, as when only the clipboard was to have it and wl-copy failed
+  return saved || copied ? WAYTATOR_AFTER_CAPTURE_DONE : WAYTATOR_AFTER_CAPTURE_EDIT;
+}
+
 //a menu takes _ for the key that picks an entry and hides it, so a path's own underscores are doubled
 char *
 waytator_save_menu_label(const char *destination)

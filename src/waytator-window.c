@@ -1664,11 +1664,14 @@ waytator_window_update_screenshot_folder_row(WaytatorWindow *self,
                                              AdwActionRow   *row)
 {
   GtkWidget *clear_button = g_object_get_data(G_OBJECT(row), "clear-button");
+  GtkWidget *autosave_row = g_object_get_data(G_OBJECT(row), "autosave-row");
   const gboolean is_set = *self->settings.screenshot_save_dir != '\0';
   g_autofree char *folder = is_set ? waytator_screenshot_display_path(self->settings.screenshot_save_dir) : NULL;
 
   adw_action_row_set_subtitle(row, is_set ? folder : "Not set, saving asks where to put each screenshot");
   gtk_widget_set_visible(clear_button, is_set);
+  //with no folder there is nowhere to save to on its own
+  gtk_widget_set_sensitive(autosave_row, is_set && !waytator_capture_uses_gnome_ui());
 }
 
 static void
@@ -2250,7 +2253,6 @@ waytator_window_new_screenshots_page(WaytatorWindow *self)
                                           "On GNOME, screenshots are taken with GNOME's screenshot tool, "
                                           "which saves and copies them itself");
     gtk_widget_set_sensitive(GTK_WIDGET(folder_row), FALSE);
-    gtk_widget_set_sensitive(GTK_WIDGET(autosave_row), FALSE);
     gtk_widget_set_sensitive(GTK_WIDGET(copy_row), FALSE);
     gtk_widget_set_sensitive(GTK_WIDGET(brake_row), FALSE);
   } else {
@@ -2272,12 +2274,13 @@ waytator_window_new_screenshots_page(WaytatorWindow *self)
   adw_action_row_add_suffix(folder_row, clear_button);
   g_object_set_data(G_OBJECT(folder_row), "window", self);
   g_object_set_data(G_OBJECT(folder_row), "clear-button", clear_button);
+  g_object_set_data(G_OBJECT(folder_row), "autosave-row", autosave_row);
   waytator_window_update_screenshot_folder_row(self, folder_row);
   g_signal_connect(choose_button, "clicked", G_CALLBACK(waytator_window_screenshot_folder_choose_clicked), folder_row);
   g_signal_connect(clear_button, "clicked", G_CALLBACK(waytator_window_screenshot_folder_clear_clicked), folder_row);
 
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(autosave_row), "Save automatically");
-  adw_action_row_set_subtitle(ADW_ACTION_ROW(autosave_row), "When off, a screenshot is saved when you manually save it");
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(autosave_row), "When off, screenshots are only saved when you press Save in the editor");
   adw_switch_row_set_active(autosave_row, self->settings.screenshot_autosave);
   g_signal_connect(autosave_row, "notify::active", G_CALLBACK(waytator_window_screenshot_autosave_changed), self);
 
@@ -5010,7 +5013,8 @@ waytator_window_capture_stored(GFile      *file,
   g_free(store);
 }
 
-//every capture lands in the screenshot folder right away (unless Save automatically is off, then the first save puts it there), saving afterwards updates that file
+//a capture lands in the screenshot folder right away and saving afterwards updates that file, or with Save
+//automatically off the first save puts it there
 static void
 waytator_window_store_capture(WaytatorWindow *self,
                               GdkTexture     *texture,

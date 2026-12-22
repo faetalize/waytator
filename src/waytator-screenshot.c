@@ -6,6 +6,7 @@
 #include "waytator-instance.h"
 #include "waytator-notification.h"
 #include "waytator-file-name.h"
+#include "waytator-save.h"
 #include "waytator-settings.h"
 #include "waytator-window.h"
 
@@ -380,7 +381,7 @@ waytator_screenshot_store(GdkTexture                  *texture,
 
   store->texture = g_object_ref(texture);
   store->name = g_strdup(name);
-  //without autosave nothing is written and the captures are saved in the directory set in preferences
+  //with Save automatically off nothing is written, the first save in the editor puts it in the folder
   store->save_dir = g_strdup(waytator_settings_screenshot_autosaves(settings) ? settings->screenshot_save_dir : "");
   store->copy = settings->screenshot_copy;
   store->done = done;
@@ -543,12 +544,18 @@ waytator_screenshot_notify_stored(GFile      *file,
   shot->file = file != NULL ? g_object_ref(file) : NULL;
   shot->save_error = g_strdup(save_error);
   shot->copied = copied;
-  if (!shot->notify && save_error == NULL) {
-    waytator_screenshot_free(shot);
-    return;
-  }
 
-  waytator_screenshot_notify(shot);
+  switch (waytator_save_after_capture(file != NULL, copied, save_error != NULL, shot->notify)) {
+  case WAYTATOR_AFTER_CAPTURE_NOTIFY:
+    waytator_screenshot_notify(shot);
+    return;
+  case WAYTATOR_AFTER_CAPTURE_EDIT:
+    waytator_screenshot_edit(shot);
+    break;
+  case WAYTATOR_AFTER_CAPTURE_DONE:
+    break;
+  }
+  waytator_screenshot_free(shot);
 }
 
 static void
