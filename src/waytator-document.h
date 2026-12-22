@@ -3,6 +3,7 @@
 #include "waytator-types.h"
 
 typedef struct _WaytatorDocument WaytatorDocument;
+typedef struct _WaytatorDocumentSnapshot WaytatorDocumentSnapshot;
 
 WaytatorDocument *waytator_document_new(void);
 void waytator_document_free(WaytatorDocument *document);
@@ -20,9 +21,13 @@ void waytator_document_set_image(WaytatorDocument *document,
                                  gsize             stride);
 gboolean waytator_document_has_unsaved_changes(WaytatorDocument *document);
 void waytator_document_mark_saved(WaytatorDocument *document);
-void waytator_document_begin_save(WaytatorDocument *document);
-void waytator_document_finish_save(WaytatorDocument *document,
-                                   gboolean          saved);
+//what a save is about to write, taken when it starts since the document can still be drawn on while the file is
+//written. each save keeps its own and hands it to finish_save, so one that ends can't take another's for its own
+WaytatorDocumentSnapshot *waytator_document_begin_save(WaytatorDocument *document);
+//takes the snapshot over. it only becomes the saved state once the file is written, saved being TRUE
+void waytator_document_finish_save(WaytatorDocument         *document,
+                                   WaytatorDocumentSnapshot *written,
+                                   gboolean                  saved);
 //what auto-copy goes by: whether the picture differs from the last one put on the clipboard, or from the saved one
 //before anything was copied
 gboolean waytator_document_changed_since_copy(WaytatorDocument *document);

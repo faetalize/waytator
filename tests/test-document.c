@@ -32,12 +32,13 @@ static void
 test_save_marks_saved(void)
 {
   WaytatorDocument *document = waytator_test_document_new();
+  WaytatorDocumentSnapshot *written;
 
   waytator_test_document_draw(document, 0.0);
   g_assert_true(waytator_document_has_unsaved_changes(document));
 
-  waytator_document_begin_save(document);
-  waytator_document_finish_save(document, TRUE);
+  written = waytator_document_begin_save(document);
+  waytator_document_finish_save(document, written, TRUE);
   g_assert_false(waytator_document_has_unsaved_changes(document));
 
   waytator_document_free(document);
@@ -48,11 +49,12 @@ static void
 test_stroke_during_save_stays_unsaved(void)
 {
   WaytatorDocument *document = waytator_test_document_new();
+  WaytatorDocumentSnapshot *written;
 
   waytator_test_document_draw(document, 0.0);
-  waytator_document_begin_save(document);
+  written = waytator_document_begin_save(document);
   waytator_test_document_draw(document, 50.0);
-  waytator_document_finish_save(document, TRUE);
+  waytator_document_finish_save(document, written, TRUE);
   g_assert_true(waytator_document_has_unsaved_changes(document));
 
   waytator_document_free(document);
@@ -62,10 +64,32 @@ static void
 test_failed_save_keeps_saved_state(void)
 {
   WaytatorDocument *document = waytator_test_document_new();
+  WaytatorDocumentSnapshot *written;
 
   waytator_test_document_draw(document, 0.0);
-  waytator_document_begin_save(document);
-  waytator_document_finish_save(document, FALSE);
+  written = waytator_document_begin_save(document);
+  waytator_document_finish_save(document, written, FALSE);
+  g_assert_true(waytator_document_has_unsaved_changes(document));
+
+  waytator_document_free(document);
+}
+
+//of two saves under way at once, the one that ends first says nothing about what the other wrote
+static void
+test_overlapping_saves_keep_apart(void)
+{
+  WaytatorDocument *document = waytator_test_document_new();
+  WaytatorDocumentSnapshot *first;
+  WaytatorDocumentSnapshot *second;
+
+  waytator_test_document_draw(document, 0.0);
+  first = waytator_document_begin_save(document);
+  waytator_test_document_draw(document, 50.0);
+  second = waytator_document_begin_save(document);
+
+  waytator_document_finish_save(document, first, TRUE);
+  g_assert_true(waytator_document_has_unsaved_changes(document));
+  waytator_document_finish_save(document, second, FALSE);
   g_assert_true(waytator_document_has_unsaved_changes(document));
 
   waytator_document_free(document);
@@ -203,6 +227,7 @@ main(int   argc,
   g_test_add_func("/document/failed-copy-is-forgotten", test_failed_copy_is_forgotten);
   g_test_add_func("/document/stroke-during-save-stays-unsaved", test_stroke_during_save_stays_unsaved);
   g_test_add_func("/document/failed-save-keeps-saved-state", test_failed_save_keeps_saved_state);
+  g_test_add_func("/document/overlapping-saves-keep-apart", test_overlapping_saves_keep_apart);
   g_test_add_func("/document/turning-is-a-change", test_turning_is_a_change);
   g_test_add_func("/document/discarded-step-keeps-redo", test_discarded_step_keeps_redo);
   g_test_add_func("/document/kept-step-drops-redo", test_kept_step_drops_redo);

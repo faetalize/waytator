@@ -324,6 +324,48 @@ test_second_finger_calls_off_select_drag_beside_image(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//Save a copy is still writing when an edit and an overwrite follow, and the overwrite fails: the edit is in no file
+static void
+test_failed_overwrite_during_copy_stays_unsaved(void)
+{
+  g_autofree char *dir = g_dir_make_tmp("waytator-save-XXXXXX", NULL);
+  g_autofree char *copy_path = g_build_filename(dir, "copy.png", NULL);
+  g_autofree char *missing_path = g_build_filename(dir, "gone", "image.png", NULL);
+  g_autoptr(GFile) copy = g_file_new_for_path(copy_path);
+  WaytatorWindow *window = test_window_with_image();
+
+  //a file whose folder has gone, which no save can write to
+  g_clear_object(&window->current_file);
+  window->current_file = g_file_new_for_path(missing_path);
+  waytator_document_mark_saved(window->document);
+
+  test_begin_stroke(window);
+  window->drawing = FALSE;
+  window->current_stroke = NULL;
+  g_assert_true(waytator_window_save_to_file(window, copy));
+  //the copy is over before the overwrite is, but the window only hears of it once the main loop runs
+  while (!g_file_query_exists(copy, NULL))
+    g_usleep(1000);
+  g_usleep(20000);
+
+  waytator_window_record_undo_step(window);
+  test_begin_stroke(window);
+  window->drawing = FALSE;
+  window->current_stroke = NULL;
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.save", NULL);
+
+  for (gint64 until = g_get_monotonic_time() + 300 * G_TIME_SPAN_MILLISECOND; g_get_monotonic_time() < until;) {
+    if (!g_main_context_iteration(NULL, FALSE))
+      g_usleep(1000);
+  }
+  g_assert_false(window->save_in_progress);
+  g_assert_true(waytator_document_has_unsaved_changes(window->document));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+  g_remove(copy_path);
+  g_rmdir(dir);
+}
+
 //an opaque orange image in the Color tool
 static WaytatorWindow *
 test_window_in_color_tool(void)
@@ -1104,6 +1146,8 @@ main(int   argc,
     g_test_add_func("/window-tool/pen-leaves-mouse-select-drag", test_pen_leaves_mouse_select_drag);
     g_test_add_func("/window-tool/second-finger-calls-off-select-drag-beside-image",
                     test_second_finger_calls_off_select_drag_beside_image);
+    g_test_add_func("/window-tool/failed-overwrite-during-copy-stays-unsaved",
+                    test_failed_overwrite_during_copy_stays_unsaved);
     g_test_add_func("/window-tool/color-applies-on-leaving", test_color_applies_on_leaving);
     g_test_add_func("/window-tool/color-undo-resets", test_color_undo_resets);
     g_test_add_func("/window-tool/color-applies-as-one-step", test_color_applies_as_one_step);
