@@ -34,6 +34,7 @@
     <file>ui/icons/rotate-symbolic.svg</file>
     <file>ui/icons/copy-symbolic.svg</file>
     <file>ui/icons/copy-close-symbolic.svg</file>
+    <file>ui/icons/actions-symbolic.svg</file>
     <file>ui/icons/stroke-thin-symbolic.svg</file>
     <file>ui/icons/stroke-medium-symbolic.svg</file>
     <file>ui/icons/stroke-thick-symbolic.svg</file>
@@ -72,6 +73,7 @@
     <file alias="waytator-effect-posterize-symbolic.svg">ui/icons/color/effect-posterize-symbolic.svg</file>
     <file alias="waytator-scanner-symbolic.svg">ui/icons/scanner-symbolic.svg</file>
     <file alias="waytator-rotate-counter-clockwise-symbolic.svg">ui/icons/rotate-symbolic.svg</file>
+    <file alias="waytator-actions-symbolic.svg">ui/icons/actions-symbolic.svg</file>
     <file alias="waytator-copy-symbolic.svg">ui/icons/copy-symbolic.svg</file>
     <file alias="waytator-copy-close-symbolic.svg">ui/icons/copy-close-symbolic.svg</file>
     <file alias="waytator-stroke-thin-symbolic.svg">ui/icons/stroke-thin-symbolic.svg</file>
