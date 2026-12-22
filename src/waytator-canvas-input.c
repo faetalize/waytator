@@ -1193,9 +1193,11 @@ waytator_window_pan_end(GtkGestureDrag *gesture,
   (void) offset_x;
   (void) offset_y;
 
-  if (self->active_tool == WAYTATOR_TOOL_PAN)
-    self->drawing = FALSE;
+  //nothing claims a finger, so its end comes by here with every tool. what it did is that tool's own to wrap up
+  if (self->active_tool != WAYTATOR_TOOL_PAN)
+    return;
 
+  self->drawing = FALSE;
   self->interaction_has_undo_step = FALSE;
 }
 

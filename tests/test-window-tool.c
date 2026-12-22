@@ -189,6 +189,76 @@ test_button_mid_stroke_asks_for_text(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//a finger's end reaches the pan gestures too, whatever the tool. called off, its blur takes its undo step along
+static void
+test_finger_blur_called_off_leaves_no_step(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  GListModel *toplevels = gtk_window_get_toplevels();
+  GtkWindow *dialog = NULL;
+
+  test_show(window);
+  gtk_toggle_button_set_active(window->blur_tool_button, TRUE);
+  test_begin_drag(window);
+  test_end_without_point(window->draw_gesture);
+  test_end_without_point(window->touch_pan_gesture);
+  test_end_without_point(window->view_pan_gesture);
+  g_assert_true(window->blur_commit_warning_showing);
+
+  for (guint i = 0; i < g_list_model_get_n_items(toplevels); i++) {
+    g_autoptr(GtkWindow) toplevel = g_list_model_get_item(toplevels, i);
+
+    if (gtk_window_get_transient_for(toplevel) == GTK_WINDOW(window))
+      dialog = toplevel;
+  }
+  g_assert_nonnull(dialog);
+  gtk_window_close(dialog);
+  while (window->blur_commit_warning_showing)
+    g_main_context_iteration(NULL, TRUE);
+
+  g_assert_cmpuint(waytator_window_strokes(window)->len, ==, 0);
+  g_assert_false(waytator_document_can_undo(window->document));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+//a drag of the select tool that has moved a stroke, the point it began at given in the canvas view
+static void
+test_begin_select_drag(WaytatorWindow *window)
+{
+  graphene_point_t start;
+  double scale;
+
+  test_begin_stroke(window);
+  window->drawing = FALSE;
+  window->current_stroke = NULL;
+  gtk_toggle_button_set_active(window->select_tool_button, TRUE);
+  test_show(window);
+
+  scale = gtk_widget_get_width(GTK_WIDGET(window->drawing_area)) / 64.0;
+  g_assert_true(gtk_widget_compute_point(GTK_WIDGET(window->drawing_area), GTK_WIDGET(window->canvas_view),
+                                         &GRAPHENE_POINT_INIT(10.0 * scale, 10.0 * scale), &start));
+  g_signal_emit_by_name(window->select_gesture, "drag-begin", (double) start.x, (double) start.y);
+  g_signal_emit_by_name(window->select_gesture, "drag-update", 40.0, 0.0);
+  g_assert_true(window->select_moved);
+  g_assert_true(waytator_document_can_undo(window->document));
+}
+
+//a finger's drag that comes back to where it began changed nothing. the pan gestures hear of its end first
+static void
+test_finger_select_back_leaves_no_step(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+
+  test_begin_select_drag(window);
+  test_end_without_point(window->touch_pan_gesture);
+  test_end_without_point(window->select_gesture);
+  g_assert_false(window->drawing);
+  g_assert_false(waytator_document_can_undo(window->document));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 //an opaque orange image in the Color tool
 static WaytatorWindow *
 test_window_in_color_tool(void)
@@ -963,6 +1033,8 @@ main(int   argc,
     g_test_add_func("/window-tool/button-mid-stroke-finishes-brush", test_button_mid_stroke_finishes_brush);
     g_test_add_func("/window-tool/button-mid-stroke-merges-blur", test_button_mid_stroke_merges_blur);
     g_test_add_func("/window-tool/button-mid-stroke-asks-for-text", test_button_mid_stroke_asks_for_text);
+    g_test_add_func("/window-tool/finger-blur-called-off-leaves-no-step", test_finger_blur_called_off_leaves_no_step);
+    g_test_add_func("/window-tool/finger-select-back-leaves-no-step", test_finger_select_back_leaves_no_step);
     g_test_add_func("/window-tool/color-applies-on-leaving", test_color_applies_on_leaving);
     g_test_add_func("/window-tool/color-undo-resets", test_color_undo_resets);
     g_test_add_func("/window-tool/color-applies-as-one-step", test_color_applies_as_one_step);
