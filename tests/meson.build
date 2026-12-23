@@ -349,6 +349,7 @@ test('video-stdin', test_video_stdin)
 test_window_tool = executable(
   'test-window-tool',
   'test-window-tool.c',
+  'window-test.c',
   include_directories: waytator_include,
   c_args: waytator_c_args,
   link_whole: waytator_app,
