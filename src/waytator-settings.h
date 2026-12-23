@@ -8,6 +8,8 @@ G_BEGIN_DECLS
 typedef struct {
   //empty when saving is switched off
   char *screenshot_save_dir;
+  //off, a capture is not saved in the folder when it is taken, the first save in the editor does that
+  gboolean screenshot_autosave;
   gboolean screenshot_copy;
   //the name before .png in strftime codes, never empty
   char *screenshot_file_name;
@@ -44,6 +46,8 @@ typedef struct {
   char *video_copy_profile;
 } WaytatorSettings;
 
+//whether a capture is written to the screenshot folder as soon as it is taken
+gboolean waytator_settings_screenshot_autosaves(const WaytatorSettings *settings);
 char *waytator_settings_path(void);
 void waytator_settings_init(WaytatorSettings *settings);
 void waytator_settings_clear(WaytatorSettings *settings);

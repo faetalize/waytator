@@ -169,7 +169,7 @@ Result:
 
 - the `waytator` binary: `${HOME}/.local/bin/waytator`
 - the desktop entry: `${HOME}/.local/share/applications/dev.faetalize.waytator.desktop`
-- the app icon: `${HOME}/.local/share/icons/hicolor/scalable/apps/dev.faetalize.waytator.svg`
+- the app icon: `dev.faetalize.waytator.png` under `${HOME}/.local/share/icons/hicolor/{128x128,256x256,512x512}/apps/`
 
 The app's identifier is `dev.faetalize.waytator`. If you have an older version of the app installed with a different identifier (e.g. `dev.waytator.Waytator`), make sure to remove it first to avoid conflicts.
 
@@ -199,7 +199,7 @@ Add `--name "Screenshot.png"` to name a piped image, or `--save-path ~/shot.png`
 
 You can also drop images and videos onto the window, or paste a copied one with `Ctrl+V`. Each one gets its own window unless the current one is empty.
 
-Tools have single-key shortcuts, shown on their buttons, and `[` and `]` change the size. They can all be changed in Preferences → Shortcuts, where any shortcut can also go on a right click or a drawing tablet's buttons.
+Tools have single-key shortcuts, shown on their buttons, and `[` and `]` change the size. Your pinned colors sit on the toolbar on keys `1` to `9`: right-click one to change it, or pin another color from the rainbow circle. They can all be changed in Preferences → Shortcuts, where any shortcut can also go on a right click or a drawing tablet's buttons.
 
 Annotations stay editable. With the Select tool, click one to get a box around it:
 
@@ -209,6 +209,14 @@ Annotations stay editable. With the Select tool, click one to get a box around i
 * use the buttons beside the box to edit a text or delete the annotation, or press `Delete`
 
 Hold the snap key (`Shift`, changeable in Preferences) to turn in steps of 15°, keep a shape square and snap a line's end to 45°. Annotations stay editable after cropping, rotating or flipping the image.
+
+The Color tool corrects the whole image, in three tabs:
+
+* **Adjust**: Auto, brightness, contrast, saturation, warmth, tint and hue
+* **Looks**: Vivid, Warm, Cool, Fade, Noir and Sepia, each as strong as you like
+* **Effects**: Grayscale, Black & white, Posterize and Invert, which add up
+
+Changes show live. Hold the image or `\` to see the original. They are kept when you press Apply or `Enter`, switch tools, copy or save, and `Escape` or Undo puts everything back. Annotations keep their colours.
 
 To start each time with the tool you last used, and its colour and size, turn on Remember last tool in Preferences.
 
@@ -246,6 +254,8 @@ Files are named like `Screenshot from 2026-11-27 14-05-09.png`. Preferences → 
 
 To prevent the editor from spawning after every screenshot, turn off Open in the editor in Preferences → Screenshots. `--notify` still lets you choose each time.
 
+To only save the screenshots you choose to keep, turn off Save automatically in Preferences → Screenshots. Save in the editor then puts them in your screenshot folder.
+
 A few more options:
 
 ```bash
@@ -264,9 +274,10 @@ waytator --record               # record an area of the screen
 waytator --record screen        # record a whole screen
 waytator --record window        # record a window
 waytator --record --notify      # save without opening the editor, but show a notification that lets you edit it. optionally also copies to clipboard
+waytator --stop-recording       # stop the recording, never start one
 ```
 
-Run the same command again to stop. Recordings are saved to your Screencasts folder, copied to the clipboard and opened in the editor. Copying and opening the editor can be turned off in Preferences → Recordings, and the folder changed there.
+Run the same command again to stop, or bind `--stop-recording` to a key of its own. Recordings are saved to your Screencasts folder, copied to the clipboard and opened in the editor. Copying and opening the editor can be turned off in Preferences → Recordings, and the folder changed there.
 
 ### Running in background
 

@@ -181,11 +181,26 @@ test_gpu_checked_once(void)
                   ==, "Not available for this format");
 }
 
+//a gpu that encodes with one of the encoders there are is one that encodes, whichever comes first
+static void
+test_gpu_with_nvenc(void)
+{
+  static const char *const missing[] = { "libx265", NULL };
+  static const char *const gpu_works[] = { "hevc_nvenc", NULL };
+
+  fake_use(missing, gpu_works);
+  check_encoders();
+  assert_reason(waytator_video_support_unavailable(WAYTATOR_VIDEO_CODEC_HEVC, WAYTATOR_VIDEO_ENCODER_AUTO), NULL);
+  assert_reason(waytator_video_support_unavailable(WAYTATOR_VIDEO_CODEC_AV1, WAYTATOR_VIDEO_ENCODER_HARDWARE), NULL);
+  g_assert_null(waytator_video_support_encoder_unavailable(WAYTATOR_VIDEO_CODEC_HEVC, WAYTATOR_VIDEO_ENCODER_HARDWARE));
+  g_assert_nonnull(waytator_video_support_encoder_unavailable(WAYTATOR_VIDEO_CODEC_AV1, WAYTATOR_VIDEO_ENCODER_HARDWARE));
+}
+
 //an ffmpeg with no HEVC encoder at all is known without asking the gpu
 static void
 test_no_encoder_known_before_gpu(void)
 {
-  static const char *const missing[] = { "libx265", "hevc_vaapi", NULL };
+  static const char *const missing[] = { "libx265", "hevc_vaapi", "hevc_nvenc", NULL };
 
   fake_use(missing, NULL);
   assert_reason(waytator_video_support_unavailable(WAYTATOR_VIDEO_CODEC_HEVC, WAYTATOR_VIDEO_ENCODER_AUTO),
@@ -364,6 +379,7 @@ main(int   argc,
 
   g_test_add_func("/video-support/no-patented-encoders", test_no_patented_encoders);
   g_test_add_func("/video-support/gpu-checked-once", test_gpu_checked_once);
+  g_test_add_func("/video-support/gpu-with-nvenc", test_gpu_with_nvenc);
   g_test_add_func("/video-support/no-encoder-known-before-gpu", test_no_encoder_known_before_gpu);
   g_test_add_func("/video-support/cancelled", test_cancelled);
   g_test_add_func("/video-support/size-limit-without-cpu-encoder", test_size_limit_without_cpu_encoder);

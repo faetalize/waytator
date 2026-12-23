@@ -49,7 +49,9 @@ typedef struct {
   //bits a second, 0 when the quality decides
   gint64 video_bitrate;
   gboolean two_pass;
-  gboolean hardware_encode;
+  //whether the encoder takes frames from va-api, which the decoder and the filters then leave on the gpu.
+  //NVENC takes them from memory, as its gpu has no va-api to decode or scale with
+  gboolean vaapi_encode;
 } WaytatorExportPlan;
 
 typedef struct {
@@ -398,7 +400,7 @@ waytator_export_pick_encoder(WaytatorExporter *exporter,
     return FALSE;
   }
 
-  exporter->plan.hardware_encode = exporter->choice.device != NULL;
+  exporter->plan.vaapi_encode = waytator_video_encoder_device_format(exporter->choice.device) == AV_PIX_FMT_VAAPI;
   exporter->plan.two_pass = waytator_export_takes_two_passes(exporter);
   return TRUE;
 }
@@ -430,7 +432,7 @@ waytator_export_graph_description(WaytatorExporter  *exporter,
   const char *software = waytator_export_software_direction(direction);
   g_autoptr(GString) description = g_string_new(NULL);
 
-  if (format == AV_PIX_FMT_VAAPI && plan->hardware_encode) {
+  if (format == AV_PIX_FMT_VAAPI && plan->vaapi_encode) {
     //the crop rides along on the frame, and scaling on the gpu is what applies it
     g_string_append_printf(description, "scale_vaapi=w=%d:h=%d:format=nv12",
                            plan->scaled_width, plan->scaled_height);
@@ -450,8 +452,10 @@ waytator_export_graph_description(WaytatorExporter  *exporter,
       g_string_append(description, ",format=rgb24,palettegen=stats_mode=diff");
     else
       g_string_append(description, ",format=rgb24[picture];[picture][palette]paletteuse=dither=sierra2_4a:diff_mode=rectangle");
-  } else if (plan->hardware_encode) {
+  } else if (plan->vaapi_encode) {
     g_string_append(description, ",format=nv12,hwupload");
+  } else if (exporter->choice.device != NULL) {
+    g_string_append(description, ",format=nv12");
   } else {
     g_string_append(description, ",format=yuv420p");
   }
@@ -551,7 +555,7 @@ waytator_export_get_graph(WaytatorExporter  *exporter,
     goto failed;
 
   //hwupload takes the encoder's device
-  if (exporter->choice.device != NULL) {
+  if (exporter->plan.vaapi_encode) {
     for (unsigned i = 0; i < graph->graph->nb_filters; i++)
       graph->graph->filters[i]->hw_device_ctx = av_buffer_ref(exporter->choice.device);
   }
@@ -601,6 +605,8 @@ waytator_export_new_video_encoder(WaytatorExporter  *exporter,
   frames = av_buffersink_get_hw_frames_ctx(sink);
   if (frames != NULL)
     encoder->hw_frames_ctx = av_buffer_ref(frames);
+  else if (exporter->choice.device != NULL)
+    encoder->hw_device_ctx = av_buffer_ref(exporter->choice.device);
   encoder->time_base = av_inv_q(plan->rate);
   encoder->framerate = plan->rate;
   encoder->sample_aspect_ratio = (AVRational) { 1, 1 };
@@ -623,8 +629,6 @@ waytator_export_new_video_encoder(WaytatorExporter  *exporter,
       //one pass can overshoot, so it is held under the rate it aims for
       encoder->rc_max_rate = plan->video_bitrate;
       encoder->rc_buffer_size = (int) MIN(plan->video_bitrate * 2, G_MAXINT);
-      if (plan->hardware_encode)
-        av_opt_set(encoder->priv_data, "rc_mode", "VBR", 0);
     }
   }
 
@@ -1089,10 +1093,10 @@ static gboolean
 waytator_export_open_decoder(WaytatorExporter *exporter,
                              GError          **error)
 {
-  //frames stay on the gpu all the way only when it encodes them too
+  //frames stay on the gpu all the way only when it encodes them there too
   WaytatorVideoDecoderFlags flags = WAYTATOR_VIDEO_DECODER_HARDWARE;
 
-  if (!exporter->plan.hardware_encode)
+  if (!exporter->plan.vaapi_encode)
     flags |= WAYTATOR_VIDEO_DECODER_MEMORY;
 
   exporter->decoder = waytator_video_decoder_new(exporter->source, flags, NULL);

@@ -191,6 +191,63 @@ test_capture_png_opaque_has_no_alpha(void)
   g_assert_cmpuint(pixels[4], ==, 0xff);
 }
 
+//the textures made for a copy that are still around, counted by a wrapper the test is linked with
+static int copy_textures;
+
+GdkTexture *__real_gdk_memory_texture_new(int width, int height, GdkMemoryFormat format, GBytes *bytes, gsize stride);
+GdkTexture *__wrap_gdk_memory_texture_new(int width, int height, GdkMemoryFormat format, GBytes *bytes, gsize stride);
+
+static void
+copy_texture_gone(gpointer  data,
+                  GObject  *texture)
+{
+  (void) data;
+  (void) texture;
+  copy_textures--;
+}
+
+GdkTexture *
+__wrap_gdk_memory_texture_new(int              width,
+                              int              height,
+                              GdkMemoryFormat  format,
+                              GBytes          *bytes,
+                              gsize            stride)
+{
+  GdkTexture *texture = __real_gdk_memory_texture_new(width, height, format, bytes, stride);
+
+  copy_textures++;
+  g_object_weak_ref(G_OBJECT(texture), copy_texture_gone, NULL);
+  return texture;
+}
+
+//a copy gdk-pixbuf can't encode keeps nothing of the picture around
+static void
+test_failed_copy_frees_texture(void)
+{
+  g_autoptr(GdkTexture) texture = make_texture(4, 3);
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GTask) task = g_task_new(NULL, NULL, NULL, NULL);
+  const int before = copy_textures;
+  WaytatorExportRequest *request;
+
+  request = waytator_export_request_new(texture,
+                                        NULL,
+                                        WAYTATOR_EXPORT_COPY,
+                                        NULL,
+                                        "no-such-format",
+                                        waytator_stroke_copy,
+                                        (GDestroyNotify) waytator_stroke_free,
+                                        FALSE,
+                                        waytator_stroke_render,
+                                        &error);
+  g_assert_no_error(error);
+  g_task_set_task_data(task, request, (GDestroyNotify) waytator_export_request_free);
+  g_task_run_in_thread_sync(task, waytator_export_run_task);
+  g_assert_null(g_task_propagate_pointer(task, &error));
+  g_assert_nonnull(error);
+  g_assert_cmpint(copy_textures, ==, before);
+}
+
 int
 main(int   argc,
      char *argv[])
@@ -203,5 +260,6 @@ main(int   argc,
   g_test_add_func("/export/path-known-extension", test_path_known_extension);
   g_test_add_func("/export/capture-png-keeps-transparency", test_capture_png_keeps_transparency);
   g_test_add_func("/export/capture-png-opaque-has-no-alpha", test_capture_png_opaque_has_no_alpha);
+  g_test_add_func("/export/failed-copy-frees-texture", test_failed_copy_frees_texture);
   return g_test_run();
 }

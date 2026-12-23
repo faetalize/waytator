@@ -19,6 +19,7 @@ static const char *const waytator_last_tool_names[WAYTATOR_N_TOOLS] = {
   [WAYTATOR_TOOL_OCR] = "ocr",
   [WAYTATOR_TOOL_TEXT] = "text",
   [WAYTATOR_TOOL_BLUR] = "blur",
+  [WAYTATOR_TOOL_COLOR] = "color",
 };
 
 const char *

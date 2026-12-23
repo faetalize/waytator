@@ -319,10 +319,11 @@ waytator_window_touch_event(GtkEventControllerLegacy *controller,
 
 //the pen has come near: whatever a touch had under way stops and leaves nothing behind. the touches go on to their
 //end, with every gesture turned away from them
-static void
+void
 waytator_window_call_off_touches(WaytatorWindow *self)
 {
-  if (g_hash_table_size(self->active_touch_sequences) == 0)
+  //touches beside the image count too, a pan or a drag of the select tool can begin there
+  if (waytator_palm_rejection_touches_down(&self->palm_rejection) == 0)
     return;
 
   waytator_window_cancel_current_interaction(self);
@@ -356,6 +357,25 @@ waytator_window_touch_on_selection_actions(WaytatorWindow *self,
       && waytator_window_selection_actions_at(self, in_view.x, in_view.y);
 }
 
+//a touch landing anywhere on the canvas view, TRUE when it is to be ignored
+gboolean
+waytator_window_canvas_touch_begin(WaytatorWindow *self,
+                                   gconstpointer   sequence,
+                                   gint64          now)
+{
+  if (waytator_palm_rejection_touch_begin(&self->palm_rejection, sequence, now))
+    return TRUE;
+
+  //a second finger ends a drag of the select tool wherever on the view either of them is, as such a drag can begin
+  //beside the image. the other tools only draw on the image, and the fingers on it are counted there: a thumb
+  //holding a tablet by its edge must not cost a stroke
+  if (self->select_original != NULL && waytator_palm_rejection_touches_down(&self->palm_rejection) >= 2) {
+    waytator_window_cancel_current_interaction(self);
+    waytator_window_cancel_touch_tool_gestures(self);
+  }
+  return FALSE;
+}
+
 //ahead of everything on the canvas view, image and the space around it, so an ignored touch reaches none of it.
 //the toolbars aren't inside it, and the selection's buttons, which are, are let through: both keep taking taps
 static gboolean
@@ -380,7 +400,7 @@ waytator_window_palm_rejection_touch(GtkEventControllerLegacy *controller,
       waytator_palm_rejection_touch_event(&self->palm_rejection, sequence, TRUE);
       return FALSE;
     }
-    ignored = waytator_palm_rejection_touch_begin(&self->palm_rejection, sequence, g_get_monotonic_time());
+    ignored = waytator_window_canvas_touch_begin(self, sequence, g_get_monotonic_time());
     break;
   case GDK_TOUCH_UPDATE:
     ignored = waytator_palm_rejection_touch_event(&self->palm_rejection, sequence, FALSE);
@@ -724,7 +744,6 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
   GtkWidget *focus;
 
   (void) controller;
-  (void) keycode;
 
   focus = gtk_root_get_focus(GTK_ROOT(self));
   if (focus != NULL && GTK_IS_EDITABLE(focus))
@@ -742,6 +761,10 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
     if (waytator_window_cancel_current_interaction(self))
       return TRUE;
 
+    //the Color tool's sliders go back before the window would close
+    if (waytator_window_reset_color(self))
+      return TRUE;
+
     //the first press lets go of the selected stroke, the window only closes on the next
     if (waytator_window_clear_selection(self))
       return TRUE;
@@ -750,6 +773,16 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
       gtk_widget_activate_action(GTK_WIDGET(self), "win.dismiss", NULL);
       return TRUE;
     }
+  }
+
+  //applies the Color tool's sliders, unless a button has the focus and Enter is for it. not from inside preferences
+  //and friends either
+  if ((keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter)
+      && (state & gtk_accelerator_get_default_mod_mask()) == 0
+      && (focus == NULL || (!GTK_IS_BUTTON(focus) && gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL))
+      && waytator_window_color_pending(self)) {
+    waytator_window_apply_color(self);
+    return TRUE;
   }
 
   //like the tool shortcuts, not from inside preferences and friends
@@ -781,6 +814,9 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
         && gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) != NULL)
       return FALSE;
 
+    //compare lasts until this key comes up
+    if (i == WAYTATOR_SHORTCUT_COMPARE_ORIGINAL)
+      self->color_compare_keycode = keycode;
     waytator_window_activate_shortcut(self, i);
     return TRUE;
   }
@@ -798,10 +834,10 @@ waytator_window_global_key_released(GtkEventControllerKey *controller,
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
 
   (void) controller;
-  (void) keycode;
   (void) state;
 
   waytator_paste_key_release(&self->paste_key, keyval);
+  waytator_window_release_shortcut(self, keycode, NULL);
 }
 
 static void
@@ -812,8 +848,11 @@ waytator_window_active_changed(GtkWindow  *window,
   (void) pspec;
   (void) user_data;
 
-  if (!gtk_window_is_active(window))
+  //the key may be let go of somewhere else, where this window never hears of it
+  if (!gtk_window_is_active(window)) {
     waytator_paste_key_reset(&WAYTATOR_WINDOW(window)->paste_key);
+    waytator_window_color_compare(WAYTATOR_WINDOW(window), FALSE);
+  }
 }
 
 //tablet pad buttons reach the window itself, whatever has focus, and fire their shortcut the way a key does
@@ -828,6 +867,12 @@ waytator_window_pad_event(GtkEventControllerLegacy *controller,
   guint button;
 
   (void) controller;
+
+  if (gdk_event_get_event_type(event) == GDK_PAD_BUTTON_RELEASE) {
+    accelerator = waytator_tablet_button_shortcut(gdk_pad_event_get_button(event));
+    waytator_window_release_shortcut(self, 0, accelerator);
+    return FALSE;
+  }
 
   if (gdk_event_get_event_type(event) != GDK_PAD_BUTTON_PRESS)
     return FALSE;
@@ -1168,9 +1213,11 @@ waytator_window_pan_end(GtkGestureDrag *gesture,
   (void) offset_x;
   (void) offset_y;
 
-  if (self->active_tool == WAYTATOR_TOOL_PAN)
-    self->drawing = FALSE;
+  //nothing claims a finger, so its end comes by here with every tool. what it did is that tool's own to wrap up
+  if (self->active_tool != WAYTATOR_TOOL_PAN)
+    return;
 
+  self->drawing = FALSE;
   self->interaction_has_undo_step = FALSE;
 }
 
@@ -1522,16 +1569,23 @@ waytator_window_draw_end(GtkGestureDrag *gesture,
     goto done;
   }
 
-  if (!gtk_gesture_drag_get_start_point(gesture, &start_x, &start_y))
-    goto done;
-
-  if (!waytator_window_get_image_point(self,
-                                       start_x + offset_x,
-                                       start_y + offset_y,
-                                       TRUE,
-                                       &image_x,
-                                       &image_y))
-    goto done;
+  if (gtk_gesture_drag_get_start_point(gesture, &start_x, &start_y)) {
+    if (!waytator_window_get_image_point(self,
+                                         start_x + offset_x,
+                                         start_y + offset_y,
+                                         TRUE,
+                                         &image_x,
+                                         &image_y))
+      goto done;
+  } else {
+    //GTK drops the drag when another button is pressed, a pen's barrel button too, and has taken its point away by
+    //now. the stroke ends where it last got to, like any other. a finger that drew nothing yet has none to end, and
+    //a canvas going away has nowhere to ask about a blur or a text
+    if (self->current_stroke == NULL || !gtk_widget_get_mapped(GTK_WIDGET(self->drawing_area)))
+      goto done;
+    image_x = self->last_draw_x;
+    image_y = self->last_draw_y;
+  }
 
   if (self->current_stroke == NULL)
     waytator_window_begin_draw_stroke(self);
@@ -1793,13 +1847,20 @@ waytator_window_canvas_right_clicked(GtkGestureClick *gesture,
 
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
     if (!waytator_window_shortcut_is_active(self, i)
-        || g_strcmp0(waytator_window_shortcut_accel(self, i), "right-click") != 0)
+        || g_strcmp0(waytator_window_shortcut_accel(self, i), WAYTATOR_SHORTCUT_RIGHT_CLICK) != 0)
       continue;
 
     gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
     waytator_window_activate_shortcut(self, i);
     return;
   }
+}
+
+//letting go of the right button, or another gesture taking it, ends a shortcut that acts while it is held
+static void
+waytator_window_canvas_right_ended(WaytatorWindow *self)
+{
+  waytator_window_release_shortcut(self, 0, WAYTATOR_SHORTCUT_RIGHT_CLICK);
 }
 
 void
@@ -1868,6 +1929,8 @@ waytator_window_setup_controllers(WaytatorWindow *self)
   right_click = gtk_gesture_click_new();
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(right_click), GDK_BUTTON_SECONDARY);
   g_signal_connect(right_click, "pressed", G_CALLBACK(waytator_window_canvas_right_clicked), self);
+  g_signal_connect_swapped(right_click, "released", G_CALLBACK(waytator_window_canvas_right_ended), self);
+  g_signal_connect_swapped(right_click, "cancel", G_CALLBACK(waytator_window_canvas_right_ended), self);
   gtk_widget_add_controller(GTK_WIDGET(self->canvas_view), GTK_EVENT_CONTROLLER(right_click));
 
   palm_rejection = gtk_event_controller_legacy_new();

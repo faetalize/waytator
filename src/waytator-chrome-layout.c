@@ -13,8 +13,8 @@
 #define WAYTATOR_CHROME_GAP 10
 #define WAYTATOR_CHROME_GAP_TIGHT 6
 #define WAYTATOR_CHROME_TOOL_GAP 4
-//ten tools 32 px wide with this between them, the pill's padding and border and the tight margins come to 355 px,
-//which is what lets the dock into a window 360 px wide. see .tool-group > button.toggle in style.css
+//eleven tools, 28 px wide once tight, with this between them, the pill's padding and border and the tight margins
+//come to about 344 px, which is what lets the dock into a window 360 px wide. see .tool-group.tight in style.css
 #define WAYTATOR_CHROME_TOOL_GAP_TIGHT 1
 //a title narrower than this says too little to be worth the space
 #define WAYTATOR_TITLE_MIN_WIDTH 180
@@ -141,6 +141,8 @@ waytator_chrome_apply(WaytatorWindow            *self,
   gtk_widget_set_margin_start(self->file_group, gap);
   gtk_widget_set_margin_end(self->file_group, gap);
   gtk_box_set_spacing(GTK_BOX(self->tool_group), folds->tight ? WAYTATOR_CHROME_TOOL_GAP_TIGHT : WAYTATOR_CHROME_TOOL_GAP);
+  waytator_widget_set_class(self->tool_group, "tight", folds->tight);
+  waytator_widget_set_class(self->settings_group, "tight", folds->tight);
 
   //a video can't be zoomed or moved out from under the top bar, so it is kept below it
   if (self->video_editor != NULL) {
@@ -244,10 +246,16 @@ waytator_chrome_relayout(WaytatorWindow *self)
     self->chrome_widths_stale = FALSE;
   }
 
+  //the pinned colors take what room the window leaves them first, the rest folds around the dock they make
+  waytator_window_palette_fit(self);
+
   if (self->chrome_width > 0 && (self->texture != NULL || waytator_window_is_video(self)))
     waytator_chrome_fold(self, self->chrome_width, &folds);
 
   waytator_chrome_apply(self, &folds);
+  //the margins change with tight, and the room for the pinned colors with them
+  if (waytator_window_palette_fit(self))
+    self->chrome_widths.dock = -1;
   //a drawer left open would be waiting there the next time the pill folds
   if (folds.zoom != WAYTATOR_ZOOM_CHIP)
     gtk_toggle_button_set_active(self->zoom_drawer_button, FALSE);

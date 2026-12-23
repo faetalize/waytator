@@ -2,6 +2,7 @@
 //and that the check of the encoders on the cpu opens the ones that work
 #include <glib.h>
 
+#include "fake-nvidia/fake-nvidia-test.h"
 #include "waytator-video-encoder.h"
 
 typedef struct {
@@ -123,11 +124,47 @@ test_gpu_size(void)
   g_assert_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
 }
 
+//where va-api encodes a format, an nvidia gpu next to it is left alone: opening it only to check wakes a gpu
+//that sleeps, and nothing would use it for that format
+static void
+test_nvenc_after_vaapi(void)
+{
+  static const char *const names[] = { "h264_vaapi", "h264_nvenc", NULL };
+  static const char *const nvenc[] = { "h264_nvenc", NULL };
+  g_autofree char *folder = g_dir_make_tmp("waytator-encoder-test-XXXXXX", NULL);
+  g_autofree char *log = NULL;
+  gboolean works[2] = { FALSE, FALSE };
+
+  fake_nvidia_add(folder);
+  waytator_video_encoder_probe_hardware(names, works);
+  if (works[0]) {
+    g_assert_false(g_file_test(fake_nvidia_log, G_FILE_TEST_EXISTS));
+    g_assert_false(works[1]);
+  } else {
+    g_test_message("No GPU here that encodes H.264 with VA-API, so NVENC is tried");
+    g_assert_true(works[1]);
+  }
+
+  //on its own it is tried
+  works[0] = FALSE;
+  waytator_video_encoder_probe_hardware(nvenc, works);
+  g_assert_true(works[0]);
+  log = fake_nvidia_take_log();
+  g_assert_nonnull(strstr(log, "open "));
+  g_rmdir(folder);
+}
+
 int
 main(int   argc,
      char *argv[])
 {
+  const gboolean nvidia = fake_nvidia_wanted(&argc, &argv);
+
   g_test_init(&argc, &argv, NULL);
+  if (nvidia) {
+    g_test_add_func("/video-encoder/nvenc-after-vaapi", test_nvenc_after_vaapi);
+    return g_test_run();
+  }
 
   g_test_add_func("/video-encoder/b-frames", test_b_frames);
   g_test_add_func("/video-encoder/software-probe", test_software_probe);

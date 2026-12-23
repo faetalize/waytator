@@ -62,6 +62,7 @@ waytator_tool_behaviour(WaytatorTool tool)
   case WAYTATOR_TOOL_SELECT:
   case WAYTATOR_TOOL_CROP:
   case WAYTATOR_TOOL_OCR:
+  case WAYTATOR_TOOL_COLOR:
     return waytator_both(waytator_mouse(WAYTATOR_TOOL_CURSOR_OWN, FALSE),
                          waytator_pen(WAYTATOR_TOOL_CURSOR_OWN, FALSE, WAYTATOR_PEN_PRESSURE_NONE,
                                       WAYTATOR_PEN_TILT_NONE));
@@ -94,6 +95,7 @@ waytator_tool_uses_draw_gesture(WaytatorTool tool)
   case WAYTATOR_TOOL_SELECT:
   case WAYTATOR_TOOL_CROP:
   case WAYTATOR_TOOL_OCR:
+  case WAYTATOR_TOOL_COLOR:
     return FALSE;
   case WAYTATOR_TOOL_BRUSH:
   case WAYTATOR_TOOL_MARKER:

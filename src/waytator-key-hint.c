@@ -170,3 +170,18 @@ waytator_key_hint_set_text(GtkWidget  *hint,
   self->text = g_strdup(text);
   gtk_widget_queue_resize(hint);
 }
+
+GtkWidget *
+waytator_key_hint_wrap(GtkWidget  *child,
+                       GtkWidget **hint)
+{
+  GtkWidget *overlay = gtk_overlay_new();
+
+  *hint = waytator_key_hint_new();
+  gtk_widget_set_halign(*hint, GTK_ALIGN_END);
+  gtk_widget_set_valign(*hint, GTK_ALIGN_END);
+  gtk_widget_set_can_target(*hint, FALSE);
+  gtk_overlay_set_child(GTK_OVERLAY(overlay), child);
+  gtk_overlay_add_overlay(GTK_OVERLAY(overlay), *hint);
+  return overlay;
+}

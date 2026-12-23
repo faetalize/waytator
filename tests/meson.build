@@ -193,6 +193,7 @@ test_record_writer = executable(
   'test-record-writer',
   'test-record-writer.c',
   files(
+    '../src/waytator-record-draw.c',
     '../src/waytator-record-writer.c',
     '../src/waytator-video-cache.c',
     '../src/waytator-video-encoder.c',
@@ -201,6 +202,48 @@ test_record_writer = executable(
   dependencies: [gio_unix_dep, m_dep, video_deps],
 )
 test('record-writer', test_record_writer, timeout: 300)
+#pictures in dma-bufs for the encoder on the cpu where va-api can't read them, with no more OpenGL than the
+#oldest gpus that can draw them have
+test(
+  'record-writer-no-vaapi',
+  test_record_writer,
+  args: ['--no-vaapi'],
+  env: {'MESA_GL_VERSION_OVERRIDE': '3.0', 'MESA_GLSL_VERSION_OVERRIDE': '130'},
+  timeout: 300,
+)
+
+#the same on a stand-in for nvidia's driver, which takes nvidia's headers to make
+ffnvcodec_dep = dependency('ffnvcodec', required: false)
+if ffnvcodec_dep.found()
+  subdir('fake-nvidia')
+  #the tests load the stand-in rather than link it, so meson has to be told to build it first
+  test(
+    'record-writer-nvidia',
+    test_record_writer,
+    args: ['--nvidia'],
+    env: fake_nvidia_env,
+    depends: fake_nvidia,
+    timeout: 300,
+  )
+  #cuda that won't share pictures with OpenGL, as when they are on different gpus
+  test(
+    'record-writer-nvidia-unshared',
+    test_record_writer,
+    args: ['--nvidia'],
+    env: fake_nvidia_unshared_env,
+    depends: fake_nvidia,
+    timeout: 300,
+  )
+  test('video-encoder-nvidia', test_video_encoder, args: ['--nvidia'], env: fake_nvidia_env, depends: fake_nvidia)
+  test(
+    'video-export-nvidia',
+    test_video_export,
+    args: ['--nvidia'],
+    env: fake_nvidia_env,
+    depends: fake_nvidia,
+    timeout: 300,
+  )
+endif
 
 #a PipeWire daemon of its own stands in for the compositor, sending pictures in memory and on the gpu
 test_record_stream = executable(
@@ -291,6 +334,17 @@ test_stream_read = executable(
 )
 test('stream-read', test_stream_read)
 
+#what a piped stream's first bytes say about whether it opens as a video
+test_video_stdin = executable(
+  'test-video-stdin',
+  'test-video-stdin.c',
+  include_directories: waytator_include,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+)
+test('video-stdin', test_video_stdin)
+
 #a real window on a Broadway display of the test's own, the whole app linked in
 test_window_tool = executable(
   'test-window-tool',
@@ -379,6 +433,27 @@ test_transform = executable(
 )
 test('transform', test_transform)
 
+#the Color tool's dials, looks and effects on pixels, and its preview drawn by GSK's cairo renderer, which needs no display
+test_color = executable(
+  'test-color',
+  'test-color.c',
+  files('../src/waytator-color.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, m_dep],
+)
+test('color', test_color)
+
+#the same, with the preview working out posterize and black and white on the CPU as it does before GTK 4.20
+test_color_cpu_preview = executable(
+  'test-color-cpu-preview',
+  'test-color.c',
+  files('../src/waytator-color.c'),
+  c_args: '-DWAYTATOR_COLOR_CPU_PREVIEW',
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, m_dep],
+)
+test('color-cpu-preview', test_color_cpu_preview)
+
 test_save = executable(
   'test-save',
   'test-save.c',
@@ -395,6 +470,8 @@ test_export = executable(
   files('../src/waytator-export.c', '../src/waytator-render.c', '../src/waytator-stroke.c'),
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep],
+  #lets the test see whether a texture is freed, see copy_textures there
+  link_args: ['-Wl,--wrap=gdk_memory_texture_new'],
 )
 test('export', test_export)
 
@@ -421,6 +498,7 @@ test_record_recorder = executable(
     '../src/waytator-record-portal.c',
     '../src/waytator-record-stream.c',
     '../src/waytator-file-name.c',
+    '../src/waytator-record-draw.c',
     '../src/waytator-record-writer.c',
     '../src/waytator-recorder.c',
     '../src/waytator-video-cache.c',

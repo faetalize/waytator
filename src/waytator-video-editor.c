@@ -1288,7 +1288,9 @@ waytator_video_editor_handles_data(GBytes *head)
   const guchar *data = g_bytes_get_data(head, &size);
 
   content_type = g_content_type_guess(NULL, data, size, NULL);
-  return g_content_type_is_mime_type(content_type, "video/*");
+  //Matroska's header can't tell video from audio, so without a file name it guesses the bare container type
+  return g_content_type_is_mime_type(content_type, "video/*") ||
+         g_content_type_is_a(content_type, "application/x-matroska");
 }
 
 gboolean
