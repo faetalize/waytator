@@ -3490,6 +3490,21 @@ waytator_window_show_error(WaytatorWindow *self,
   gtk_alert_dialog_show(dialog, GTK_WINDOW(self));
 }
 
+AdwDialog *
+waytator_window_new_leave_dialog(const char *heading,
+                                 const char *body,
+                                 const char *keep,
+                                 const char *leave)
+{
+  AdwDialog *dialog = adw_alert_dialog_new(heading, body);
+
+  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", keep, WAYTATOR_RESPONSE_LEAVE, leave, NULL);
+  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), WAYTATOR_RESPONSE_LEAVE, ADW_RESPONSE_DESTRUCTIVE);
+  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  return dialog;
+}
+
 static char *
 waytator_window_make_copy_name(const char *filename)
 {
@@ -6341,7 +6356,7 @@ waytator_window_restart_response(AdwAlertDialog *dialog,
 {
   (void) dialog;
 
-  if (g_strcmp0(response, "restart") == 0)
+  if (g_strcmp0(response, WAYTATOR_RESPONSE_LEAVE) == 0)
     waytator_window_restart(WAYTATOR_WINDOW(user_data));
 }
 
@@ -6367,14 +6382,7 @@ waytator_window_restart_clicked(AdwBanner *banner,
     return;
   }
 
-  dialog = adw_alert_dialog_new("This won't save your progress", NULL);
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
-                                 "cancel", "_Cancel",
-                                 "restart", "_Restart",
-                                 NULL);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "restart", ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  dialog = waytator_window_new_leave_dialog("This won't save your progress", NULL, "_Cancel", "_Restart");
   g_signal_connect(dialog, "response", G_CALLBACK(waytator_window_restart_response), self);
   adw_dialog_present(dialog, GTK_WIDGET(self));
 }
@@ -6450,7 +6458,7 @@ waytator_window_discard_response(AdwAlertDialog *dialog,
 
   (void) dialog;
 
-  if (g_strcmp0(response, "discard") != 0)
+  if (g_strcmp0(response, WAYTATOR_RESPONSE_LEAVE) != 0)
     return;
 
   self->close_confirmed = TRUE;
@@ -6469,14 +6477,7 @@ waytator_window_image_close_request(WaytatorWindow *self)
       || !waytator_save_close_question(waytator_window_has_unsaved_changes(self), &question))
     return FALSE;
 
-  dialog = adw_alert_dialog_new(question.heading, question.body);
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
-                                 "cancel", question.keep,
-                                 "discard", question.leave,
-                                 NULL);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "discard", ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  dialog = waytator_window_new_leave_dialog(question.heading, question.body, question.keep, question.leave);
   g_signal_connect(dialog, "response", G_CALLBACK(waytator_window_discard_response), self);
   adw_dialog_present(dialog, GTK_WIDGET(self));
   return TRUE;

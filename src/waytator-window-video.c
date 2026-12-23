@@ -183,7 +183,7 @@ waytator_window_video_discard_response(AdwAlertDialog *dialog,
 
   (void) dialog;
 
-  if (g_strcmp0(response, "discard") != 0)
+  if (g_strcmp0(response, WAYTATOR_RESPONSE_LEAVE) != 0)
     return;
 
   waytator_video_editor_close(WAYTATOR_VIDEO_EDITOR(self->video_editor));
@@ -204,14 +204,7 @@ waytator_window_video_close_request(WaytatorWindow *self)
                                         &question))
     return FALSE;
 
-  dialog = adw_alert_dialog_new(question.heading, question.body);
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
-                                 "cancel", question.keep,
-                                 "discard", question.close,
-                                 NULL);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "discard", ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  dialog = waytator_window_new_leave_dialog(question.heading, question.body, question.keep, question.close);
   g_signal_connect(dialog, "response", G_CALLBACK(waytator_window_video_discard_response), self);
   adw_dialog_present(dialog, GTK_WIDGET(self));
   return TRUE;
