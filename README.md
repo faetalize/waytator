@@ -199,6 +199,8 @@ Add `--name "Screenshot.png"` to name a piped image, or `--save-path ~/shot.png`
 
 You can also drop images and videos onto the window, or paste a copied one with `Ctrl+V`. Each one gets its own window unless the current one is empty.
 
+The bin button moves the image's file to the trash and closes the window, for a screenshot you don't want to keep.
+
 Tools have single-key shortcuts, shown on their buttons, and `[` and `]` change the size. Your pinned colors sit on the toolbar on keys `1` to `9`: right-click one to change it, or pin another color from the rainbow circle. They can all be changed in Preferences → Shortcuts, where any shortcut can also go on a right click or a drawing tablet's buttons.
 
 Annotations stay editable. With the Select tool, click one to get a box around it:

@@ -187,7 +187,7 @@ quit_response(AdwAlertDialog *dialog,
 {
   (void) dialog;
 
-  if (g_strcmp0(response, "quit") == 0)
+  if (g_strcmp0(response, WAYTATOR_RESPONSE_LEAVE) == 0)
     g_application_quit(G_APPLICATION(user_data));
 }
 
@@ -213,14 +213,7 @@ quit_action(GSimpleAction *action,
     return;
   }
 
-  dialog = adw_alert_dialog_new(question.heading, question.body);
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
-                                 "cancel", question.keep,
-                                 "quit", question.leave,
-                                 NULL);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "quit", ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  dialog = waytator_window_new_leave_dialog(question.heading, question.body, question.keep, question.leave);
   g_signal_connect_object(dialog, "response", G_CALLBACK(quit_response), app, G_CONNECT_DEFAULT);
   adw_dialog_present(dialog, GTK_WIDGET(window));
 }

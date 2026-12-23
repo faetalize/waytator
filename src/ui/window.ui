@@ -494,6 +494,14 @@
                                 </property>
                               </object>
                             </child>
+
+                            <child>
+                              <object class="GtkButton" id="trash_button">
+                                <property name="tooltip-text">Move to trash</property>
+                                <property name="icon-name">user-trash-symbolic</property>
+                                <property name="action-name">win.move-to-trash</property>
+                              </object>
+                            </child>
                           </object>
                         </child>
 

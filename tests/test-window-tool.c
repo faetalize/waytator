@@ -1,42 +1,16 @@
 //a real window on a Broadway display of the test's own: changing tool in the middle of a drag, which a second
 //finger on the toolbar does, the Color tool: when what it is set to becomes part of the image, and its ruler, and the
 //pinned colors.
-//skips where gtk4-broadwayd isn't installed
 #include <adwaita.h>
 #include <math.h>
 #include <glib/gstdio.h>
-#include <signal.h>
-#include <sys/prctl.h>
-#include <sys/un.h>
 
 #include "waytator-capture.h"
 #include "waytator-color-widgets.h"
 #include "waytator-last-tool.h"
 #include "waytator-stroke.h"
 #include "waytator-window-private.h"
-
-static AdwApplication *test_app;
-
-//a window open on a 64 by 48 image all of one pixel, as cairo keeps it
-static WaytatorWindow *
-test_window_open(guint32 pixel)
-{
-  guint32 *data = g_new(guint32, 64 * 48);
-  g_autoptr(GBytes) pixels = NULL;
-  g_autoptr(GdkTexture) texture = NULL;
-  g_autoptr(GBytes) png = NULL;
-  g_autoptr(GError) error = NULL;
-  WaytatorWindow *window = waytator_window_new(test_app);
-
-  for (guint i = 0; i < 64 * 48; i++)
-    data[i] = pixel;
-  pixels = g_bytes_new_take(data, 64 * 48 * 4);
-  texture = gdk_memory_texture_new(64, 48, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, pixels, 64 * 4);
-  png = gdk_texture_save_to_png_bytes(texture);
-  g_assert_true(waytator_window_open_bytes(window, png, "test.png", NULL, &error));
-  g_assert_no_error(error);
-  return window;
-}
+#include "window-test.h"
 
 static WaytatorWindow *
 test_window_with_image(void)
@@ -46,23 +20,6 @@ test_window_with_image(void)
   gtk_toggle_button_set_active(window->brush_tool_button, TRUE);
   g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_BRUSH);
   return window;
-}
-
-//where a brush drag leaves things after its first moves: drawing, with the stroke it draws into in the document
-static WaytatorStroke *
-test_begin_stroke(WaytatorWindow *window)
-{
-  const GdkRGBA red = { 1.0, 0.0, 0.0, 1.0 };
-  WaytatorStroke *stroke = waytator_stroke_new(WAYTATOR_TOOL_BRUSH, 8.0, &red, &red, 0);
-
-  waytator_stroke_add_point(stroke, 10.0, 10.0);
-  waytator_stroke_add_point(stroke, 30.0, 20.0);
-  g_ptr_array_add(waytator_window_strokes(window), stroke);
-  window->current_stroke = stroke;
-  window->drawing = TRUE;
-  window->last_draw_x = 30.0;
-  window->last_draw_y = 20.0;
-  return stroke;
 }
 
 //picking the eraser mid-stroke calls the stroke off. left to the eraser, its next move erased the stroke still
@@ -81,16 +38,6 @@ test_tool_change_calls_off_the_stroke(void)
   g_assert_cmpuint(waytator_window_strokes(window)->len, ==, 0);
 
   gtk_window_destroy(GTK_WINDOW(window));
-}
-
-//shows the window and waits until its image has been laid out, for tests that say where on it something happens
-static void
-test_show(WaytatorWindow *window)
-{
-  gtk_window_present(GTK_WINDOW(window));
-  while (!gtk_widget_get_mapped(GTK_WIDGET(window->drawing_area))
-         || gtk_widget_get_width(GTK_WIDGET(window->drawing_area)) == 0)
-    g_main_context_iteration(NULL, TRUE);
 }
 
 //what a press of another button does to a drag under way. GTK takes the drag's point away before it says the drag
@@ -195,8 +142,7 @@ static void
 test_finger_blur_called_off_leaves_no_step(void)
 {
   WaytatorWindow *window = test_window_with_image();
-  GListModel *toplevels = gtk_window_get_toplevels();
-  GtkWindow *dialog = NULL;
+  GtkWindow *dialog;
 
   test_show(window);
   gtk_toggle_button_set_active(window->blur_tool_button, TRUE);
@@ -206,12 +152,7 @@ test_finger_blur_called_off_leaves_no_step(void)
   test_end_without_point(window->view_pan_gesture);
   g_assert_true(window->blur_commit_warning_showing);
 
-  for (guint i = 0; i < g_list_model_get_n_items(toplevels); i++) {
-    g_autoptr(GtkWindow) toplevel = g_list_model_get_item(toplevels, i);
-
-    if (gtk_window_get_transient_for(toplevel) == GTK_WINDOW(window))
-      dialog = toplevel;
-  }
+  dialog = test_find_alert(window);
   g_assert_nonnull(dialog);
   gtk_window_close(dialog);
   while (window->blur_commit_warning_showing)
@@ -389,22 +330,6 @@ test_document_pixel(WaytatorWindow *window)
 
   g_assert_true(waytator_document_get_image(window->document, &pixels, &width, &height, &stride));
   return *(const guint32 *) g_bytes_get_data(pixels, NULL);
-}
-
-//a click on a button. gtk_widget_activate would only click it after GtkButton's short pressed-down look
-static void
-test_click(GtkWidget *button)
-{
-  g_signal_emit_by_name(button, "clicked");
-}
-
-//turns a dial the way the wheel over it does, the dials counted from Brightness
-static void
-test_turn_dial(WaytatorWindow *window,
-               int             dial,
-               int             steps)
-{
-  g_signal_emit_by_name(window->color_dials[dial + 1], "step", steps);
 }
 
 //a key as the window's own key controller hears it, TRUE when a press was taken
@@ -977,67 +902,31 @@ test_palette_takes_over_primary(void)
   test_forget_settings();
 }
 
+//the top bar folds until it fits the narrowest window there is, a phone's 360 px, whichever way Copy works
 static void
-test_die_with_us(gpointer user_data)
+test_top_bar_fits_a_phone(void)
 {
-  (void) user_data;
+  WaytatorWindow *window = test_window_with_image();
 
-  prctl(PR_SET_PDEATHSIG, SIGKILL);
-}
+  test_show(window);
+  for (int closes_on_copy = 0; closes_on_copy < 2; closes_on_copy++) {
+    int start;
+    int end;
+    int needed;
 
-//a folder of the test's own for broadwayd's sockets, short enough for a socket's path
-static char *
-test_make_folder(void)
-{
-  const gsize longest = sizeof ((struct sockaddr_un *) NULL)->sun_path - 1;
-  g_autofree char *folder = g_dir_make_tmp("waytator-window-XXXXXX", NULL);
+    window->close_on_copy_override = closes_on_copy;
+    g_assert_cmpint(waytator_window_closes_on_copy(window), ==, closes_on_copy);
+    window->chrome_width = 360;
+    waytator_window_update_chrome_layout(window);
 
-  if (folder != NULL && strlen(folder) + strlen("/broadway6.socket") <= longest)
-    return g_steal_pointer(&folder);
-  if (folder != NULL)
-    g_rmdir(folder);
-  g_free(folder);
-  folder = g_strdup("/tmp/waytator-window-XXXXXX");
-  return g_mkdtemp(folder) != NULL ? g_steal_pointer(&folder) : NULL;
-}
-
-static GSubprocess *
-test_start_broadway(const char *program,
-                    const char *folder)
-{
-  g_autofree char *http = g_build_filename(folder, "http", NULL);
-  g_autofree char *socket_path = g_build_filename(folder, "broadway6.socket", NULL);
-  g_autoptr(GSubprocessLauncher) launcher = NULL;
-  GSubprocess *broadway;
-
-  launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
-  g_subprocess_launcher_set_child_setup(launcher, test_die_with_us, NULL, NULL);
-  broadway = g_subprocess_launcher_spawn(launcher, NULL, program, "--unixsocket", http, ":5", NULL);
-  for (int i = 0; broadway != NULL && i < 500; i++) {
-    if (g_file_test(socket_path, G_FILE_TEST_EXISTS))
-      return broadway;
-    g_usleep(10000);
+    gtk_widget_measure(window->start_actions, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &start, NULL, NULL);
+    gtk_widget_measure(window->end_actions, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &end, NULL, NULL);
+    needed = start + end + gtk_box_get_spacing(GTK_BOX(window->end_actions))
+           + gtk_widget_get_margin_start(window->top_bar) + gtk_widget_get_margin_end(window->top_bar);
+    g_assert_cmpint(needed, <=, 360);
   }
 
-  g_clear_object(&broadway);
-  return NULL;
-}
-
-static void
-test_remove_tree(const char *path)
-{
-  g_autoptr(GDir) dir = g_dir_open(path, 0, NULL);
-  const char *name;
-
-  while (dir != NULL && (name = g_dir_read_name(dir)) != NULL) {
-    g_autofree char *child = g_build_filename(path, name, NULL);
-
-    if (g_file_test(child, G_FILE_TEST_IS_DIR))
-      test_remove_tree(child);
-    else
-      g_remove(child);
-  }
-  g_rmdir(path);
+  gtk_window_destroy(GTK_WINDOW(window));
 }
 
 //the row of Preferences with this title, NULL when there is none under widget
@@ -1147,89 +1036,48 @@ test_swatch_edge_follows_text(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+static void
+test_add_all(void)
+{
+  g_test_add_func("/window-tool/tool-change-calls-off-the-stroke", test_tool_change_calls_off_the_stroke);
+  g_test_add_func("/window-tool/top-bar-fits-a-phone", test_top_bar_fits_a_phone);
+  g_test_add_func("/window-tool/button-mid-stroke-finishes-brush", test_button_mid_stroke_finishes_brush);
+  g_test_add_func("/window-tool/button-mid-stroke-merges-blur", test_button_mid_stroke_merges_blur);
+  g_test_add_func("/window-tool/button-mid-stroke-asks-for-text", test_button_mid_stroke_asks_for_text);
+  g_test_add_func("/window-tool/finger-blur-called-off-leaves-no-step", test_finger_blur_called_off_leaves_no_step);
+  g_test_add_func("/window-tool/finger-select-back-leaves-no-step", test_finger_select_back_leaves_no_step);
+  g_test_add_func("/window-tool/pen-calls-off-select-drag-beside-image", test_pen_calls_off_select_drag_beside_image);
+  g_test_add_func("/window-tool/pen-leaves-mouse-select-drag", test_pen_leaves_mouse_select_drag);
+  g_test_add_func("/window-tool/second-finger-calls-off-select-drag-beside-image",
+                  test_second_finger_calls_off_select_drag_beside_image);
+  g_test_add_func("/window-tool/failed-overwrite-during-copy-stays-unsaved",
+                  test_failed_overwrite_during_copy_stays_unsaved);
+  g_test_add_func("/window-tool/color-applies-on-leaving", test_color_applies_on_leaving);
+  g_test_add_func("/window-tool/color-undo-resets", test_color_undo_resets);
+  g_test_add_func("/window-tool/color-applies-as-one-step", test_color_applies_as_one_step);
+  g_test_add_func("/window-tool/color-ruler-only-when-needed", test_color_ruler_only_when_needed);
+  g_test_add_func("/window-tool/color-effect-ruler-moves", test_color_effect_ruler_moves);
+  g_test_add_func("/window-tool/color-applies-before-flip", test_color_applies_before_flip);
+  g_test_add_func("/window-tool/color-compare-is-a-shortcut", test_color_compare_is_a_shortcut);
+  g_test_add_func("/window-tool/color-compare-shortcut-holds", test_color_compare_shortcut_holds);
+  g_test_add_func("/window-tool/color-compare-shifted-key", test_color_compare_shifted_key);
+  g_test_add_func("/window-tool/color-enter-not-in-dialog", test_color_enter_not_in_dialog);
+  g_test_add_func("/window-tool/palette-picks", test_palette_picks);
+  g_test_add_func("/window-tool/palette-change-and-pin", test_palette_change_and_pin);
+  g_test_add_func("/window-tool/palette-change-leaves-fixed-colors", test_palette_change_leaves_fixed_colors);
+  g_test_add_func("/window-tool/palette-picker-after-unpin", test_palette_picker_after_unpin);
+  g_test_add_func("/window-tool/palette-menu-outlives-rebuild", test_palette_menu_outlives_rebuild);
+  g_test_add_func("/window-tool/palette-shared", test_palette_shared);
+  g_test_add_func("/window-tool/palette-shared-from-last-tool", test_palette_shared_from_last_tool);
+  g_test_add_func("/window-tool/palette-fit", test_palette_fit);
+  g_test_add_func("/window-tool/palette-takes-over-primary", test_palette_takes_over_primary);
+  g_test_add_func("/window-tool/autosave-needs-a-folder", test_autosave_needs_a_folder);
+  g_test_add_func("/window-tool/swatch-edge-follows-text", test_swatch_edge_follows_text);
+}
+
 int
 main(int   argc,
      char *argv[])
 {
-  g_autofree char *program = g_find_program_in_path("gtk4-broadwayd");
-  g_autofree char *folder = test_make_folder();
-  g_autofree char *config = NULL;
-  g_autoptr(GSubprocess) broadway = NULL;
-  int result;
-
-  g_assert_nonnull(folder);
-  config = g_build_filename(folder, "config", NULL);
-  //set before anything of GTK or GLib reads them. no portals, accessibility bus, settings or session from outside
-  g_setenv("XDG_RUNTIME_DIR", folder, TRUE);
-  g_setenv("XDG_CONFIG_HOME", config, TRUE);
-  g_setenv("XDG_DATA_HOME", folder, TRUE);
-  g_setenv("XDG_CACHE_HOME", folder, TRUE);
-  g_setenv("HOME", folder, TRUE);
-  g_setenv("GDK_BACKEND", "broadway", TRUE);
-  g_setenv("BROADWAY_DISPLAY", ":5", TRUE);
-  g_setenv("GDK_DEBUG", "no-portals", TRUE);
-  g_setenv("GTK_USE_PORTAL", "0", TRUE);
-  g_setenv("ADW_DISABLE_PORTAL", "1", TRUE);
-  g_setenv("GTK_A11Y", "none", TRUE);
-  g_setenv("GSETTINGS_BACKEND", "memory", TRUE);
-  g_setenv("DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-
-  g_test_init(&argc, &argv, NULL);
-  broadway = program != NULL ? test_start_broadway(program, folder) : NULL;
-  if (program == NULL) {
-    g_print("1..0 # SKIP gtk4-broadwayd isn't installed\n");
-    result = 77;
-  } else if (broadway == NULL || !gtk_init_check()) {
-    g_print("Bail out! %s didn't bring up a display with its sockets in %s\n", program, folder);
-    result = 1;
-  } else {
-    //Broadway warns about frame timings and the window about the session bus it has none of here
-    g_log_set_always_fatal(G_LOG_FATAL_MASK);
-    test_app = adw_application_new("dev.faetalize.waytator.test", G_APPLICATION_NON_UNIQUE);
-    g_application_set_resource_base_path(G_APPLICATION(test_app), "/dev/faetalize/waytator");
-    g_assert_true(g_application_register(G_APPLICATION(test_app), NULL, NULL));
-    g_test_add_func("/window-tool/tool-change-calls-off-the-stroke", test_tool_change_calls_off_the_stroke);
-    g_test_add_func("/window-tool/button-mid-stroke-finishes-brush", test_button_mid_stroke_finishes_brush);
-    g_test_add_func("/window-tool/button-mid-stroke-merges-blur", test_button_mid_stroke_merges_blur);
-    g_test_add_func("/window-tool/button-mid-stroke-asks-for-text", test_button_mid_stroke_asks_for_text);
-    g_test_add_func("/window-tool/finger-blur-called-off-leaves-no-step", test_finger_blur_called_off_leaves_no_step);
-    g_test_add_func("/window-tool/finger-select-back-leaves-no-step", test_finger_select_back_leaves_no_step);
-    g_test_add_func("/window-tool/pen-calls-off-select-drag-beside-image", test_pen_calls_off_select_drag_beside_image);
-    g_test_add_func("/window-tool/pen-leaves-mouse-select-drag", test_pen_leaves_mouse_select_drag);
-    g_test_add_func("/window-tool/second-finger-calls-off-select-drag-beside-image",
-                    test_second_finger_calls_off_select_drag_beside_image);
-    g_test_add_func("/window-tool/failed-overwrite-during-copy-stays-unsaved",
-                    test_failed_overwrite_during_copy_stays_unsaved);
-    g_test_add_func("/window-tool/color-applies-on-leaving", test_color_applies_on_leaving);
-    g_test_add_func("/window-tool/color-undo-resets", test_color_undo_resets);
-    g_test_add_func("/window-tool/color-applies-as-one-step", test_color_applies_as_one_step);
-    g_test_add_func("/window-tool/color-ruler-only-when-needed", test_color_ruler_only_when_needed);
-    g_test_add_func("/window-tool/color-effect-ruler-moves", test_color_effect_ruler_moves);
-    g_test_add_func("/window-tool/color-applies-before-flip", test_color_applies_before_flip);
-    g_test_add_func("/window-tool/color-compare-is-a-shortcut", test_color_compare_is_a_shortcut);
-    g_test_add_func("/window-tool/color-compare-shortcut-holds", test_color_compare_shortcut_holds);
-    g_test_add_func("/window-tool/color-compare-shifted-key", test_color_compare_shifted_key);
-    g_test_add_func("/window-tool/color-enter-not-in-dialog", test_color_enter_not_in_dialog);
-    g_test_add_func("/window-tool/palette-picks", test_palette_picks);
-    g_test_add_func("/window-tool/palette-change-and-pin", test_palette_change_and_pin);
-    g_test_add_func("/window-tool/palette-change-leaves-fixed-colors", test_palette_change_leaves_fixed_colors);
-    g_test_add_func("/window-tool/palette-picker-after-unpin", test_palette_picker_after_unpin);
-    g_test_add_func("/window-tool/palette-menu-outlives-rebuild", test_palette_menu_outlives_rebuild);
-    g_test_add_func("/window-tool/palette-shared", test_palette_shared);
-    g_test_add_func("/window-tool/palette-shared-from-last-tool", test_palette_shared_from_last_tool);
-    g_test_add_func("/window-tool/palette-fit", test_palette_fit);
-    g_test_add_func("/window-tool/palette-takes-over-primary", test_palette_takes_over_primary);
-    g_test_add_func("/window-tool/autosave-needs-a-folder", test_autosave_needs_a_folder);
-    g_test_add_func("/window-tool/swatch-edge-follows-text", test_swatch_edge_follows_text);
-    result = g_test_run();
-    g_clear_object(&test_app);
-  }
-
-  if (broadway != NULL) {
-    g_subprocess_force_exit(broadway);
-    g_subprocess_wait(broadway, NULL, NULL);
-  }
-  test_remove_tree(folder);
-
-  return result;
+  return window_test_main(argc, argv, test_add_all);
 }

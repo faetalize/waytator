@@ -52,6 +52,12 @@ guint waytator_window_count_with_progress(GtkApplication *app);
 void waytator_window_update_recording_all(GtkApplication *app);
 //shows or hides the banner that says a newer waytator was installed, and whether it offers a restart
 void waytator_window_update_out_of_date_all(GtkApplication *app);
+//asks before something is thrown away, Enter and Escape keep it. going ahead responds with WAYTATOR_RESPONSE_LEAVE
+#define WAYTATOR_RESPONSE_LEAVE "leave"
+AdwDialog *waytator_window_new_leave_dialog(const char *heading,
+                                            const char *body,
+                                            const char *keep,
+                                            const char *leave);
 void waytator_window_destroy_settled(GtkWindow *const *windows,
                                      guint             n_windows);
 gboolean waytator_window_shortcut_is_valid(const char *shortcut);

@@ -3414,6 +3414,7 @@ waytator_window_reset_save_button(WaytatorWindow *self)
   gtk_widget_set_sensitive(GTK_WIDGET(self->save_as_button), can_save);
   waytator_window_update_save_menu(self);
   waytator_window_update_save_actions(self, has_unsaved_changes, can_save);
+  waytator_window_update_trash_action(self);
 }
 
 static gboolean
@@ -3460,6 +3461,7 @@ waytator_window_begin_save_feedback(WaytatorWindow *self)
   gtk_stack_set_visible_child(self->save_icon_stack, GTK_WIDGET(self->save_working_icon));
   gtk_widget_action_set_enabled(GTK_WIDGET(self), "win.save", FALSE);
   gtk_widget_action_set_enabled(GTK_WIDGET(self), "win.save-copy", FALSE);
+  waytator_window_update_trash_action(self);
 }
 
 void
@@ -3488,6 +3490,21 @@ waytator_window_show_error(WaytatorWindow *self,
   g_autoptr(GtkAlertDialog) dialog = gtk_alert_dialog_new("%s", message);
 
   gtk_alert_dialog_show(dialog, GTK_WINDOW(self));
+}
+
+AdwDialog *
+waytator_window_new_leave_dialog(const char *heading,
+                                 const char *body,
+                                 const char *keep,
+                                 const char *leave)
+{
+  AdwDialog *dialog = adw_alert_dialog_new(heading, body);
+
+  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", keep, WAYTATOR_RESPONSE_LEAVE, leave, NULL);
+  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), WAYTATOR_RESPONSE_LEAVE, ADW_RESPONSE_DESTRUCTIVE);
+  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  return dialog;
 }
 
 static char *
@@ -3999,6 +4016,7 @@ waytator_window_save_export_ready(GObject      *source_object,
   //what was drawn while the file was written can be saved right away, not only once the tick is gone
   if (waytator_window_has_unsaved_changes(self))
     waytator_window_update_save_actions(self, TRUE, !self->capture_storing);
+  waytator_window_update_trash_action(self);
   waytator_window_finish_after_save(self);
   g_object_unref(self);
 }
@@ -5051,7 +5069,7 @@ waytator_window_capture_stored(GFile      *file,
 
 //a capture lands in the screenshot folder right away and saving afterwards updates that file, or with Save
 //automatically off the first save puts it there
-static void
+void
 waytator_window_store_capture(WaytatorWindow *self,
                               GdkTexture     *texture,
                               const char     *name)
@@ -5963,6 +5981,7 @@ waytator_window_bind_template_children(GtkWidgetClass *widget_class)
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, save_success_icon);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, copy_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, copy_keep_open_button);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, trash_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, app_menu_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, end_window_controls);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, copy_icon_stack);
@@ -6019,6 +6038,7 @@ waytator_window_install_actions(GtkWidgetClass *widget_class)
   waytator_window_install_canvas_actions(widget_class);
   waytator_window_install_color_actions(widget_class);
   waytator_window_install_palette_actions(widget_class);
+  waytator_window_install_trash_action(widget_class);
 }
 
 static void
@@ -6032,6 +6052,7 @@ waytator_window_init_state(WaytatorWindow *self)
     .zoom = WAYTATOR_ZOOM_FULL,
     .save = TRUE,
     .keep_open = TRUE,
+    .trash = TRUE,
   };
   self->chrome_widths_stale = TRUE;
   self->active_tool = WAYTATOR_TOOL_BRUSH;
@@ -6321,7 +6342,7 @@ waytator_window_restart_response(AdwAlertDialog *dialog,
 {
   (void) dialog;
 
-  if (g_strcmp0(response, "restart") == 0)
+  if (g_strcmp0(response, WAYTATOR_RESPONSE_LEAVE) == 0)
     waytator_window_restart(WAYTATOR_WINDOW(user_data));
 }
 
@@ -6347,14 +6368,7 @@ waytator_window_restart_clicked(AdwBanner *banner,
     return;
   }
 
-  dialog = adw_alert_dialog_new("This won't save your progress", NULL);
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
-                                 "cancel", "_Cancel",
-                                 "restart", "_Restart",
-                                 NULL);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "restart", ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  dialog = waytator_window_new_leave_dialog("This won't save your progress", NULL, "_Cancel", "_Restart");
   g_signal_connect(dialog, "response", G_CALLBACK(waytator_window_restart_response), self);
   adw_dialog_present(dialog, GTK_WIDGET(self));
 }
@@ -6430,7 +6444,7 @@ waytator_window_discard_response(AdwAlertDialog *dialog,
 
   (void) dialog;
 
-  if (g_strcmp0(response, "discard") != 0)
+  if (g_strcmp0(response, WAYTATOR_RESPONSE_LEAVE) != 0)
     return;
 
   self->close_confirmed = TRUE;
@@ -6449,14 +6463,7 @@ waytator_window_image_close_request(WaytatorWindow *self)
       || !waytator_save_close_question(waytator_window_has_unsaved_changes(self), &question))
     return FALSE;
 
-  dialog = adw_alert_dialog_new(question.heading, question.body);
-  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
-                                 "cancel", question.keep,
-                                 "discard", question.leave,
-                                 NULL);
-  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "discard", ADW_RESPONSE_DESTRUCTIVE);
-  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
-  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  dialog = waytator_window_new_leave_dialog(question.heading, question.body, question.keep, question.leave);
   g_signal_connect(dialog, "response", G_CALLBACK(waytator_window_discard_response), self);
   adw_dialog_present(dialog, GTK_WIDGET(self));
   return TRUE;
