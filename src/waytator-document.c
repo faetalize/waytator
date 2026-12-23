@@ -4,13 +4,13 @@
 
 #define WAYTATOR_HISTORY_LIMIT 50
 
-typedef struct {
+struct _WaytatorDocumentSnapshot {
   GBytes *image_pixels;
   int image_width;
   int image_height;
   gsize image_stride;
   GPtrArray *strokes;
-} WaytatorDocumentSnapshot;
+};
 
 struct _WaytatorDocument {
   GPtrArray *strokes;
@@ -19,12 +19,13 @@ struct _WaytatorDocument {
   int image_height;
   gsize image_stride;
   WaytatorDocumentSnapshot *saved_state;
-  //what the running save is writing, it only becomes saved_state once the file is written
-  WaytatorDocumentSnapshot *saving_state;
   //what the last copy put on the clipboard, NULL before the first one
   WaytatorDocumentSnapshot *copied_state;
   GQueue *undo_history;
   GQueue *redo_history;
+  //what the newest undo step made impossible to redo, put back if that step is discarded. empty once anything else
+  //has happened to the history
+  GQueue *replaced_redo_history;
 };
 
 static GPtrArray *
@@ -188,6 +189,21 @@ waytator_document_apply_snapshot(WaytatorDocument         *document,
 }
 
 static void
+waytator_document_drop_history(GQueue *history)
+{
+  g_queue_clear_full(history, (GDestroyNotify) waytator_document_snapshot_free);
+}
+
+static void
+waytator_document_swap_replaced_redo(WaytatorDocument *document)
+{
+  GQueue *redo_history = document->redo_history;
+
+  document->redo_history = document->replaced_redo_history;
+  document->replaced_redo_history = redo_history;
+}
+
+static void
 waytator_document_trim_history(GQueue *history)
 {
   while (g_queue_get_length(history) > WAYTATOR_HISTORY_LIMIT) {
@@ -205,6 +221,7 @@ waytator_document_new(void)
   document->strokes = g_ptr_array_new_with_free_func((GDestroyNotify) waytator_stroke_free);
   document->undo_history = g_queue_new();
   document->redo_history = g_queue_new();
+  document->replaced_redo_history = g_queue_new();
   return document;
 }
 
@@ -218,10 +235,10 @@ waytator_document_free(WaytatorDocument *document)
   g_clear_pointer(&document->image_pixels, g_bytes_unref);
   g_clear_pointer(&document->strokes, g_ptr_array_unref);
   waytator_document_snapshot_free(document->saved_state);
-  waytator_document_snapshot_free(document->saving_state);
   waytator_document_snapshot_free(document->copied_state);
   g_clear_pointer(&document->undo_history, g_queue_free);
   g_clear_pointer(&document->redo_history, g_queue_free);
+  g_clear_pointer(&document->replaced_redo_history, g_queue_free);
   g_free(document);
 }
 
@@ -312,27 +329,24 @@ waytator_document_mark_saved(WaytatorDocument *document)
   document->saved_state = waytator_document_snapshot_from_document(document);
 }
 
-//taken when the save starts, since the document can still be drawn on while the file is written
-void
+WaytatorDocumentSnapshot *
 waytator_document_begin_save(WaytatorDocument *document)
 {
-  waytator_document_snapshot_free(document->saving_state);
-  document->saving_state = waytator_document_snapshot_from_document(document);
+  return waytator_document_snapshot_from_document(document);
 }
 
 void
-waytator_document_finish_save(WaytatorDocument *document,
-                              gboolean          saved)
+waytator_document_finish_save(WaytatorDocument         *document,
+                              WaytatorDocumentSnapshot *written,
+                              gboolean                  saved)
 {
-  WaytatorDocumentSnapshot *saving_state = g_steal_pointer(&document->saving_state);
-
-  if (!saved || saving_state == NULL) {
-    waytator_document_snapshot_free(saving_state);
+  if (!saved) {
+    waytator_document_snapshot_free(written);
     return;
   }
 
   waytator_document_snapshot_free(document->saved_state);
-  document->saved_state = saving_state;
+  document->saved_state = written;
 }
 
 gboolean
@@ -363,7 +377,8 @@ waytator_document_record_undo_step(WaytatorDocument *document)
 {
   g_queue_push_tail(document->undo_history, waytator_document_snapshot_from_document(document));
   waytator_document_trim_history(document->undo_history);
-  g_queue_clear_full(document->redo_history, (GDestroyNotify) waytator_document_snapshot_free);
+  waytator_document_drop_history(document->replaced_redo_history);
+  waytator_document_swap_replaced_redo(document);
 }
 
 GPtrArray *
@@ -376,6 +391,8 @@ waytator_document_discard_undo_step(WaytatorDocument *document)
 
   snapshot = g_queue_pop_tail(document->undo_history);
   waytator_document_apply_snapshot(document, snapshot);
+  if (!g_queue_is_empty(document->replaced_redo_history))
+    waytator_document_swap_replaced_redo(document);
   return document->strokes;
 }
 
@@ -387,6 +404,7 @@ waytator_document_undo(WaytatorDocument *document)
   if (g_queue_is_empty(document->undo_history))
     return NULL;
 
+  waytator_document_drop_history(document->replaced_redo_history);
   g_queue_push_tail(document->redo_history, waytator_document_snapshot_from_document(document));
   waytator_document_trim_history(document->redo_history);
   snapshot = g_queue_pop_tail(document->undo_history);
@@ -402,6 +420,7 @@ waytator_document_redo(WaytatorDocument *document)
   if (g_queue_is_empty(document->redo_history))
     return NULL;
 
+  waytator_document_drop_history(document->replaced_redo_history);
   g_queue_push_tail(document->undo_history, waytator_document_snapshot_from_document(document));
   waytator_document_trim_history(document->undo_history);
   snapshot = g_queue_pop_tail(document->redo_history);
@@ -412,11 +431,9 @@ waytator_document_redo(WaytatorDocument *document)
 void
 waytator_document_clear_history(WaytatorDocument *document)
 {
-  if (document->undo_history != NULL)
-    g_queue_clear_full(document->undo_history, (GDestroyNotify) waytator_document_snapshot_free);
-
-  if (document->redo_history != NULL)
-    g_queue_clear_full(document->redo_history, (GDestroyNotify) waytator_document_snapshot_free);
+  waytator_document_drop_history(document->undo_history);
+  waytator_document_drop_history(document->redo_history);
+  waytator_document_drop_history(document->replaced_redo_history);
 }
 
 void

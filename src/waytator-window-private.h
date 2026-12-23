@@ -425,6 +425,8 @@ void waytator_window_show_error(WaytatorWindow *self,
 gboolean waytator_window_error_is_user_dismissed(const GError *error);
 void waytator_window_begin_save_feedback(WaytatorWindow *self);
 void waytator_window_finish_save_feedback(WaytatorWindow *self);
+gboolean waytator_window_save_to_file(WaytatorWindow *self,
+                                      GFile          *file);
 
 void waytator_window_setup_video(WaytatorWindow *self);
 gboolean waytator_window_is_video(WaytatorWindow *self);
@@ -598,6 +600,10 @@ void waytator_window_install_canvas_actions(GtkWidgetClass *widget_class);
 void waytator_window_setup_controllers(WaytatorWindow *self);
 void waytator_window_setup_signals(WaytatorWindow *self);
 gboolean waytator_window_event_is_touch(GtkEventController *controller);
+gboolean waytator_window_canvas_touch_begin(WaytatorWindow *self,
+                                            gconstpointer   sequence,
+                                            gint64          now);
+void waytator_window_call_off_touches(WaytatorWindow *self);
 //calls off a drag that is under way the way Escape does, TRUE when there was one
 gboolean waytator_window_cancel_current_interaction(WaytatorWindow *self);
 gboolean waytator_window_snap_modifier_active(GtkGestureDrag *gesture,

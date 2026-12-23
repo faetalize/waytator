@@ -319,10 +319,11 @@ waytator_window_touch_event(GtkEventControllerLegacy *controller,
 
 //the pen has come near: whatever a touch had under way stops and leaves nothing behind. the touches go on to their
 //end, with every gesture turned away from them
-static void
+void
 waytator_window_call_off_touches(WaytatorWindow *self)
 {
-  if (g_hash_table_size(self->active_touch_sequences) == 0)
+  //touches beside the image count too, a pan or a drag of the select tool can begin there
+  if (waytator_palm_rejection_touches_down(&self->palm_rejection) == 0)
     return;
 
   waytator_window_cancel_current_interaction(self);
@@ -356,6 +357,25 @@ waytator_window_touch_on_selection_actions(WaytatorWindow *self,
       && waytator_window_selection_actions_at(self, in_view.x, in_view.y);
 }
 
+//a touch landing anywhere on the canvas view, TRUE when it is to be ignored
+gboolean
+waytator_window_canvas_touch_begin(WaytatorWindow *self,
+                                   gconstpointer   sequence,
+                                   gint64          now)
+{
+  if (waytator_palm_rejection_touch_begin(&self->palm_rejection, sequence, now))
+    return TRUE;
+
+  //a second finger ends a drag of the select tool wherever on the view either of them is, as such a drag can begin
+  //beside the image. the other tools only draw on the image, and the fingers on it are counted there: a thumb
+  //holding a tablet by its edge must not cost a stroke
+  if (self->select_original != NULL && waytator_palm_rejection_touches_down(&self->palm_rejection) >= 2) {
+    waytator_window_cancel_current_interaction(self);
+    waytator_window_cancel_touch_tool_gestures(self);
+  }
+  return FALSE;
+}
+
 //ahead of everything on the canvas view, image and the space around it, so an ignored touch reaches none of it.
 //the toolbars aren't inside it, and the selection's buttons, which are, are let through: both keep taking taps
 static gboolean
@@ -380,7 +400,7 @@ waytator_window_palm_rejection_touch(GtkEventControllerLegacy *controller,
       waytator_palm_rejection_touch_event(&self->palm_rejection, sequence, TRUE);
       return FALSE;
     }
-    ignored = waytator_palm_rejection_touch_begin(&self->palm_rejection, sequence, g_get_monotonic_time());
+    ignored = waytator_window_canvas_touch_begin(self, sequence, g_get_monotonic_time());
     break;
   case GDK_TOUCH_UPDATE:
     ignored = waytator_palm_rejection_touch_event(&self->palm_rejection, sequence, FALSE);
@@ -1193,9 +1213,11 @@ waytator_window_pan_end(GtkGestureDrag *gesture,
   (void) offset_x;
   (void) offset_y;
 
-  if (self->active_tool == WAYTATOR_TOOL_PAN)
-    self->drawing = FALSE;
+  //nothing claims a finger, so its end comes by here with every tool. what it did is that tool's own to wrap up
+  if (self->active_tool != WAYTATOR_TOOL_PAN)
+    return;
 
+  self->drawing = FALSE;
   self->interaction_has_undo_step = FALSE;
 }
 
@@ -1547,16 +1569,23 @@ waytator_window_draw_end(GtkGestureDrag *gesture,
     goto done;
   }
 
-  if (!gtk_gesture_drag_get_start_point(gesture, &start_x, &start_y))
-    goto done;
-
-  if (!waytator_window_get_image_point(self,
-                                       start_x + offset_x,
-                                       start_y + offset_y,
-                                       TRUE,
-                                       &image_x,
-                                       &image_y))
-    goto done;
+  if (gtk_gesture_drag_get_start_point(gesture, &start_x, &start_y)) {
+    if (!waytator_window_get_image_point(self,
+                                         start_x + offset_x,
+                                         start_y + offset_y,
+                                         TRUE,
+                                         &image_x,
+                                         &image_y))
+      goto done;
+  } else {
+    //GTK drops the drag when another button is pressed, a pen's barrel button too, and has taken its point away by
+    //now. the stroke ends where it last got to, like any other. a finger that drew nothing yet has none to end, and
+    //a canvas going away has nowhere to ask about a blur or a text
+    if (self->current_stroke == NULL || !gtk_widget_get_mapped(GTK_WIDGET(self->drawing_area)))
+      goto done;
+    image_x = self->last_draw_x;
+    image_y = self->last_draw_y;
+  }
 
   if (self->current_stroke == NULL)
     waytator_window_begin_draw_stroke(self);

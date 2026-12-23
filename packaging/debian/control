@@ -29,6 +29,8 @@ Build-Depends:
  libpipewire-0.3-dev,
  librubberband-dev (>= 3.0),
  dbus <!nocheck>,
+#gtk4-broadwayd, the display the window tests run on. they skip without it
+ libgtk-4-bin <!nocheck>,
 Standards-Version: 4.7.2
 Homepage: https://github.com/faetalize/waytator
 Rules-Requires-Root: no

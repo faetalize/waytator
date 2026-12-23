@@ -3382,6 +3382,18 @@ waytator_window_update_save_menu(WaytatorWindow *self)
   }
 }
 
+//only one save runs at a time: two writing the same file could finish in either order, and the older would win
+static void
+waytator_window_update_save_actions(WaytatorWindow *self,
+                                    gboolean        has_unsaved_changes,
+                                    gboolean        can_save)
+{
+  gtk_widget_action_set_enabled(GTK_WIDGET(self),
+                                "win.save",
+                                !self->save_in_progress && has_unsaved_changes && self->current_file != NULL);
+  gtk_widget_action_set_enabled(GTK_WIDGET(self), "win.save-copy", !self->save_in_progress && can_save);
+}
+
 void
 waytator_window_reset_save_button(WaytatorWindow *self)
 {
@@ -3401,8 +3413,7 @@ waytator_window_reset_save_button(WaytatorWindow *self)
   gtk_widget_set_sensitive(GTK_WIDGET(self->save_button), can_save);
   gtk_widget_set_sensitive(GTK_WIDGET(self->save_as_button), can_save);
   waytator_window_update_save_menu(self);
-  gtk_widget_action_set_enabled(GTK_WIDGET(self), "win.save", has_unsaved_changes && self->current_file != NULL);
-  gtk_widget_action_set_enabled(GTK_WIDGET(self), "win.save-copy", can_save);
+  waytator_window_update_save_actions(self, has_unsaved_changes, can_save);
 }
 
 static gboolean
@@ -3935,12 +3946,19 @@ waytator_window_adopt_saved_file(WaytatorWindow *self)
   waytator_window_sync_state(self);
 }
 
+typedef struct {
+  WaytatorWindow *window;
+  //what goes into the document's own file, NULL for a copy written to another one
+  WaytatorDocumentSnapshot *written;
+} WaytatorWindowSave;
+
 static void
 waytator_window_save_export_ready(GObject      *source_object,
                                   GAsyncResult *result,
                                   gpointer      user_data)
 {
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+  g_autofree WaytatorWindowSave *save = user_data;
+  WaytatorWindow *self = save->window;
   g_autoptr(GError) error = NULL;
 
   (void) source_object;
@@ -3957,7 +3975,8 @@ waytator_window_save_export_ready(GObject      *source_object,
     self->save_feedback_timeout_id = 0;
     self->after_save = WAYTATOR_AFTER_SAVE_NONE;
     g_clear_pointer(&self->saved_path, g_free);
-    waytator_document_finish_save(self->document, FALSE);
+    if (save->written != NULL)
+      waytator_document_finish_save(self->document, save->written, FALSE);
     //an empty file waytator made to hold the name, not one that was there before
     if (self->adopt_file_reserved)
       g_file_delete(self->adopt_file, NULL, NULL);
@@ -3971,22 +3990,42 @@ waytator_window_save_export_ready(GObject      *source_object,
     return;
   }
 
-  waytator_document_finish_save(self->document, TRUE);
+  if (save->written != NULL)
+    waytator_document_finish_save(self->document, save->written, TRUE);
   self->never_saved = FALSE;
   //the tick goes up first, so taking on the new file does not put the plain icon back in between
   waytator_window_finish_save_feedback(self);
   waytator_window_adopt_saved_file(self);
+  //what was drawn while the file was written can be saved right away, not only once the tick is gone
+  if (waytator_window_has_unsaved_changes(self))
+    waytator_window_update_save_actions(self, TRUE, !self->capture_storing);
   waytator_window_finish_after_save(self);
   g_object_unref(self);
 }
 
+//starts writing request, which it takes over
+static void
+waytator_window_start_save(WaytatorWindow           *self,
+                           WaytatorExportRequest    *request,
+                           WaytatorDocumentSnapshot *written)
+{
+  WaytatorWindowSave *save = g_new0(WaytatorWindowSave, 1);
+  g_autoptr(GTask) task = NULL;
+
+  save->window = g_object_ref(self);
+  save->written = written;
+  waytator_window_begin_save_feedback(self);
+  task = g_task_new(self, NULL, waytator_window_save_export_ready, save);
+  g_task_set_task_data(task, request, (GDestroyNotify) waytator_export_request_free);
+  g_task_run_in_thread(task, waytator_export_run_task);
+}
+
 //where every save that is not an overwrite ends up, a first save also makes the file the one being edited
-static gboolean
+gboolean
 waytator_window_save_to_file(WaytatorWindow *self,
                              GFile          *file)
 {
   g_autoptr(GError) error = NULL;
-  g_autoptr(GTask) task = NULL;
   WaytatorExportRequest *request;
 
   //what is written is what is shown, the Color tool's sliders included
@@ -4014,12 +4053,11 @@ waytator_window_save_to_file(WaytatorWindow *self,
     self->adopt_file = g_object_ref(file);
 
   waytator_window_set_saved_path(self, file);
-  if (waytator_save_target_is_document(self->current_file, file))
-    waytator_document_begin_save(self->document);
-  waytator_window_begin_save_feedback(self);
-  task = g_task_new(self, NULL, waytator_window_save_export_ready, g_object_ref(self));
-  g_task_set_task_data(task, request, (GDestroyNotify) waytator_export_request_free);
-  g_task_run_in_thread(task, waytator_export_run_task);
+  waytator_window_start_save(self,
+                             request,
+                             waytator_save_target_is_document(self->current_file, file)
+                               ? waytator_document_begin_save(self->document)
+                               : NULL);
   return TRUE;
 }
 
@@ -4050,7 +4088,6 @@ static gboolean
 waytator_window_save_overwrite(WaytatorWindow *self)
 {
   g_autoptr(GError) error = NULL;
-  g_autoptr(GTask) task = NULL;
   WaytatorExportRequest *request;
 
   if (self->current_file == NULL)
@@ -4075,11 +4112,7 @@ waytator_window_save_overwrite(WaytatorWindow *self)
   }
 
   waytator_window_set_saved_path(self, self->current_file);
-  waytator_document_begin_save(self->document);
-  waytator_window_begin_save_feedback(self);
-  task = g_task_new(self, NULL, waytator_window_save_export_ready, g_object_ref(self));
-  g_task_set_task_data(task, request, (GDestroyNotify) waytator_export_request_free);
-  g_task_run_in_thread(task, waytator_export_run_task);
+  waytator_window_start_save(self, request, waytator_document_begin_save(self->document));
   return TRUE;
 }
 
@@ -4092,6 +4125,9 @@ waytator_window_save_overwrite_action(GtkWidget  *widget,
 
   (void) action_name;
   (void) parameter;
+
+  if (self->save_in_progress)
+    return;
 
   self->after_save = WAYTATOR_AFTER_SAVE_NONE;
   waytator_window_save_overwrite(self);
@@ -4206,7 +4242,7 @@ waytator_window_save_copy_action(GtkWidget  *widget,
   (void) action_name;
   (void) parameter;
 
-  if (self->capture_storing)
+  if (self->capture_storing || self->save_in_progress)
     return;
 
   self->after_save = WAYTATOR_AFTER_SAVE_NONE;

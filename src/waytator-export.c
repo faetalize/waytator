@@ -286,7 +286,7 @@ waytator_export_run_task(GTask        *task,
     waytator_export_options(request->copy_format, option_keys, option_values);
     encoded_pixbuf = waytator_export_prepare_pixbuf_for_format(pixbuf, request->copy_format);
     if (encoded_pixbuf == NULL) {
-      g_free(result);
+      waytator_copy_result_free(result);
       g_task_return_new_error(task,
                               G_IO_ERROR,
                               G_IO_ERROR_FAILED,
@@ -301,7 +301,7 @@ waytator_export_run_task(GTask        *task,
                                     option_keys,
                                     option_values,
                                     &error)) {
-      g_free(result);
+      waytator_copy_result_free(result);
       g_task_return_error(task, g_steal_pointer(&error));
       return;
     }

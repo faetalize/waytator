@@ -173,6 +173,29 @@ test_off_changes_nothing(Fixture      *fixture,
 }
 
 static void
+test_only_touches_let_through_are_down(Fixture      *fixture,
+                                       gconstpointer data)
+{
+  (void) data;
+
+  g_assert_false(begins_ignored(fixture, 1, START));
+  g_assert_false(begins_ignored(fixture, 2, START));
+  g_assert_cmpuint(waytator_palm_rejection_touches_down(&fixture->palm), ==, 2);
+  waytator_palm_rejection_touch_event(&fixture->palm, GINT_TO_POINTER(1), FALSE);
+  g_assert_cmpuint(waytator_palm_rejection_touches_down(&fixture->palm), ==, 2);
+
+  //a palm landing with the pen isn't one, and the finger from before the pen is until it lifts
+  waytator_palm_rejection_pen_in(&fixture->palm, START + 10 * MS);
+  g_assert_true(begins_ignored(fixture, 3, START + 20 * MS));
+  g_assert_cmpuint(waytator_palm_rejection_touches_down(&fixture->palm), ==, 2);
+  waytator_palm_rejection_touch_event(&fixture->palm, GINT_TO_POINTER(1), TRUE);
+  waytator_palm_rejection_touch_event(&fixture->palm, GINT_TO_POINTER(3), TRUE);
+  g_assert_cmpuint(waytator_palm_rejection_touches_down(&fixture->palm), ==, 1);
+  waytator_palm_rejection_touch_event(&fixture->palm, GINT_TO_POINTER(2), TRUE);
+  g_assert_cmpuint(waytator_palm_rejection_touches_down(&fixture->palm), ==, 0);
+}
+
+static void
 test_switched_off_with_a_palm_down(Fixture      *fixture,
                                    gconstpointer data)
 {
@@ -254,6 +277,7 @@ main(int    argc,
   ADD("flicker", test_flicker_keeps_touch_ignored);
   ADD("off", test_off_changes_nothing);
   ADD("switched-off", test_switched_off_with_a_palm_down);
+  ADD("touches-down", test_only_touches_let_through_are_down);
   ADD("settings-round-trip", test_settings_round_trip);
   ADD("settings-range", test_settings_default_and_out_of_range);
 
