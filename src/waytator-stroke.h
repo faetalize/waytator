@@ -37,6 +37,8 @@ gboolean waytator_stroke_get_bounds(WaytatorStroke *stroke,
                                     double         *top,
                                     double         *right,
                                     double         *bottom);
+//how far an arrow's barbs reach back from its tip, 30 degrees either side of the shaft
+double waytator_arrowhead_length(WaytatorStroke *stroke);
 //the point a stroke turns about: where a text starts, so that changing the text leaves it in place, and the middle
 //of the bounds of everything else
 void waytator_stroke_get_pivot(WaytatorStroke *stroke,

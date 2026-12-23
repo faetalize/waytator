@@ -220,7 +220,9 @@ waytator_transform_stroke_is_on_image(WaytatorStroke *stroke,
                                       int             height)
 {
   //an outline and an arrowhead reach past the two points of their shape
-  const double reach = waytator_tool_is_shape(stroke->tool) ? MAX(stroke->width * 1.5, 6.0) : 0.0;
+  const double reach = stroke->tool == WAYTATOR_TOOL_ARROW ? waytator_arrowhead_length(stroke) + stroke->width / 2.0
+                     : waytator_tool_is_shape(stroke->tool) ? MAX(stroke->width * 1.5, 6.0)
+                     : 0.0;
   double bounds_left;
   double bounds_top;
   double bounds_right;
