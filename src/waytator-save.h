@@ -20,6 +20,18 @@ WaytatorFirstSave waytator_save_first_destination(gboolean has_target,
                                                   gboolean from_capture,
                                                   gboolean has_screenshot_folder);
 
+//what follows a capture taken without a window, once it has been saved and copied as far as that worked
+typedef enum {
+  WAYTATOR_AFTER_CAPTURE_DONE,
+  WAYTATOR_AFTER_CAPTURE_NOTIFY,
+  WAYTATOR_AFTER_CAPTURE_EDIT,
+} WaytatorAfterCapture;
+
+WaytatorAfterCapture waytator_save_after_capture(gboolean saved,
+                                                 gboolean copied,
+                                                 gboolean save_failed,
+                                                 gboolean notify);
+
 //the Save menu's entry for a place Save goes to without asking
 char *waytator_save_menu_label(const char *destination);
 

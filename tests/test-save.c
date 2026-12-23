@@ -55,6 +55,25 @@ test_first_save_capture(void)
   g_assert_cmpint(waytator_save_first_destination(FALSE, TRUE, FALSE), ==, WAYTATOR_FIRST_SAVE_DIALOG);
 }
 
+//a capture that was neither saved nor copied exists nowhere else, as when only the clipboard was to have it and
+//wl-copy failed, so it goes to the editor
+static void
+test_capture_that_went_nowhere_is_edited(void)
+{
+  g_assert_cmpint(waytator_save_after_capture(FALSE, FALSE, FALSE, FALSE), ==, WAYTATOR_AFTER_CAPTURE_EDIT);
+}
+
+//one that is somewhere needs nothing more, unless it was to be announced or the folder didn't take it
+static void
+test_capture_that_was_kept(void)
+{
+  g_assert_cmpint(waytator_save_after_capture(TRUE, FALSE, FALSE, FALSE), ==, WAYTATOR_AFTER_CAPTURE_DONE);
+  g_assert_cmpint(waytator_save_after_capture(FALSE, TRUE, FALSE, FALSE), ==, WAYTATOR_AFTER_CAPTURE_DONE);
+  g_assert_cmpint(waytator_save_after_capture(TRUE, TRUE, FALSE, TRUE), ==, WAYTATOR_AFTER_CAPTURE_NOTIFY);
+  g_assert_cmpint(waytator_save_after_capture(FALSE, TRUE, TRUE, FALSE), ==, WAYTATOR_AFTER_CAPTURE_NOTIFY);
+  g_assert_cmpint(waytator_save_after_capture(FALSE, FALSE, FALSE, TRUE), ==, WAYTATOR_AFTER_CAPTURE_NOTIFY);
+}
+
 //a menu takes _ for the key that picks an entry, so a path's own underscores are doubled to show as they are
 static void
 test_menu_label_keeps_underscores(void)
@@ -103,6 +122,8 @@ main(int   argc,
   g_test_add_func("/save/first-save-target", test_first_save_target);
   g_test_add_func("/save/first-save-piped-asks", test_first_save_piped_asks);
   g_test_add_func("/save/first-save-capture", test_first_save_capture);
+  g_test_add_func("/save/capture-that-went-nowhere-is-edited", test_capture_that_went_nowhere_is_edited);
+  g_test_add_func("/save/capture-that-was-kept", test_capture_that_was_kept);
   g_test_add_func("/save/menu-label-keeps-underscores", test_menu_label_keeps_underscores);
   g_test_add_func("/save/close-asks-about-edits", test_close_asks_about_edits);
   g_test_add_func("/save/quit-asks-about-anything-to-lose", test_quit_asks_about_anything_to_lose);

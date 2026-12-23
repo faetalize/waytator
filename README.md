@@ -254,6 +254,8 @@ Files are named like `Screenshot from 2026-11-27 14-05-09.png`. Preferences → 
 
 To prevent the editor from spawning after every screenshot, turn off Open in the editor in Preferences → Screenshots. `--notify` still lets you choose each time.
 
+To only save the screenshots you choose to keep, turn off Save automatically in Preferences → Screenshots. Save in the editor then puts them in your screenshot folder.
+
 A few more options:
 
 ```bash

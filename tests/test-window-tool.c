@@ -9,6 +9,7 @@
 #include <sys/prctl.h>
 #include <sys/un.h>
 
+#include "waytator-capture.h"
 #include "waytator-color-widgets.h"
 #include "waytator-last-tool.h"
 #include "waytator-stroke.h"
@@ -755,6 +756,57 @@ test_remove_tree(const char *path)
   g_rmdir(path);
 }
 
+//the row of Preferences with this title, NULL when there is none under widget
+static GtkWidget *
+test_find_row(GtkWidget  *widget,
+              const char *title)
+{
+  if (ADW_IS_PREFERENCES_ROW(widget)
+      && g_strcmp0(adw_preferences_row_get_title(ADW_PREFERENCES_ROW(widget)), title) == 0)
+    return widget;
+
+  for (GtkWidget *child = gtk_widget_get_first_child(widget); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+    GtkWidget *row = test_find_row(child, title);
+
+    if (row != NULL)
+      return row;
+  }
+  return NULL;
+}
+
+//with no screenshot folder there is nowhere to save to on its own, so the switch for it can't be used
+static void
+test_autosave_needs_a_folder(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  AdwDialog *dialog;
+  GtkWidget *folder_row;
+  GtkWidget *autosave_row;
+
+  if (waytator_capture_uses_gnome_ui()) {
+    g_test_skip("GNOME's screenshot tool does the saving here");
+    gtk_window_destroy(GTK_WINDOW(window));
+    return;
+  }
+
+  g_free(window->settings.screenshot_save_dir);
+  window->settings.screenshot_save_dir = g_strdup("/tmp/waytator-test-screenshots");
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.preferences", NULL);
+  dialog = adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(window));
+  g_assert_nonnull(dialog);
+  folder_row = test_find_row(GTK_WIDGET(dialog), "Save folder");
+  autosave_row = test_find_row(GTK_WIDGET(dialog), "Save automatically");
+  g_assert_nonnull(folder_row);
+  g_assert_nonnull(autosave_row);
+  g_assert_true(gtk_widget_get_sensitive(autosave_row));
+  g_assert_true(adw_switch_row_get_active(ADW_SWITCH_ROW(autosave_row)));
+
+  g_signal_emit_by_name(g_object_get_data(G_OBJECT(folder_row), "clear-button"), "clicked");
+  g_assert_false(gtk_widget_get_sensitive(autosave_row));
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 //a pinned color's dot is edged in the color of the text around it, so a white one still shows on the light
 //Preferences page as a black one does on the dark toolbar
 static void
@@ -872,6 +924,7 @@ main(int   argc,
     g_test_add_func("/window-tool/palette-shared-from-last-tool", test_palette_shared_from_last_tool);
     g_test_add_func("/window-tool/palette-fit", test_palette_fit);
     g_test_add_func("/window-tool/palette-takes-over-primary", test_palette_takes_over_primary);
+    g_test_add_func("/window-tool/autosave-needs-a-folder", test_autosave_needs_a_folder);
     g_test_add_func("/window-tool/swatch-edge-follows-text", test_swatch_edge_follows_text);
     result = g_test_run();
     g_clear_object(&test_app);

@@ -6,6 +6,7 @@
 #include "waytator-instance.h"
 #include "waytator-notification.h"
 #include "waytator-file-name.h"
+#include "waytator-save.h"
 #include "waytator-settings.h"
 #include "waytator-window.h"
 
@@ -380,7 +381,8 @@ waytator_screenshot_store(GdkTexture                  *texture,
 
   store->texture = g_object_ref(texture);
   store->name = g_strdup(name);
-  store->save_dir = g_strdup(settings->screenshot_save_dir);
+  //with Save automatically off nothing is written, the first save in the editor puts it in the folder
+  store->save_dir = g_strdup(waytator_settings_screenshot_autosaves(settings) ? settings->screenshot_save_dir : "");
   store->copy = settings->screenshot_copy;
   store->done = done;
   store->user_data = user_data;
@@ -542,12 +544,18 @@ waytator_screenshot_notify_stored(GFile      *file,
   shot->file = file != NULL ? g_object_ref(file) : NULL;
   shot->save_error = g_strdup(save_error);
   shot->copied = copied;
-  if (!shot->notify && save_error == NULL) {
-    waytator_screenshot_free(shot);
-    return;
-  }
 
-  waytator_screenshot_notify(shot);
+  switch (waytator_save_after_capture(file != NULL, copied, save_error != NULL, shot->notify)) {
+  case WAYTATOR_AFTER_CAPTURE_NOTIFY:
+    waytator_screenshot_notify(shot);
+    return;
+  case WAYTATOR_AFTER_CAPTURE_EDIT:
+    waytator_screenshot_edit(shot);
+    break;
+  case WAYTATOR_AFTER_CAPTURE_DONE:
+    break;
+  }
+  waytator_screenshot_free(shot);
 }
 
 static void
@@ -560,7 +568,7 @@ waytator_screenshot_captured(WaytatorScreenshot *shot,
   shot->name = waytator_screenshot_make_name(&shot->settings);
 
   //neither saved nor copied, the editor is the only place it would end up without a notification
-  if (*shot->settings.screenshot_save_dir == '\0' && !shot->settings.screenshot_copy) {
+  if (!waytator_settings_screenshot_autosaves(&shot->settings) && !shot->settings.screenshot_copy) {
     if (shot->notify) {
       waytator_screenshot_notify(shot);
     } else {

@@ -1664,11 +1664,14 @@ waytator_window_update_screenshot_folder_row(WaytatorWindow *self,
                                              AdwActionRow   *row)
 {
   GtkWidget *clear_button = g_object_get_data(G_OBJECT(row), "clear-button");
+  GtkWidget *autosave_row = g_object_get_data(G_OBJECT(row), "autosave-row");
   const gboolean is_set = *self->settings.screenshot_save_dir != '\0';
   g_autofree char *folder = is_set ? waytator_screenshot_display_path(self->settings.screenshot_save_dir) : NULL;
 
   adw_action_row_set_subtitle(row, is_set ? folder : "Not set, saving asks where to put each screenshot");
   gtk_widget_set_visible(clear_button, is_set);
+  //with no folder there is nowhere to save to on its own
+  gtk_widget_set_sensitive(autosave_row, is_set && !waytator_capture_uses_gnome_ui());
 }
 
 static void
@@ -1725,6 +1728,17 @@ waytator_window_screenshot_folder_clear_clicked(GtkButton    *button,
   self->settings.screenshot_save_dir = g_strdup("");
   waytator_window_save_preferences(self);
   waytator_window_update_screenshot_folder_row(self, row);
+}
+
+static void
+waytator_window_screenshot_autosave_changed(AdwSwitchRow   *row,
+                                            GParamSpec     *pspec,
+                                            WaytatorWindow *self)
+{
+  (void) pspec;
+
+  self->settings.screenshot_autosave = adw_switch_row_get_active(row);
+  waytator_window_save_preferences(self);
 }
 
 static void
@@ -2220,6 +2234,7 @@ waytator_window_new_screenshots_page(WaytatorWindow *self)
   AdwPreferencesGroup *while_group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
   AdwPreferencesGroup *after_group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
   AdwActionRow *folder_row = ADW_ACTION_ROW(adw_action_row_new());
+  AdwSwitchRow *autosave_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwSwitchRow *copy_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwSwitchRow *editor_row = ADW_SWITCH_ROW(adw_switch_row_new());
   AdwSwitchRow *hide_row = ADW_SWITCH_ROW(adw_switch_row_new());
@@ -2259,9 +2274,15 @@ waytator_window_new_screenshots_page(WaytatorWindow *self)
   adw_action_row_add_suffix(folder_row, clear_button);
   g_object_set_data(G_OBJECT(folder_row), "window", self);
   g_object_set_data(G_OBJECT(folder_row), "clear-button", clear_button);
+  g_object_set_data(G_OBJECT(folder_row), "autosave-row", autosave_row);
   waytator_window_update_screenshot_folder_row(self, folder_row);
   g_signal_connect(choose_button, "clicked", G_CALLBACK(waytator_window_screenshot_folder_choose_clicked), folder_row);
   g_signal_connect(clear_button, "clicked", G_CALLBACK(waytator_window_screenshot_folder_clear_clicked), folder_row);
+
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(autosave_row), "Save automatically");
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(autosave_row), "When off, screenshots are only saved when you press Save in the editor");
+  adw_switch_row_set_active(autosave_row, self->settings.screenshot_autosave);
+  g_signal_connect(autosave_row, "notify::active", G_CALLBACK(waytator_window_screenshot_autosave_changed), self);
 
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(copy_row), "Copy to clipboard");
   adw_switch_row_set_active(copy_row, self->settings.screenshot_copy);
@@ -2296,6 +2317,7 @@ waytator_window_new_screenshots_page(WaytatorWindow *self)
                                      !waytator_capture_uses_gnome_ui());
   adw_preferences_group_add(while_group, GTK_WIDGET(hide_row));
   adw_preferences_group_add(while_group, GTK_WIDGET(brake_row));
+  adw_preferences_group_add(after_group, GTK_WIDGET(autosave_row));
   adw_preferences_group_add(after_group, GTK_WIDGET(copy_row));
   adw_preferences_group_add(after_group, GTK_WIDGET(editor_row));
   adw_preferences_page_add(page, group);
@@ -4991,7 +5013,8 @@ waytator_window_capture_stored(GFile      *file,
   g_free(store);
 }
 
-//every capture lands in the screenshot folder right away, saving afterwards updates that file
+//a capture lands in the screenshot folder right away and saving afterwards updates that file, or with Save
+//automatically off the first save puts it there
 static void
 waytator_window_store_capture(WaytatorWindow *self,
                               GdkTexture     *texture,
@@ -4999,14 +5022,14 @@ waytator_window_store_capture(WaytatorWindow *self,
 {
   WaytatorCaptureStore *store;
 
-  if (*self->settings.screenshot_save_dir == '\0' && !self->settings.screenshot_copy)
+  if (!waytator_settings_screenshot_autosaves(&self->settings) && !self->settings.screenshot_copy)
     return;
 
   store = g_new0(WaytatorCaptureStore, 1);
   store->window = g_object_ref(self);
   store->serial = self->image_serial;
   //a save now would race the one in the background for the name
-  self->capture_storing = *self->settings.screenshot_save_dir != '\0';
+  self->capture_storing = waytator_settings_screenshot_autosaves(&self->settings);
   waytator_window_reset_save_button(self);
   waytator_screenshot_store(texture, name, &self->settings, waytator_window_capture_stored, store);
 }
@@ -5217,7 +5240,7 @@ waytator_window_capture_quietly(WaytatorWindow *self,
 {
   WaytatorQuietCapture *capture;
 
-  if (file == NULL && *self->settings.screenshot_save_dir == '\0' && !self->settings.screenshot_copy)
+  if (file == NULL && !waytator_settings_screenshot_autosaves(&self->settings) && !self->settings.screenshot_copy)
     return FALSE;
 
   capture = g_new0(WaytatorQuietCapture, 1);

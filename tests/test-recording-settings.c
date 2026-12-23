@@ -140,6 +140,38 @@ test_other_rates_are_ignored(void)
   waytator_settings_clear(&settings);
 }
 
+//screenshots are saved as they are taken unless that was switched off, also for a file from before there was a switch
+static void
+test_screenshot_autosave(void)
+{
+  WaytatorSettings settings;
+  WaytatorSettings read;
+  g_autoptr(GKeyFile) empty = g_key_file_new();
+  g_autoptr(GKeyFile) key_file = g_key_file_new();
+
+  waytator_settings_init(&settings);
+  waytator_settings_read(&settings, empty);
+  g_assert_true(waytator_settings_screenshot_autosaves(&settings));
+
+  settings.screenshot_autosave = FALSE;
+  g_assert_false(waytator_settings_screenshot_autosaves(&settings));
+  waytator_settings_write(&settings, key_file);
+  waytator_settings_init(&read);
+  waytator_settings_read(&read, key_file);
+  g_assert_false(waytator_settings_screenshot_autosaves(&read));
+  //the folder is kept for the first save in the editor
+  g_assert_cmpstr(read.screenshot_save_dir, ==, settings.screenshot_save_dir);
+
+  //on, but with no folder there is nowhere to save to
+  read.screenshot_autosave = TRUE;
+  g_free(read.screenshot_save_dir);
+  read.screenshot_save_dir = g_strdup("");
+  g_assert_false(waytator_settings_screenshot_autosaves(&read));
+
+  waytator_settings_clear(&settings);
+  waytator_settings_clear(&read);
+}
+
 int
 main(int    argc,
      char **argv)
@@ -151,5 +183,6 @@ main(int    argc,
   g_test_add_func("/recording-settings/default-file-name", test_default_file_name_not_written);
   g_test_add_func("/recording-settings/file-name-as-typed", test_file_name_kept_as_typed);
   g_test_add_func("/recording-settings/other-rates", test_other_rates_are_ignored);
+  g_test_add_func("/recording-settings/screenshot-autosave", test_screenshot_autosave);
   return g_test_run();
 }
