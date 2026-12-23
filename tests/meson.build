@@ -357,6 +357,20 @@ test_window_tool = executable(
 )
 test('window-tool', test_window_tool, timeout: 60)
 
+#deleting the shown file from its window, set up the same way
+test_window_trash = executable(
+  'test-window-trash',
+  'test-window-trash.c',
+  'window-test.c',
+  include_directories: waytator_include,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+  #lets the test turn a delete down, see refuse there
+  link_args: ['-Wl,--wrap=g_file_trash', '-Wl,--wrap=g_file_delete'],
+)
+test('window-trash', test_window_trash, timeout: 60)
+
 #the pen's dot cursor, drawn for the screen's scale
 test_dot_cursor = executable(
   'test-dot-cursor',

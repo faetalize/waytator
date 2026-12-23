@@ -42,14 +42,15 @@ typedef struct {
   WaytatorZoomFold zoom;
   gboolean save;
   gboolean keep_open;
+  gboolean trash;
   gboolean tight;
 } WaytatorChromeFolds;
 
 //natural widths of the bars for each way of folding them, -1 until measured
 typedef struct {
-  //indexed by tight, open_menu, save and keep_open as bits
-  int start[16];
-  int end[16];
+  //indexed by tight, open_menu, save, keep_open and trash as bits
+  int start[32];
+  int end[32];
   int zoom[3];
   //the tools and the options above them, at the normal spacing
   int dock;
@@ -167,8 +168,8 @@ struct _WaytatorWindow {
   GtkImage *save_working_icon;
   GtkImage *save_success_icon;
   GtkButton *copy_button;
-  GtkButton *delete_button;
   GtkButton *copy_keep_open_button;
+  GtkButton *trash_button;
   GtkMenuButton *app_menu_button;
   GtkWindowControls *end_window_controls;
   GListModel *end_window_controls_children;
@@ -426,6 +427,9 @@ void waytator_window_show_error(WaytatorWindow *self,
 gboolean waytator_window_error_is_user_dismissed(const GError *error);
 void waytator_window_begin_save_feedback(WaytatorWindow *self);
 void waytator_window_finish_save_feedback(WaytatorWindow *self);
+void waytator_window_store_capture(WaytatorWindow *self,
+                                   GdkTexture     *texture,
+                                   const char     *name);
 gboolean waytator_window_save_to_file(WaytatorWindow *self,
                                       GFile          *file);
 
@@ -486,6 +490,10 @@ void waytator_window_select_tool(WaytatorWindow *self,
                                  WaytatorTool    tool);
 void waytator_window_step_tool_size(WaytatorWindow *self,
                                     int             direction);
+//moving the shown image's file to the trash, see waytator-window-trash.c
+#define WAYTATOR_TRASH_ACTION "win.move-to-trash"
+void waytator_window_install_trash_action(GtkWidgetClass *widget_class);
+void waytator_window_update_trash_action(WaytatorWindow *self);
 //the toolbar's pinned colors, see waytator-window-palette.c
 void waytator_window_install_palette_actions(GtkWidgetClass *widget_class);
 void waytator_window_setup_palette(WaytatorWindow *self);

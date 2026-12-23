@@ -902,6 +902,33 @@ test_palette_takes_over_primary(void)
   test_forget_settings();
 }
 
+//the top bar folds until it fits the narrowest window there is, a phone's 360 px, whichever way Copy works
+static void
+test_top_bar_fits_a_phone(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+
+  test_show(window);
+  for (int closes_on_copy = 0; closes_on_copy < 2; closes_on_copy++) {
+    int start;
+    int end;
+    int needed;
+
+    window->close_on_copy_override = closes_on_copy;
+    g_assert_cmpint(waytator_window_closes_on_copy(window), ==, closes_on_copy);
+    window->chrome_width = 360;
+    waytator_window_update_chrome_layout(window);
+
+    gtk_widget_measure(window->start_actions, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &start, NULL, NULL);
+    gtk_widget_measure(window->end_actions, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &end, NULL, NULL);
+    needed = start + end + gtk_box_get_spacing(GTK_BOX(window->end_actions))
+           + gtk_widget_get_margin_start(window->top_bar) + gtk_widget_get_margin_end(window->top_bar);
+    g_assert_cmpint(needed, <=, 360);
+  }
+
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 //the row of Preferences with this title, NULL when there is none under widget
 static GtkWidget *
 test_find_row(GtkWidget  *widget,
@@ -1009,54 +1036,11 @@ test_swatch_edge_follows_text(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
-//Delete removes the file the window is showing and the picture it holds, then closes, edits or not
-static void
-test_delete_removes_file_and_closes(void)
-{
-  g_autoptr(GBytes) pixels = g_bytes_new_take(g_malloc0(16 * 16 * 4), 16 * 16 * 4);
-  g_autoptr(GdkTexture) texture = gdk_memory_texture_new(16, 16, GDK_MEMORY_DEFAULT, pixels, 16 * 4);
-  g_autofree char *folder = g_dir_make_tmp("waytator-delete-XXXXXX", NULL);
-  g_autofree char *path = g_build_filename(folder, "shot.png", NULL);
-  g_autofree char *other_path = g_build_filename(folder, "other.png", NULL);
-  g_autoptr(GFile) file = g_file_new_for_path(path);
-  g_autoptr(GError) error = NULL;
-  WaytatorWindow *window;
-  const GdkRGBA red = { 1.0, 0.0, 0.0, 1.0 };
-  WaytatorStroke *stroke;
-
-  g_assert_nonnull(folder);
-  g_assert_true(gdk_texture_save_to_png(texture, path));
-  g_assert_true(gdk_texture_save_to_png(texture, other_path));
-  window = waytator_window_new(test_app);
-  g_assert_true(waytator_window_open_file(window, file, &error));
-  g_assert_no_error(error);
-  g_assert_true(gtk_widget_get_sensitive(GTK_WIDGET(window->delete_button)));
-  g_assert_cmpstr(gtk_button_get_icon_name(window->delete_button), ==, "user-trash-symbolic");
-  g_assert_true(gtk_widget_get_next_sibling(GTK_WIDGET(window->copy_button)) == GTK_WIDGET(window->delete_button));
-
-  stroke = waytator_stroke_new(WAYTATOR_TOOL_BRUSH, 4.0, &red, &red, 0);
-  waytator_stroke_add_point(stroke, 1.0, 1.0);
-  g_ptr_array_add(waytator_window_strokes(window), stroke);
-
-  gtk_window_present(GTK_WINDOW(window));
-  while (!gtk_widget_get_mapped(GTK_WIDGET(window)))
-    g_main_context_iteration(NULL, TRUE);
-  g_object_add_weak_pointer(G_OBJECT(window), (gpointer *) &window);
-  g_signal_emit_by_name(window->delete_button, "clicked");
-  for (int i = 0; window != NULL && i < 20; i++)
-    g_main_context_iteration(NULL, FALSE);
-  g_assert_null(window);
-  g_assert_false(g_file_query_exists(file, NULL));
-  g_assert_true(g_file_test(other_path, G_FILE_TEST_EXISTS));
-  g_remove(other_path);
-  g_rmdir(folder);
-}
-
 static void
 test_add_all(void)
 {
   g_test_add_func("/window-tool/tool-change-calls-off-the-stroke", test_tool_change_calls_off_the_stroke);
-  g_test_add_func("/window-tool/delete-removes-file-and-closes", test_delete_removes_file_and_closes);
+  g_test_add_func("/window-tool/top-bar-fits-a-phone", test_top_bar_fits_a_phone);
   g_test_add_func("/window-tool/button-mid-stroke-finishes-brush", test_button_mid_stroke_finishes_brush);
   g_test_add_func("/window-tool/button-mid-stroke-merges-blur", test_button_mid_stroke_merges_blur);
   g_test_add_func("/window-tool/button-mid-stroke-asks-for-text", test_button_mid_stroke_asks_for_text);

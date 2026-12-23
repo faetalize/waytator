@@ -3414,6 +3414,7 @@ waytator_window_reset_save_button(WaytatorWindow *self)
   gtk_widget_set_sensitive(GTK_WIDGET(self->save_as_button), can_save);
   waytator_window_update_save_menu(self);
   waytator_window_update_save_actions(self, has_unsaved_changes, can_save);
+  waytator_window_update_trash_action(self);
 }
 
 static gboolean
@@ -3460,6 +3461,7 @@ waytator_window_begin_save_feedback(WaytatorWindow *self)
   gtk_stack_set_visible_child(self->save_icon_stack, GTK_WIDGET(self->save_working_icon));
   gtk_widget_action_set_enabled(GTK_WIDGET(self), "win.save", FALSE);
   gtk_widget_action_set_enabled(GTK_WIDGET(self), "win.save-copy", FALSE);
+  waytator_window_update_trash_action(self);
 }
 
 void
@@ -4014,6 +4016,7 @@ waytator_window_save_export_ready(GObject      *source_object,
   //what was drawn while the file was written can be saved right away, not only once the tick is gone
   if (waytator_window_has_unsaved_changes(self))
     waytator_window_update_save_actions(self, TRUE, !self->capture_storing);
+  waytator_window_update_trash_action(self);
   waytator_window_finish_after_save(self);
   g_object_unref(self);
 }
@@ -4581,25 +4584,6 @@ waytator_window_clear_image(WaytatorWindow *self)
 }
 
 static void
-waytator_window_delete_clicked(GtkButton *button,
-                               gpointer   user_data)
-{
-  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
-
-  (void) button;
-
-  if (self->texture == NULL || waytator_window_is_video(self))
-    return;
-
-  if (self->current_file != NULL)
-    g_file_delete(self->current_file, NULL, NULL);
-  if (self->adopt_file != NULL)
-    g_file_delete(self->adopt_file, NULL, NULL);
-  waytator_window_clear_image(self);
-  gtk_window_close(GTK_WINDOW(self));
-}
-
-static void
 waytator_window_set_image(WaytatorWindow *self,
                           GdkTexture     *texture,
                           GFile          *file,
@@ -5085,7 +5069,7 @@ waytator_window_capture_stored(GFile      *file,
 
 //a capture lands in the screenshot folder right away and saving afterwards updates that file, or with Save
 //automatically off the first save puts it there
-static void
+void
 waytator_window_store_capture(WaytatorWindow *self,
                               GdkTexture     *texture,
                               const char     *name)
@@ -5996,8 +5980,8 @@ waytator_window_bind_template_children(GtkWidgetClass *widget_class)
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, save_working_icon);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, save_success_icon);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, copy_button);
-  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, delete_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, copy_keep_open_button);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, trash_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, app_menu_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, end_window_controls);
   gtk_widget_class_bind_template_child(widget_class, WaytatorWindow, copy_icon_stack);
@@ -6054,6 +6038,7 @@ waytator_window_install_actions(GtkWidgetClass *widget_class)
   waytator_window_install_canvas_actions(widget_class);
   waytator_window_install_color_actions(widget_class);
   waytator_window_install_palette_actions(widget_class);
+  waytator_window_install_trash_action(widget_class);
 }
 
 static void
@@ -6067,6 +6052,7 @@ waytator_window_init_state(WaytatorWindow *self)
     .zoom = WAYTATOR_ZOOM_FULL,
     .save = TRUE,
     .keep_open = TRUE,
+    .trash = TRUE,
   };
   self->chrome_widths_stale = TRUE;
   self->active_tool = WAYTATOR_TOOL_BRUSH;
@@ -6575,7 +6561,6 @@ waytator_window_init(WaytatorWindow *self)
   waytator_window_setup_signals(self);
   waytator_window_setup_chrome_layout(self);
   g_signal_connect(self->copy_button, "clicked", G_CALLBACK(waytator_window_copy_clicked), self);
-  g_signal_connect(self->delete_button, "clicked", G_CALLBACK(waytator_window_delete_clicked), self);
   g_signal_connect(self->save_as_button, "clicked", G_CALLBACK(waytator_window_save_as_clicked), self);
   g_signal_connect(self->copy_keep_open_button, "clicked", G_CALLBACK(waytator_window_copy_keep_open_clicked), self);
   waytator_window_update_copy_controls(self);

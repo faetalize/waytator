@@ -63,12 +63,12 @@ waytator_window_sync_video_state(WaytatorWindow *self)
   gtk_widget_set_visible(self->bottom_bar, FALSE);
   gtk_widget_set_visible(self->history_actions, TRUE);
   gtk_widget_set_visible(self->document_actions, TRUE);
-  gtk_widget_set_visible(GTK_WIDGET(self->delete_button), FALSE);
   gtk_label_set_text(self->file_label, name != NULL ? name : "");
   gtk_widget_set_sensitive(GTK_WIDGET(self->file_button), file != NULL);
   gtk_widget_action_set_enabled(GTK_WIDGET(self), "win.open-current-file", file != NULL);
   gtk_widget_action_set_enabled(GTK_WIDGET(self), "win.open-containing-folder", parent != NULL);
   waytator_window_update_video_save_controls(self);
+  waytator_window_update_trash_action(self);
   if (adw_bottom_sheet_get_open(self->ocr_panel_bottom_sheet))
     adw_bottom_sheet_set_open(self->ocr_panel_bottom_sheet, FALSE);
   waytator_window_update_history_buttons(self);
