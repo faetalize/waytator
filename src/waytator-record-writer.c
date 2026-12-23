@@ -639,9 +639,10 @@ waytator_record_writer_graph_description(const WaytatorRecordWriter *writer,
 
   //the crop rides along on the frame, and scaling on the gpu is what applies it. the gpu pairs up pixels
   //for the colour from the picture's edge rather than the crop's, so a crop that starts on an odd pixel
-  //would take a tint from the pixel before it. cropping alone first, in the colours it has, avoids that
+  //would take a tint from the pixel before it. cropping alone first, still in rgb, avoids that. in bgra, as
+  //intel's gpus can't put out the bgr0 that pictures mostly come in
   if (hardware && ((frame->crop_left | frame->crop_top) & 1) != 0)
-    g_string_append_printf(description, "scale_vaapi=w=%d:h=%d,", width, height);
+    g_string_append_printf(description, "scale_vaapi=w=%d:h=%d:format=bgra,", width, height);
   if (hardware)
     g_string_append_printf(description, "scale_vaapi=w=%d:h=%d:format=nv12:out_color_matrix=bt709:out_range=tv",
                            fitted_width, fitted_height);
