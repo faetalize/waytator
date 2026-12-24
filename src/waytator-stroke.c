@@ -526,8 +526,7 @@ waytator_stroke_render_pressure(cairo_t        *cr,
   cairo_fill(cr);
 }
 
-//how far an arrow's barbs reach back from its tip, 30 degrees either side of the shaft
-static double
+double
 waytator_arrowhead_length(WaytatorStroke *stroke)
 {
   return MAX(12.0, stroke->width * 3.0);
