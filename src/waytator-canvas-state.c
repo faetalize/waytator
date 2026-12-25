@@ -2,94 +2,29 @@
 
 #include <math.h>
 
+#include "waytator-annotate.h"
 #include "waytator-key-hint.h"
 #include "waytator-stroke.h"
 #include "waytator-window-test-report.h"
-
-static const char *
-waytator_tool_icon_name(WaytatorTool tool)
-{
-  switch (tool) {
-  case WAYTATOR_TOOL_PAN:
-    return "waytator-pan-symbolic";
-  case WAYTATOR_TOOL_SELECT:
-    return "waytator-select-symbolic";
-  case WAYTATOR_TOOL_RECTANGLE:
-    return "waytator-rectangle-symbolic";
-  case WAYTATOR_TOOL_CIRCLE:
-    return "waytator-circle-symbolic";
-  case WAYTATOR_TOOL_LINE:
-    return "waytator-line-symbolic";
-  case WAYTATOR_TOOL_ARROW:
-    return "waytator-arrow-symbolic";
-  case WAYTATOR_TOOL_OCR:
-    return "waytator-scanner-symbolic";
-  case WAYTATOR_TOOL_TEXT:
-    return "waytator-text-symbolic";
-  case WAYTATOR_TOOL_BLUR:
-    return "waytator-blur-symbolic";
-  case WAYTATOR_TOOL_COLOR:
-    return "waytator-color-symbolic";
-  case WAYTATOR_TOOL_KEYS:
-    return "waytator-keys-symbolic";
-  default:
-    return "waytator-shapes-symbolic";
-  }
-}
-
-static gboolean
-waytator_tool_has_size_control(WaytatorTool tool)
-{
-  return !waytator_tool_is_non_drawing(tool);
-}
-
-//a size to read by rather than the width of a line
-static gboolean
-waytator_tool_has_text_size(WaytatorTool tool)
-{
-  return tool == WAYTATOR_TOOL_TEXT || tool == WAYTATOR_TOOL_KEYS;
-}
-
-//text and keys have a spinner, everything else with a size gets thin, medium and thick
-static gboolean
-waytator_tool_has_size_presets(WaytatorTool tool)
-{
-  return waytator_tool_has_size_control(tool) && !waytator_tool_has_text_size(tool);
-}
-
-static double
-waytator_tool_size_preset(WaytatorTool tool,
-                          guint        index)
-{
-  static const double strokes[WAYTATOR_N_SIZE_PRESETS] = { 8.0, 14.0, 24.0 };
-  static const double marker[WAYTATOR_N_SIZE_PRESETS] = { 16.0, 24.0, 40.0 };
-  static const double eraser[WAYTATOR_N_SIZE_PRESETS] = { 16.0, 28.0, 48.0 };
-  static const double blur[WAYTATOR_N_SIZE_PRESETS] = { 20.0, 32.0, 56.0 };
-
-  switch (tool) {
-  case WAYTATOR_TOOL_MARKER:
-    return marker[index];
-  case WAYTATOR_TOOL_ERASER:
-    return eraser[index];
-  case WAYTATOR_TOOL_BLUR:
-    return blur[index];
-  default:
-    return strokes[index];
-  }
-}
 
 void
 waytator_window_update_size_controls(WaytatorWindow *self)
 {
   static const char *preset_names[WAYTATOR_N_SIZE_PRESETS] = { "Thin", "Medium", "Thick" };
   GtkAdjustment *text_adjustment = gtk_spin_button_get_adjustment(self->text_size_spin);
-  const gboolean is_text_tool = waytator_tool_has_text_size(self->active_tool);
+  const gboolean is_text_tool = waytator_annotate_has_text_size(self->active_tool);
   const double value = self->tool_widths[self->active_tool];
-  const double text_value = CLAMP(value, 8.0, 200.0);
   g_autofree char *label = g_strdup_printf("%.0f", value);
+  double text_min;
+  double text_max;
+  double text_value;
+
+  //the spinner is only there for a text and keys, but always has a size of theirs in it
+  waytator_annotate_get_size_limits(WAYTATOR_TOOL_TEXT, &text_min, &text_max);
+  text_value = CLAMP(value, text_min, text_max);
 
   self->updating_ui = TRUE;
-  gtk_adjustment_configure(text_adjustment, text_value, 8.0, 200.0, 1.0, 8.0, 0.0);
+  gtk_adjustment_configure(text_adjustment, text_value, text_min, text_max, 1.0, 8.0, 0.0);
   gtk_spin_button_set_value(self->text_size_spin, text_value);
   if (!is_text_tool)
     gtk_range_set_value(GTK_RANGE(self->width_scale), value);
@@ -97,7 +32,7 @@ waytator_window_update_size_controls(WaytatorWindow *self)
   self->updating_ui = FALSE;
 
   for (guint i = 0; i < WAYTATOR_N_SIZE_PRESETS; i++) {
-    const double preset = waytator_tool_size_preset(self->active_tool, i);
+    const double preset = waytator_annotate_get_size_preset(self->active_tool, i);
     g_autofree char *tooltip = g_strdup_printf("%s, %.0f px", preset_names[i], preset);
 
     if (self->size_preset_buttons[i] == NULL)
@@ -116,11 +51,7 @@ static void
 waytator_window_set_tool_size(WaytatorWindow *self,
                               double          size)
 {
-  const gboolean is_text_tool = waytator_tool_has_text_size(self->active_tool);
-
-  self->tool_widths[self->active_tool] = CLAMP(round(size),
-                                               is_text_tool ? 8.0 : 1.0,
-                                               is_text_tool ? 200.0 : 100.0);
+  self->tool_widths[self->active_tool] = waytator_annotate_clamp_size(self->active_tool, size);
   waytator_window_update_size_controls(self);
   gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
 }
@@ -275,7 +206,7 @@ waytator_window_size_preset_clicked(GtkButton *button,
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
   const guint index = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(button), "size-preset"));
 
-  waytator_window_set_tool_size(self, waytator_tool_size_preset(self->active_tool, index));
+  waytator_window_set_tool_size(self, waytator_annotate_get_size_preset(self->active_tool, index));
 }
 
 static void
@@ -289,7 +220,7 @@ waytator_window_size_drawer_toggled(GtkToggleButton *button,
                               self->size_drawer_open ? "Hide size slider" : "Show size slider");
   gtk_revealer_set_reveal_child(self->size_drawer,
                                 self->size_drawer_open
-                                && waytator_tool_has_size_presets(self->active_tool));
+                                && waytator_annotate_has_size_presets(self->active_tool));
   waytator_window_save_preferences(self);
 }
 
@@ -579,18 +510,18 @@ waytator_window_step_tool_size(WaytatorWindow *self,
   const double value = self->tool_widths[self->active_tool];
   int target = -1;
 
-  if (!waytator_tool_has_size_control(self->active_tool))
+  if (!waytator_annotate_has_size(self->active_tool))
     return;
 
   //with the slider out the keys nudge, otherwise they walk the presets
-  if (!waytator_tool_has_size_presets(self->active_tool) || self->size_drawer_open) {
+  if (!waytator_annotate_has_size_presets(self->active_tool) || self->size_drawer_open) {
     waytator_window_set_tool_size(self, value + direction * MAX(1.0, round(value * 0.1)));
     return;
   }
 
   //the neighbouring preset, or the nearest one that way when the size sits between two
   for (int i = 0; i < WAYTATOR_N_SIZE_PRESETS; i++) {
-    const double preset = waytator_tool_size_preset(self->active_tool, i);
+    const double preset = waytator_annotate_get_size_preset(self->active_tool, i);
 
     if (direction > 0 && preset > value) {
       target = i;
@@ -601,7 +532,7 @@ waytator_window_step_tool_size(WaytatorWindow *self,
   }
 
   if (target >= 0)
-    waytator_window_set_tool_size(self, waytator_tool_size_preset(self->active_tool, target));
+    waytator_window_set_tool_size(self, waytator_annotate_get_size_preset(self->active_tool, target));
 }
 
 //a button's key in its corner and its tooltip, from the shortcut it fires. nothing for a key another shortcut holds
@@ -741,7 +672,7 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
 
   if (is_shape_menu) {
     gtk_menu_button_set_icon_name(self->shapes_tool_button,
-                                  waytator_tool_icon_name(self->active_tool));
+                                  waytator_annotate_get_icon_name(self->active_tool));
     gtk_widget_add_css_class(GTK_WIDGET(self->shapes_tool_button), "selected-tool");
   } else {
     gtk_widget_remove_css_class(GTK_WIDGET(self->shapes_tool_button), "selected-tool");
@@ -753,18 +684,18 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
   gtk_widget_set_visible(self->color_panel, is_color_tool);
   gtk_widget_set_visible(self->palette_box, waytator_tool_has_stroke_color(self->active_tool));
   gtk_widget_set_visible(GTK_WIDGET(self->fill_color_button), has_fill_color);
-  gtk_widget_set_visible(self->size_presets, waytator_tool_has_size_presets(self->active_tool));
-  gtk_widget_set_visible(self->size_readout, waytator_tool_has_size_presets(self->active_tool));
+  gtk_widget_set_visible(self->size_presets, waytator_annotate_has_size_presets(self->active_tool));
+  gtk_widget_set_visible(self->size_readout, waytator_annotate_has_size_presets(self->active_tool));
   gtk_revealer_set_reveal_child(self->size_drawer,
                                 self->size_drawer_open
-                                && waytator_tool_has_size_presets(self->active_tool));
+                                && waytator_annotate_has_size_presets(self->active_tool));
   gtk_widget_set_visible(GTK_WIDGET(self->text_size_spin),
-                         waytator_tool_has_text_size(self->active_tool));
+                         waytator_annotate_has_text_size(self->active_tool));
   gtk_widget_set_visible(GTK_WIDGET(self->blur_type_dropdown),
                          self->active_tool == WAYTATOR_TOOL_BLUR);
 
   waytator_widget_set_class(GTK_WIDGET(self->settings_group), "has-slider",
-                            waytator_tool_has_size_presets(self->active_tool));
+                            waytator_annotate_has_size_presets(self->active_tool));
 
   if (is_ocr_tool)
     waytator_window_maybe_start_ocr(self);

@@ -1,27 +1,15 @@
 #include "waytator-window-private.h"
 
 #include <math.h>
-#include <string.h>
 
+#include "waytator-annotate.h"
 #include "waytator-select.h"
 #include "waytator-stroke.h"
 #include "waytator-window-test-report.h"
 
 //the select tool: a press picks the stroke under it, which gets a dashed box with handles on it, a knob to turn it
-//by and buttons beside it. the arithmetic is in waytator-select.c, this is the part that needs a window
-
-//sizes on screen, the same at every zoom
-#define WAYTATOR_SELECT_PADDING 6.0
-#define WAYTATOR_SELECT_KNOB_DISTANCE 26.0
-#define WAYTATOR_SELECT_HANDLE_RADIUS 5.0
-#define WAYTATOR_SELECT_KNOB_RADIUS 7.0
-#define WAYTATOR_SELECT_REACH 10.0
-//a finger covers more than a pointer does
-#define WAYTATOR_SELECT_TOUCH_REACH 22.0
-//a press that moves less than this is a click
-#define WAYTATOR_SELECT_DRAG_THRESHOLD 3.0
-//between the box and its buttons, and between the buttons and the floating controls
-#define WAYTATOR_SELECT_ACTIONS_GAP 10.0
+//by and buttons beside it. the arithmetic is in waytator-select.c and how it looks in waytator-annotate.c, this is the
+//part that needs a window
 
 //how many pixels of the screen one pixel of the image takes, 0 while there is no image laid out
 static double
@@ -46,9 +34,7 @@ waytator_window_select_metrics(WaytatorWindow        *self,
   if (scale <= 0.0)
     return FALSE;
 
-  metrics->padding = WAYTATOR_SELECT_PADDING / scale;
-  metrics->knob_distance = WAYTATOR_SELECT_KNOB_DISTANCE / scale;
-  metrics->reach = (is_touch ? WAYTATOR_SELECT_TOUCH_REACH : WAYTATOR_SELECT_REACH) / scale;
+  *metrics = waytator_annotate_get_metrics(scale, is_touch);
   return TRUE;
 }
 
@@ -300,22 +286,6 @@ waytator_window_selection_actions_at(WaytatorWindow *self,
       && (picked == self->selection_actions || gtk_widget_is_ancestor(picked, self->selection_actions));
 }
 
-static const char *
-waytator_window_select_cursor_name(WaytatorHandle handle)
-{
-  switch (handle) {
-  case WAYTATOR_HANDLE_NONE:
-    return NULL;
-  case WAYTATOR_HANDLE_MOVE:
-    return "move";
-  case WAYTATOR_HANDLE_ROTATE:
-    return "grab";
-  default:
-    //the corners turn with the stroke, an arrow along one of the screen's diagonals would point the wrong way
-    return "crosshair";
-  }
-}
-
 //shows what a press where the pointer is would take hold of
 void
 waytator_window_update_select_cursor(WaytatorWindow *self,
@@ -344,7 +314,7 @@ waytator_window_update_select_cursor(WaytatorWindow *self,
     if (stroke != NULL)
       handle = waytator_select_hit(stroke, &metrics, x, y);
 
-    name = waytator_window_select_cursor_name(handle);
+    name = waytator_annotate_get_cursor_name(handle, FALSE);
     if (handle == WAYTATOR_HANDLE_NONE
         && waytator_select_pick(waytator_window_strokes(self), x, y, metrics.reach) >= 0)
       name = "pointer";
@@ -410,9 +380,7 @@ waytator_window_select_begin(GtkGestureDrag *gesture,
   self->select_press_y = start_y;
   self->select_moved = FALSE;
   self->select_original = waytator_stroke_copy(stroke);
-  gtk_widget_set_cursor_from_name(GTK_WIDGET(self->canvas_view),
-                                  handle == WAYTATOR_HANDLE_ROTATE ? "grabbing"
-                                                                   : waytator_window_select_cursor_name(handle));
+  gtk_widget_set_cursor_from_name(GTK_WIDGET(self->canvas_view), waytator_annotate_get_cursor_name(handle, TRUE));
 }
 
 static void
@@ -430,7 +398,7 @@ waytator_window_select_update(GtkGestureDrag *gesture,
     return;
 
   if (!self->select_moved) {
-    if (hypot(offset_x, offset_y) < WAYTATOR_SELECT_DRAG_THRESHOLD)
+    if (hypot(offset_x, offset_y) < WAYTATOR_ANNOTATE_DRAG_THRESHOLD)
       return;
 
     waytator_window_record_interaction_undo_step(self);
@@ -455,17 +423,6 @@ waytator_window_select_update(GtkGestureDrag *gesture,
   gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
 }
 
-//a drag only ever moves the points, turns the stroke or resizes a text
-static gboolean
-waytator_window_select_unchanged(WaytatorStroke *stroke,
-                                 WaytatorStroke *original)
-{
-  return stroke->rotation == original->rotation
-      && stroke->width == original->width
-      && stroke->points->len == original->points->len
-      && memcmp(stroke->points->data, original->points->data, stroke->points->len * sizeof(WaytatorPoint)) == 0;
-}
-
 static void
 waytator_window_select_end(GtkGestureDrag *gesture,
                            double          offset_x,
@@ -486,7 +443,7 @@ waytator_window_select_end(GtkGestureDrag *gesture,
   waytator_window_select_update(gesture, offset_x, offset_y, user_data);
 
   //dragged away and back to where it was, which leaves nothing to undo
-  if (self->select_moved && stroke != NULL && waytator_window_select_unchanged(stroke, self->select_original)) {
+  if (self->select_moved && stroke != NULL && waytator_annotate_is_unchanged(stroke, self->select_original)) {
     waytator_window_cancel_selection_drag(self);
     self->drawing = FALSE;
     return;
@@ -526,57 +483,19 @@ waytator_window_select_end(GtkGestureDrag *gesture,
   self->select_click_time = time;
 }
 
-//a point of the image where it is in the viewport, given where the image has been put
-static void
-waytator_window_select_to_viewport(const graphene_rect_t *image,
-                                   double                 scale,
-                                   double                *x,
-                                   double                *y)
-{
-  *x = image->origin.x + *x * scale;
-  *y = image->origin.y + *y * scale;
-}
-
-//the box and the knob over it, as far as they reach across the viewport
+//from the image's own pixels to where it has been put. FALSE while there is no image laid out
 static gboolean
-waytator_window_selection_extents(WaytatorWindow        *self,
-                                  WaytatorStroke        *stroke,
-                                  const graphene_rect_t *image,
-                                  WaytatorSelectArea    *extents)
+waytator_window_image_matrix(WaytatorWindow        *self,
+                             const graphene_rect_t *image,
+                             cairo_matrix_t        *matrix)
 {
-  const double scale = self->texture != NULL ? image->size.width / gdk_texture_get_width(self->texture) : 0.0;
-  const WaytatorSelectMetrics metrics = {
-    scale > 0.0 ? WAYTATOR_SELECT_PADDING / scale : 0.0,
-    scale > 0.0 ? WAYTATOR_SELECT_KNOB_DISTANCE / scale : 0.0,
-    0.0,
-  };
-  WaytatorSelectBox box;
-  double x;
-  double y;
+  double scale;
 
-  if (scale <= 0.0 || !waytator_select_get_frame(stroke, &metrics, &box))
+  if (self->texture == NULL || image->size.width <= 0.0)
     return FALSE;
 
-  *extents = (WaytatorSelectArea) { G_MAXDOUBLE, G_MAXDOUBLE, -G_MAXDOUBLE, -G_MAXDOUBLE };
-
-  for (int corner = 0; corner <= 4; corner++) {
-    if (corner < 4)
-      waytator_select_box_point(&box, (corner & 1) ? 1.0 : -1.0, (corner & 2) ? 1.0 : -1.0, &x, &y);
-    else if (!waytator_select_get_handle(stroke, &metrics, WAYTATOR_HANDLE_ROTATE, &x, &y))
-      continue;
-
-    waytator_window_select_to_viewport(image, scale, &x, &y);
-    extents->left = MIN(extents->left, x);
-    extents->top = MIN(extents->top, y);
-    extents->right = MAX(extents->right, x);
-    extents->bottom = MAX(extents->bottom, y);
-  }
-
-  //the knob is a little wider than the point it sits on
-  extents->left -= WAYTATOR_SELECT_KNOB_RADIUS;
-  extents->top -= WAYTATOR_SELECT_KNOB_RADIUS;
-  extents->right += WAYTATOR_SELECT_KNOB_RADIUS;
-  extents->bottom += WAYTATOR_SELECT_KNOB_RADIUS;
+  scale = image->size.width / gdk_texture_get_width(self->texture);
+  cairo_matrix_init(matrix, scale, 0.0, 0.0, scale, image->origin.x, image->origin.y);
   return TRUE;
 }
 
@@ -593,6 +512,7 @@ waytator_window_place_selection(GtkWidget           *widget,
   const graphene_rect_t image = GRAPHENE_RECT_INIT(child->x, child->y, child->width, child->height);
   WaytatorSelectArea free_area = { allocation->x, allocation->y, allocation->x + allocation->width, allocation->y + allocation->height };
   WaytatorSelectArea extents;
+  cairo_matrix_t matrix;
   graphene_rect_t bar;
   int width;
   int height;
@@ -607,54 +527,22 @@ waytator_window_place_selection(GtkWidget           *widget,
   allocation->width = width;
   allocation->height = height;
 
-  if (stroke == NULL || !waytator_window_selection_extents(self, stroke, &image, &extents))
+  if (stroke == NULL
+      || !waytator_window_image_matrix(self, &image, &matrix)
+      || !waytator_annotate_get_selection_area(stroke, &matrix, &extents))
     return;
 
   //the bars float over the canvas and would cover the buttons
   if (gtk_widget_get_mapped(self->top_bar)
       && gtk_widget_compute_bounds(self->top_bar, GTK_WIDGET(self->canvas_view), &bar))
-    free_area.top = MAX(free_area.top, bar.origin.y + bar.size.height + WAYTATOR_SELECT_ACTIONS_GAP);
+    free_area.top = MAX(free_area.top, bar.origin.y + bar.size.height + WAYTATOR_ANNOTATE_ACTIONS_GAP);
   if (gtk_widget_get_mapped(self->dock_box)
       && gtk_widget_compute_bounds(self->dock_box, GTK_WIDGET(self->canvas_view), &bar))
-    free_area.bottom = MIN(free_area.bottom, bar.origin.y - WAYTATOR_SELECT_ACTIONS_GAP);
+    free_area.bottom = MIN(free_area.bottom, bar.origin.y - WAYTATOR_ANNOTATE_ACTIONS_GAP);
 
-  waytator_select_place_actions(&extents, &free_area, width, height, WAYTATOR_SELECT_ACTIONS_GAP, &x, &y);
+  waytator_select_place_actions(&extents, &free_area, width, height, WAYTATOR_ANNOTATE_ACTIONS_GAP, &x, &y);
   allocation->x = (int) lround(x);
   allocation->y = (int) lround(y);
-}
-
-//light over dark, so it shows on any picture
-static void
-waytator_window_stroke_selection_path(cairo_t  *cr,
-                                      gboolean  dashed)
-{
-  const double dash[] = { 5.0, 4.0 };
-
-  cairo_set_dash(cr, NULL, 0, 0.0);
-  cairo_set_line_width(cr, 2.5);
-  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.55);
-  cairo_stroke_preserve(cr);
-  if (dashed)
-    cairo_set_dash(cr, dash, G_N_ELEMENTS(dash), 0.0);
-  cairo_set_line_width(cr, 1.5);
-  cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.95);
-  cairo_stroke(cr);
-  cairo_set_dash(cr, NULL, 0, 0.0);
-}
-
-static void
-waytator_window_draw_selection_handle(cairo_t *cr,
-                                      double   x,
-                                      double   y,
-                                      double   radius)
-{
-  cairo_new_path(cr);
-  cairo_arc(cr, x, y, radius, 0.0, 2.0 * G_PI);
-  cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 1.0);
-  cairo_fill_preserve(cr);
-  cairo_set_line_width(cr, 1.5);
-  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.7);
-  cairo_stroke(cr);
 }
 
 static void
@@ -664,86 +552,20 @@ waytator_window_selection_area_draw(GtkDrawingArea *area,
                                     int             height,
                                     gpointer        user_data)
 {
-  static const WaytatorHandle handles[] = {
-    WAYTATOR_HANDLE_TOP_LEFT,
-    WAYTATOR_HANDLE_TOP_RIGHT,
-    WAYTATOR_HANDLE_BOTTOM_RIGHT,
-    WAYTATOR_HANDLE_BOTTOM_LEFT,
-    WAYTATOR_HANDLE_START,
-    WAYTATOR_HANDLE_END,
-  };
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
   WaytatorStroke *stroke = waytator_window_selected_stroke(self);
-  WaytatorSelectMetrics metrics;
-  WaytatorSelectBox box;
   graphene_rect_t image;
-  double scale;
-  double x;
-  double y;
+  cairo_matrix_t matrix;
 
   (void) width;
   (void) height;
 
   if (stroke == NULL
-      || self->texture == NULL
       || !gtk_widget_compute_bounds(GTK_WIDGET(self->drawing_area), GTK_WIDGET(area), &image)
-      || image.size.width <= 0.0)
+      || !waytator_window_image_matrix(self, &image, &matrix))
     return;
 
-  scale = image.size.width / gdk_texture_get_width(self->texture);
-  metrics.padding = WAYTATOR_SELECT_PADDING / scale;
-  metrics.knob_distance = WAYTATOR_SELECT_KNOB_DISTANCE / scale;
-  metrics.reach = 0.0;
-  if (!waytator_select_get_frame(stroke, &metrics, &box))
-    return;
-
-  for (int corner = 0; corner < 4; corner++) {
-    //round the box, not across it
-    static const double across[4][2] = { { -1.0, -1.0 }, { 1.0, -1.0 }, { 1.0, 1.0 }, { -1.0, 1.0 } };
-
-    waytator_select_box_point(&box, across[corner][0], across[corner][1], &x, &y);
-    waytator_window_select_to_viewport(&image, scale, &x, &y);
-    if (corner == 0)
-      cairo_move_to(cr, x, y);
-    else
-      cairo_line_to(cr, x, y);
-  }
-  cairo_close_path(cr);
-  waytator_window_stroke_selection_path(cr, TRUE);
-
-  if (waytator_select_get_handle(stroke, &metrics, WAYTATOR_HANDLE_ROTATE, &x, &y)) {
-    double from_x;
-    double from_y;
-
-    //a stem from the top of the box out to the knob
-    waytator_select_box_point(&box, 0.0, -1.0, &from_x, &from_y);
-    waytator_window_select_to_viewport(&image, scale, &from_x, &from_y);
-    waytator_window_select_to_viewport(&image, scale, &x, &y);
-    cairo_move_to(cr, from_x, from_y);
-    cairo_line_to(cr, x, y);
-    waytator_window_stroke_selection_path(cr, FALSE);
-    waytator_window_draw_selection_handle(cr, x, y, WAYTATOR_SELECT_KNOB_RADIUS);
-
-    //an arrow going round inside it, to tell it from the handles that resize
-    cairo_new_path(cr);
-    cairo_arc(cr, x, y, 3.2, -0.25 * G_PI, 1.25 * G_PI);
-    cairo_set_line_width(cr, 1.3);
-    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.8);
-    cairo_stroke(cr);
-    cairo_move_to(cr, x + 3.2 * cos(-0.25 * G_PI) + 0.4, y + 3.2 * sin(-0.25 * G_PI) - 2.6);
-    cairo_rel_line_to(cr, 0.0, 3.4);
-    cairo_rel_line_to(cr, -3.4, 0.0);
-    cairo_close_path(cr);
-    cairo_fill(cr);
-  }
-
-  for (guint i = 0; i < G_N_ELEMENTS(handles); i++) {
-    if (!waytator_select_get_handle(stroke, &metrics, handles[i], &x, &y))
-      continue;
-
-    waytator_window_select_to_viewport(&image, scale, &x, &y);
-    waytator_window_draw_selection_handle(cr, x, y, WAYTATOR_SELECT_HANDLE_RADIUS);
-  }
+  waytator_annotate_draw_selection(cr, stroke, &matrix);
 }
 
 static GtkWidget *

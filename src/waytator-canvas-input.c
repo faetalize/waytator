@@ -1,5 +1,6 @@
 #include "waytator-window-private.h"
 
+#include "waytator-annotate.h"
 #include "waytator-stroke.h"
 #include "waytator-tablet-button.h"
 #include "waytator-transform.h"
@@ -906,18 +907,6 @@ waytator_window_pad_event(GtkEventControllerLegacy *controller,
 
 #define WAYTATOR_ZOOM_STEP 1.15
 
-static gboolean
-waytator_tool_uses_angle_snapping(WaytatorTool tool)
-{
-  return tool == WAYTATOR_TOOL_LINE || tool == WAYTATOR_TOOL_ARROW;
-}
-
-static gboolean
-waytator_tool_uses_aspect_ratio_snapping(WaytatorTool tool)
-{
-  return tool == WAYTATOR_TOOL_RECTANGLE || tool == WAYTATOR_TOOL_CIRCLE;
-}
-
 gboolean
 waytator_window_snap_modifier_active(GtkGestureDrag *gesture,
                                      WaytatorWindow *self)
@@ -942,39 +931,15 @@ waytator_window_maybe_snap_shape_endpoint(GtkGestureDrag *gesture,
                                           double         *x,
                                           double         *y)
 {
+  const WaytatorPoint *start;
+
   if (self->current_stroke == NULL
       || self->current_stroke->points->len == 0
-      || x == NULL
-      || y == NULL)
+      || !waytator_window_snap_modifier_active(gesture, self))
     return;
 
-  if (!waytator_window_snap_modifier_active(gesture, self))
-    return;
-
-  {
-    const WaytatorPoint *start = &g_array_index(self->current_stroke->points, WaytatorPoint, 0);
-    const double dx = *x - start->x;
-    const double dy = *y - start->y;
-
-    if (fabs(dx) < 0.0001 && fabs(dy) < 0.0001)
-      return;
-
-    if (waytator_tool_uses_angle_snapping(self->active_tool)) {
-      const double distance = hypot(dx, dy);
-      const double snapped_angle = round(atan2(dy, dx) / (G_PI / 4.0)) * (G_PI / 4.0);
-
-      *x = start->x + cos(snapped_angle) * distance;
-      *y = start->y + sin(snapped_angle) * distance;
-      return;
-    }
-
-    if (waytator_tool_uses_aspect_ratio_snapping(self->active_tool)) {
-      const double side = MAX(fabs(dx), fabs(dy));
-
-      *x = start->x + (dx < 0.0 ? -side : side);
-      *y = start->y + (dy < 0.0 ? -side : side);
-    }
-  }
+  start = &g_array_index(self->current_stroke->points, WaytatorPoint, 0);
+  waytator_annotate_snap_end(self->active_tool, start->x, start->y, x, y);
 }
 
 double
