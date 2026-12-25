@@ -156,6 +156,8 @@ To turn OCR off on a package you build yourself, override it with `enableOcr = f
 
 `gifski` for better looking GIFs
 
+`polkit` for showing shortcuts on recordings
+
 4) Install into `~/.local`:
 
 ```bash
@@ -304,6 +306,26 @@ waytator --stop-recording       # stop the recording, never start one
 ```
 
 Run the same command again to stop, or bind `--stop-recording` to a key of its own. Recordings are saved to your Screencasts folder, copied to the clipboard and opened in the editor. Copying and opening the editor can be turned off in Preferences → Recordings, and the folder changed there.
+
+#### Showing the shortcuts you press
+
+Showing off your setup? waytator puts the shortcuts you press on the recording as key caps, each with a label that says what it does. It works on any compositor.
+
+List them in Preferences → Recordings, such as `Super+T` with the label `Open terminal`, and turn on Show shortcuts. The bar that starts a recording has a button for it too.
+
+In the editor each one is an annotation like any other: move it, change its words or delete it. They are stored in the recording, so they are there again whenever you open it. Without the editor, or with `--notify`, they are put on the video before it is saved and copied.
+
+**Recording asks for your password.** Wayland lets no app see keys meant for another one, so a small helper reads the keyboard with root's rights:
+
+* it only tells waytator when a shortcut from your list is pressed, never what you type. A letter or a digit has to have `Ctrl`, `Alt` or `Super` with it, and the right `Alt` key alone doesn't count, since it types characters on many layouts
+* it gives root's rights up before it reads the first key, and ends with the recording
+* it is two files, written to be read: [`waytator-shortcut-helper.c`](src/waytator-shortcut-helper.c) and [`waytator-shortcut-rules.c`](src/waytator-shortcut-rules.c)
+
+What it needs and can't do:
+
+* polkit's `pkexec`, and a polkit agent to ask for the password. Most desktops have one, but on niri and other bare compositors you may have to start one yourself
+* a letter and its modifier have to be on the same keyboard
+* it doesn't see mouse buttons, or a keyboard you plug in while recording
 
 ### Running in background
 
