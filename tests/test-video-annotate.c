@@ -1,10 +1,9 @@
 //drawing on a video and changing what was drawn, with a view in a window on a Broadway display of the test's own. the
-//pointer and the fingers are real events: the test speaks to broadwayd the way a browser showing the window would, so
-//they go through GTK's own gestures. there is no pen on Broadway, so for one the pointer's events are passed off as a
-//pen's, see test_pen
+//pointer and the fingers are real events, see window-input.h. there is no pen on Broadway, so for one the pointer's
+//events are passed off as a pen's, see test_pen
+#include "window-input.h"
 #include "window-test.h"
 
-#include <gio/gunixsocketaddress.h>
 #include <dlfcn.h>
 #include <math.h>
 
@@ -15,22 +14,6 @@
 #define TEST_WIDTH 1920
 #define TEST_HEIGHT 1080
 #define TEST_SECOND WAYTATOR_VIDEO_SECOND
-
-//the first bytes of a message from a browser, as gdk/broadway/broadway-protocol.h has them
-enum {
-  TEST_WIRE_ENTER = 0,
-  TEST_WIRE_LEAVE = 1,
-  TEST_WIRE_MOVE = 2,
-  TEST_WIRE_PRESS = 3,
-  TEST_WIRE_RELEASE = 4,
-  TEST_WIRE_TOUCH = 5,
-  TEST_WIRE_ROUNDTRIP = 14,
-};
-
-//what broadwayd asks at the end of each frame a window draws, for the browser to say it has shown it: this, a serial,
-//the window's surface in two bytes and a tag in four, lowest byte first
-#define TEST_WIRE_OP_ROUNDTRIP 16
-#define TEST_WIRE_ROUNDTRIP_LENGTH 11
 
 typedef struct {
   WaytatorVideoEdit *edit;
@@ -56,14 +39,6 @@ typedef struct {
   gint64 pause_at;
   gboolean busy;
 } TestVideo;
-
-static GSocketConnection *test_wire;
-//what came over it and isn't a whole message yet
-static GByteArray *test_wire_rest;
-//the surface that drew last. broadwayd counts them up, and a window isn't told its own
-static gint32 test_surface;
-//the clock of the browser, in milliseconds
-static gint32 test_clock = 1000;
 
 //--- a pen
 
@@ -107,109 +82,7 @@ gdk_event_get_axis(GdkEvent  *event,
   return real(event, axis, value);
 }
 
-//--- the browser
-
-//one message, masked the way a browser has to
-static void
-test_wire_send(const gint32 *values,
-               guint         n_values)
-{
-  static const guint8 mask[4] = { 1, 2, 3, 4 };
-  guint8 frame[128] = { 0x82, (guint8) (0x80 | (n_values * 4)), 1, 2, 3, 4 };
-
-  g_assert_cmpuint(n_values * 4, <, 120);
-  for (guint i = 0; i < n_values; i++) {
-    const guint32 value = GUINT32_TO_BE((guint32) values[i]);
-
-    memcpy(frame + 6 + i * 4, &value, 4);
-  }
-  for (guint i = 0; i < n_values * 4; i++)
-    frame[6 + i] ^= mask[i % 4];
-  g_assert_true(g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(test_wire)),
-                                          frame, 6 + n_values * 4, NULL, NULL, NULL));
-}
-
-//a whole message of broadwayd's. a window draws no other frame before the last one is answered, and gets no motion either
-static void
-test_wire_message(const guint8 *data,
-                  gsize         length)
-{
-  const guint8 *op = data + length - TEST_WIRE_ROUNDTRIP_LENGTH;
-  guint32 tag;
-
-  if (length < TEST_WIRE_ROUNDTRIP_LENGTH || op[0] != TEST_WIRE_OP_ROUNDTRIP)
-    return;
-
-  memcpy(&tag, op + 7, 4);
-  test_surface = op[5] | op[6] << 8;
-  test_wire_send((const gint32[]) { TEST_WIRE_ROUNDTRIP, 0, 0, test_surface, (gint32) GUINT32_FROM_LE(tag) }, 5);
-}
-
-static gboolean
-test_wire_readable(GSocket     *socket,
-                   GIOCondition condition,
-                   gpointer     user_data)
-{
-  static guint8 bytes[65536];
-  const gssize n_bytes = g_socket_receive_with_blocking(socket, (char *) bytes, sizeof bytes, FALSE, NULL, NULL);
-
-  (void) condition;
-  (void) user_data;
-
-  if (n_bytes > 0)
-    g_byte_array_append(test_wire_rest, bytes, (guint) n_bytes);
-  while (test_wire_rest->len >= 2) {
-    const guint8 *data = test_wire_rest->data;
-    gsize header = 2;
-    guint64 length = data[1] & 0x7f;
-
-    //a length that doesn't fit there follows in two or eight bytes
-    if (length >= 126) {
-      const guint n_length = length == 126 ? 2 : 8;
-
-      header += n_length;
-      if (test_wire_rest->len < header)
-        break;
-      length = 0;
-      for (guint i = 0; i < n_length; i++)
-        length = length << 8 | data[2 + i];
-    }
-    if (test_wire_rest->len < header + length)
-      break;
-    test_wire_message(data + header, length);
-    g_byte_array_remove_range(test_wire_rest, 0, (guint) (header + length));
-  }
-  return G_SOURCE_CONTINUE;
-}
-
-static void
-test_wire_open(void)
-{
-  static const char request[] = "GET /socket HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
-                                "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
-                                "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: broadway\r\n"
-                                "Origin: http://localhost\r\n\r\n";
-  g_autoptr(GSocketClient) client = g_socket_client_new();
-  g_autofree char *path = g_build_filename(g_getenv("XDG_RUNTIME_DIR"), "http", NULL);
-  g_autoptr(GSocketAddress) address = g_unix_socket_address_new(path);
-  g_autoptr(GError) error = NULL;
-  g_autoptr(GSource) source = NULL;
-  char reply[4096];
-
-  test_wire = g_socket_client_connect(client, G_SOCKET_CONNECTABLE(address), NULL, &error);
-  g_assert_no_error(error);
-  g_assert_true(g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(test_wire)),
-                                          request, strlen(request), NULL, NULL, &error));
-  g_assert_cmpint(g_input_stream_read(g_io_stream_get_input_stream(G_IO_STREAM(test_wire)),
-                                      reply, sizeof reply, NULL, &error), >, 0);
-  g_assert_no_error(error);
-  g_assert_true(g_str_has_prefix(reply, "HTTP/1.1 101"));
-
-  test_wire_rest = g_byte_array_new();
-  source = g_socket_create_source(g_socket_connection_get_socket(test_wire), G_IO_IN, NULL);
-  g_source_set_callback(source, G_SOURCE_FUNC(test_wire_readable), NULL, NULL);
-  g_source_attach(source, NULL);
-}
+//--- the pointer and the fingers
 
 static gboolean
 test_give_up(gpointer user_data)
@@ -444,8 +317,7 @@ test_video_new(void)
   GtkEventController *seen = gtk_event_controller_legacy_new();
   gint32 last_surface;
 
-  if (test_wire == NULL)
-    test_wire_open();
+  test_wire_open();
   last_surface = test_surface;
 
   for (guint i = 0; i < 100; i++) {

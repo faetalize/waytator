@@ -441,6 +441,7 @@ test('window-trash', test_window_trash, timeout: 60)
 test_video_annotate = executable(
   'test-video-annotate',
   'test-video-annotate.c',
+  'window-input.c',
   'window-test.c',
   include_directories: waytator_include,
   c_args: waytator_c_args,
