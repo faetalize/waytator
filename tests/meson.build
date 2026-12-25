@@ -512,9 +512,9 @@ test('stroke', test_stroke)
 test_select = executable(
   'test-select',
   'test-select.c',
+  files('../src/waytator-select.c'),
   waytator_stroke_types_sources,
   waytator_stroke_sources,
-  waytator_annotate_sources,
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep],
 )
