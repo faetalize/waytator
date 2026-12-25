@@ -1673,6 +1673,38 @@ random_edit(WaytatorVideoEdit *edit,
   }
 }
 
+//a few microseconds of footage that change sides at an edge are nothing to see at 8 times the speed and a gap at a
+//quarter of it. the object lies over them all the same
+static void
+test_object_over_moved_edge(void)
+{
+  for (gint64 by = 0; by <= MS(6); by += MS(1)) {
+    g_autoptr(WaytatorVideoEdit) edit = make_long_edit(30, MS(10000));
+    g_autoptr(WaytatorVideoState) before = NULL;
+    g_autoptr(WaytatorVideoState) after = NULL;
+    guint blur;
+    guint line;
+
+    set_speed(edit, 166667, 433333, 0.25);
+    before = waytator_video_edit_get_state(edit);
+    set_speed(edit,
+              waytator_video_state_get_segment_start(before, 2),
+              waytator_video_state_get_segment_start(before, 2) + MS(1000),
+              8.0);
+    blur = add_object(edit, WAYTATOR_TOOL_BLUR, 0, duration(edit));
+    line = add_object(edit, WAYTATOR_TOOL_LINE, 0, duration(edit));
+    settle(edit);
+
+    g_assert_true(waytator_video_edit_move_edge(edit, 2, 433333 + by));
+    after = waytator_video_edit_get_state(edit);
+    //microseconds past where it was, or there would be nothing to get wrong
+    g_assert_cmpint(waytator_video_state_get_segment(after, 2)->source_start, ==, 433349);
+    g_assert_cmpuint(n_objects(edit), ==, 2);
+    assert_object(edit, blur, 0, duration(edit));
+    assert_object(edit, line, 0, duration(edit));
+  }
+}
+
 //whatever is done to the footage, an object ends up over the footage it covered and nothing else, whether each edit is
 //on its own or several of them follow from the same start. the seed is fixed, so it always tries the same edits
 static void
@@ -1967,6 +1999,7 @@ main(int   argc,
   g_test_add_func("/video-edit/objects-mixed-group", test_objects_mixed_group);
   g_test_add_func("/video-edit/objects-grow", test_objects_grow);
   g_test_add_func("/video-edit/blur-comes-apart", test_blur_comes_apart);
+  g_test_add_func("/video-edit/object-over-moved-edge", test_object_over_moved_edge);
   g_test_add_func("/video-edit/objects-cover-their-footage", test_objects_cover_their_footage);
 
   return g_test_run();

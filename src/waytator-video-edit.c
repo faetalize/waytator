@@ -787,6 +787,9 @@ typedef struct {
   guint segment;
   double start;
   double end;
+  //too short to say that the object is there. it still joins what plays before and after it: the few microseconds that
+  //rounding leaves of fast footage can be a gap longer than that in slow footage
+  gboolean sliver;
 } WaytatorVideoPiece;
 
 static int
@@ -829,18 +832,19 @@ waytator_video_state_add_pieces(const WaytatorVideoState *base,
 
   for (guint i = 0; i < state->segments->len; i++) {
     const WaytatorVideoSegment *segment = &g_array_index(state->segments, WaytatorVideoSegment, i);
-    WaytatorVideoPiece piece = { i, MAX(start, segment->source_start), MIN(end, segment->source_end) };
-    const double length = piece.end - piece.start;
+    WaytatorVideoPiece piece = { i, MAX(start, segment->source_start), MIN(end, segment->source_end), FALSE };
+    double length;
 
-    if (length <= 0
-        || (length < segment->source_end - segment->source_start
-            && waytator_video_is_sliver(length, end - start, MAX(from->speed, segment->speed))))
+    if (piece.end <= piece.start)
       continue;
 
     if (grows_start && piece.start == start)
       piece.start = MAX(segment->source_start, waytator_video_state_used_before(base, index, from->source_start));
     if (grows_end && piece.end == end)
       piece.end = MIN(segment->source_end, waytator_video_state_used_after(base, index, from->source_end));
+    length = piece.end - piece.start;
+    piece.sliver = length < segment->source_end - segment->source_start
+                && waytator_video_is_sliver(length, end - start, MAX(from->speed, segment->speed));
     //up against an edge exactly, which is how it is told whether the object carries on in the next segment
     if ((piece.start - segment->source_start) / segment->speed <= WAYTATOR_VIDEO_EDGE_SLACK)
       piece.start = segment->source_start;
@@ -890,7 +894,7 @@ waytator_video_state_find_pieces(const WaytatorVideoState        *base,
   return pieces;
 }
 
-//pieces that play one right after the other
+//pieces that play one right after the other, from the first to the last that isn't a sliver
 typedef struct {
   gint64 start;
   gint64 end;
@@ -918,18 +922,25 @@ waytator_video_state_find_runs(const WaytatorVideoState *state,
 
   for (guint i = 0; i < pieces->len;) {
     const WaytatorVideoPiece *first = &g_array_index(pieces, WaytatorVideoPiece, i);
+    WaytatorVideoPiece reached = *first;
     WaytatorVideoPiece last = *first;
     const WaytatorVideoSegment *segment;
     WaytatorVideoRun run;
 
-    for (i++; i < pieces->len; i++) {
+    i++;
+    if (first->sliver)
+      continue;
+
+    for (; i < pieces->len; i++) {
       const WaytatorVideoPiece *next = &g_array_index(pieces, WaytatorVideoPiece, i);
 
-      if (!waytator_video_state_piece_follows(state, &last, next))
+      if (!waytator_video_state_piece_follows(state, &reached, next))
         break;
 
-      last.end = next->segment == last.segment ? MAX(last.end, next->end) : next->end;
-      last.segment = next->segment;
+      reached.end = next->segment == reached.segment ? MAX(reached.end, next->end) : next->end;
+      reached.segment = next->segment;
+      if (!next->sliver)
+        last = reached;
     }
 
     segment = &g_array_index(state->segments, WaytatorVideoSegment, first->segment);
