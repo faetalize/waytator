@@ -1462,7 +1462,8 @@ waytator_capture_modes_add(WaytatorCaptureModes *self,
                            GtkWidget            *button)
 {
   gtk_widget_set_parent(button, GTK_WIDGET(self));
-  g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_modes_button_toggled), self);
+  //not after this is gone: Window closes the overlay from a handler of the same click
+  g_signal_connect_object(button, "toggled", G_CALLBACK(waytator_capture_modes_button_toggled), self, G_CONNECT_DEFAULT);
 }
 
 static void

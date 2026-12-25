@@ -810,15 +810,19 @@ show_overlay(void)
                                                      NULL, overlay_done, NULL));
 }
 
-//picking a window is a choice made at once
+//picking a window is a choice made at once, which takes the overlay down under the button that was clicked. nothing may
+//touch what is gone, and GTK noticing that it was is a failure here
 static gboolean
 choose(void)
 {
   GtkWidget *window_button = find_in_windows(GTK_TYPE_TOGGLE_BUTTON, "Window");
+  GLogLevelFlags fatal;
   gboolean show;
 
   g_assert_nonnull(window_button);
-  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(window_button), TRUE);
+  fatal = g_log_set_always_fatal(G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
+  test_click(window_button);
+  g_log_set_always_fatal(fatal);
   g_assert_nonnull(chosen);
   show = chosen->show_shortcuts;
   g_clear_pointer(&chosen, waytator_record_choice_free);
