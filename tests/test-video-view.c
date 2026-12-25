@@ -5,6 +5,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 
+#include "waytator-annotate.h"
 #include "waytator-stroke.h"
 #include "waytator-video-overlay.h"
 #include "waytator-video-player.h"
@@ -197,19 +198,35 @@ test_annotating_leaves_room(void)
   g_assert_true(waytator_video_view_get_place(test.view, &place));
   g_assert_cmpfloat_with_epsilon(place.y + place.height / 2.0, height / 2.0, 0.001);
 
-  waytator_video_view_set_annotating(test.view, TRUE, height / 2);
+  //in a short view the picture gets all the rest
+  waytator_video_view_set_annotating(test.view, TRUE, height - 100);
   g_assert_true(waytator_video_view_get_place(test.view, &place));
   g_assert_cmpfloat_with_epsilon(place.y, 0.0, 0.001);
-  g_assert_cmpfloat_with_epsilon(place.y + place.height, height - height / 2, 0.001);
+  g_assert_cmpfloat_with_epsilon(place.y + place.height, 100.0, 0.001);
   g_assert_cmpfloat_with_epsilon(place.x + place.width / 2.0, width / 2.0, 0.001);
   g_assert_cmphex(test_view_pixel(&test, width / 2.0 - 10.0, place.height - 6.0), ==, TEST_RED);
   g_assert_cmphex(test_view_pixel(&test, width / 2.0 - 10.0, place.height + 2.0), ==, 0);
 
-  waytator_video_view_set_annotating(test.view, TRUE, height);
-  g_assert_false(waytator_video_view_get_place(test.view, &place));
-  waytator_video_view_set_annotating(test.view, FALSE, height);
+  //in a higher one there is room over it, up to what the knob takes. a picture that leaves more by itself stays in the
+  //middle
+  waytator_video_view_set_annotating(test.view, TRUE, height - 160);
   g_assert_true(waytator_video_view_get_place(test.view, &place));
-  g_assert_cmpfloat_with_epsilon(place.y + place.height / 2.0, height / 2.0, 0.001);
+  g_assert_cmpfloat_with_epsilon(place.y, 20.0, 0.001);
+  g_assert_cmpfloat_with_epsilon(place.y + place.height, 160.0, 0.001);
+  gtk_window_set_default_size(GTK_WINDOW(test.window), 320, 500);
+  while (gtk_widget_get_height(GTK_WIDGET(test.view)) < height + 100)
+    g_main_context_iteration(NULL, TRUE);
+  waytator_video_view_set_annotating(test.view, TRUE, 100);
+  g_assert_true(waytator_video_view_get_place(test.view, &place));
+  g_assert_cmpfloat(place.y, >, 60.0);
+  g_assert_cmpfloat_with_epsilon(place.y + place.height / 2.0,
+                                 (gtk_widget_get_height(GTK_WIDGET(test.view)) - 100) / 2.0, 0.001);
+
+  waytator_video_view_set_annotating(test.view, TRUE, 10000);
+  g_assert_false(waytator_video_view_get_place(test.view, &place));
+  waytator_video_view_set_annotating(test.view, FALSE, 10000);
+  g_assert_true(waytator_video_view_get_place(test.view, &place));
+  g_assert_cmpfloat_with_epsilon(place.y + place.height / 2.0, gtk_widget_get_height(GTK_WIDGET(test.view)) / 2.0, 0.001);
 
   waytator_video_view_set_cropping(test.view, TRUE);
   g_assert_false(waytator_video_view_get_place(test.view, &place));
@@ -1103,6 +1120,31 @@ test_selection_is_marked(void)
   g_assert_false(test_is_marked(&test, 8, 20, 18, 30));
 }
 
+//what is selected at the very top of a picture that fills the view still has the knob that turns it, whole and in reach
+static void
+test_knob_stays_on_the_view(void)
+{
+  g_auto(TestView) test = test_view_new();
+  const guint id = test_add_box(&test, 0, WAYTATOR_VIDEO_SECOND, TEST_GREEN, 24, 0, 40, 10);
+  g_autoptr(WaytatorVideoObject) same = test_box_new(TEST_GREEN, 24, 0, 40, 10);
+  const int height = gtk_widget_get_height(GTK_WIDGET(test.view));
+  WaytatorVideoPlace place;
+  WaytatorSelectArea area;
+
+  waytator_video_view_set_texture(test.view, test.frame, test_segment(&test, 0));
+  waytator_video_view_set_selected(test.view, &id, 1);
+  //as high as leaves the picture less than the width of the window
+  waytator_video_view_set_annotating(test.view, TRUE, height - 200);
+  g_assert_true(waytator_video_view_get_place(test.view, &place));
+  g_assert_true(waytator_annotate_get_selection_area(waytator_video_object_get_stroke(same),
+                                                     &place.to_target, &area));
+  g_assert_cmpfloat(area.top, >=, 0.0);
+  g_assert_cmpfloat(area.top, <, place.y - 30.0);
+  //a little under its edge, where it is white
+  g_assert_cmpint(test_difference(test_view_pixel(&test, (area.left + area.right) / 2.0 + 5.0, area.top + 7.0),
+                                  TEST_WHITE), <, 60);
+}
+
 static void
 test_guides_cross_the_middle(void)
 {
@@ -1414,6 +1456,7 @@ test_add_all(void)
   g_test_add_func("/video-view/closes-while-drawing", test_closes_while_drawing);
   g_test_add_func("/video-view/latest-step-wins", test_latest_step_wins);
   g_test_add_func("/video-view/selection-is-marked", test_selection_is_marked);
+  g_test_add_func("/video-view/knob-stays-on-the-view", test_knob_stays_on_the_view);
   g_test_add_func("/video-view/guides-cross-the-middle", test_guides_cross_the_middle);
   g_test_add_func("/video-view/place-is-told", test_place_is_told);
   g_test_add_func("/video-view/keeps-a-height", test_keeps_a_height);
