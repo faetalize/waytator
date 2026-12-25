@@ -503,6 +503,7 @@ static const TestRate test_rates[] = {
   //a screen where little happens
   { "libx264", 60, { 0, 1700000, 2100000 }, 60 },
   { "mjpeg", 60, { 0, 1700000, 2100000 }, 30 },
+  { "mjpeg", 90000, { 0, 1125722 }, 30 },
   //one where the clock ticks
   { "libx264", 30, { 0, 1000000, 2000000, 3000000, 4000000, 5000000 }, 30 },
   //some pictures in a hurry before nothing moves, as a compositor sent them. they look like 240 a second
@@ -570,7 +571,7 @@ test_rate(gconstpointer data)
     g_assert_cmpint(avcodec_send_frame(encoder, i < n_frames ? frame : NULL), >=, 0);
     while (avcodec_receive_packet(encoder, packet) >= 0) {
       //only the last one's counts in an mp4, which leaves a picture out that lasts for no time
-      packet->duration = av_rescale_q(test->times[1], (AVRational) { 1, G_USEC_PER_SEC }, encoder->time_base);
+      packet->duration = MAX(1, av_rescale_q(1, (AVRational) { 1, test->rate }, encoder->time_base));
       av_packet_rescale_ts(packet, encoder->time_base, stream->time_base);
       g_assert_cmpint(av_interleaved_write_frame(output, packet), >=, 0);
     }

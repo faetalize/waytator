@@ -235,7 +235,7 @@ waytator_video_stream_rate(const AVStream *stream)
   const AVRational average = stream->avg_frame_rate;
   const AVRational guess = waytator_video_rate_is_sane(stream->r_frame_rate) ? stream->r_frame_rate : average;
   const gboolean slow = !waytator_video_rate_is_sane(guess) || av_q2d(guess) < WAYTATOR_VIDEO_SLOW_RATE;
-  const gboolean even = waytator_video_rate_is_sane(guess)
+  const gboolean even = waytator_video_rate_is_sane(stream->r_frame_rate)
                      && waytator_video_rate_is_sane(average)
                      && fabs(av_q2d(guess) - av_q2d(average)) < av_q2d(guess) * 0.05;
   AVRational rate = guess;
