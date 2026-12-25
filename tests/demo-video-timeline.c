@@ -852,6 +852,37 @@ demo_says(Demo                    *demo,
   return g_strcmp0(pango_layout_get_text(layout), expected) == 0;
 }
 
+//what a pointer resting there is told, or NULL for nothing
+static char *
+demo_tooltip(Demo   *demo,
+             double  x,
+             double  y)
+{
+  GtkWidget *widget = GTK_WIDGET(demo->timeline);
+  g_autoptr(GtkTooltip) tooltip = g_object_new(GTK_TYPE_TOOLTIP, NULL);
+  WaytatorTimelineHit hit;
+
+  if (!GTK_WIDGET_GET_CLASS(widget)->query_tooltip(widget, (int) x, (int) y, FALSE, tooltip))
+    return NULL;
+
+  waytator_video_timeline_hit(demo->timeline, (int) x, (int) y, FALSE, &hit);
+  return waytator_video_timeline_describe_chip(demo->timeline,
+                                               waytator_video_lanes_find(demo->timeline->lanes, hit.object));
+}
+
+static gboolean
+demo_chip_tells(Demo       *demo,
+                guint       id,
+                const char *expected)
+{
+  const graphene_rect_t chip = demo_chip(demo, id);
+  g_autofree char *told = demo_tooltip(demo,
+                                       chip.origin.x + chip.size.width / 2,
+                                       chip.origin.y + chip.size.height / 2);
+
+  return g_strcmp0(told, expected) == 0;
+}
+
 static void
 demo_check_objects(Demo *demo)
 {
@@ -952,6 +983,35 @@ demo_check_objects(Demo *demo)
                 "a text's chip says what it does");
     demo_expect(demo, demo_says(demo, waytator_video_lanes_find(timeline->lanes, arrow), "Hello", ""),
                 "an arrow's has nothing but its icon");
+  }
+
+  //what its tooltip says
+  {
+    g_autoptr(GString) hours = g_string_new(NULL);
+    g_autofree char *endless = g_strnfill(500, 'e');
+    g_autofree char *start = g_strnfill(WAYTATOR_TIMELINE_TOOLTIP_LENGTH, 'e');
+    g_autofree char *expected = g_strdup_printf("Text\n%s…\n0:45.00 to 0:45.25", start);
+    const guint lines = demo_add_object(edit, WAYTATOR_TOOL_TEXT, 80, 88.5, 0xffffffff, "One\ntwo & <three>");
+    const guint tiny = demo_add_object(edit, WAYTATOR_TOOL_TEXT, 45, 45.25, 0xffffffff, endless);
+    const graphene_rect_t chip = demo_chip(demo, tiny);
+    const double y = chip.origin.y + chip.size.height / 2;
+    g_autofree char *near = demo_tooltip(demo, chip.origin.x - 6, y);
+    g_autofree char *beside = demo_tooltip(demo, demo_x(demo, 95), y);
+    g_autofree char *above = demo_tooltip(demo, chip.origin.x, demo_rail_y(demo, WAYTATOR_VIDEO_RAIL_AUDIO));
+
+    demo_expect(demo, gtk_widget_get_has_tooltip(GTK_WIDGET(timeline)) && demo_chip_tells(demo, arrow, "Arrow\n0:10.00 to 0:13.00"),
+                "a chip's tooltip says what it is and when it shows");
+    demo_expect(demo, demo_chip_tells(demo, lines, "Text\nOne two & <three>\n1:20.00 to 1:28.50"), "with the words of a text");
+    demo_expect(demo, demo_chip_tells(demo, word[1], "Brush, 3 strokes\n1:10.00 to 1:16.00"), "with the number of strokes");
+    demo_expect(demo, demo_chip_tells(demo, tiny, expected), "with the start of a text that goes on and on");
+    demo_expect(demo, g_strcmp0(near, expected) == 0, "a tiny chip tells it a little beside it too");
+    waytator_video_timeline_append_time(hours, S(3661.5), TRUE);
+    demo_expect(demo, g_str_equal(hours->str, "1:01:01.50"), "in a video over an hour long it counts the hours");
+    demo_expect(demo, beside == NULL && above == NULL, "nothing else on the rails has any");
+    waytator_video_timeline_press(timeline, chip.origin.x + 1, y, 0, FALSE);
+    demo_expect(demo, demo_chip_tells(demo, tiny, NULL), "and neither has what is held");
+    waytator_video_timeline_escape(timeline);
+    waytator_video_edit_remove_objects(edit, (guint[]) { lines, tiny }, 2);
   }
 
   //a double click, and two clicks too far apart in time

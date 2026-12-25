@@ -41,6 +41,8 @@
 //a chip is never drawn narrower than the first, and takes presses over the second
 #define WAYTATOR_TIMELINE_CHIP_MIN_WIDTH 4
 #define WAYTATOR_TIMELINE_CHIP_REACH 24
+//characters of a text that a chip's tooltip shows, a few lines of it
+#define WAYTATOR_TIMELINE_TOOLTIP_LENGTH 200
 
 #define WAYTATOR_TIMELINE_RAIL_OBJECTS 2
 #define WAYTATOR_TIMELINE_N_RAILS 3
@@ -3779,6 +3781,119 @@ waytator_video_timeline_finalize(GObject *object)
   G_OBJECT_CLASS(waytator_video_timeline_parent_class)->finalize(object);
 }
 
+//what the buttons of the tools call them
+static const char *
+waytator_video_timeline_tool_name(WaytatorTool tool)
+{
+  switch (tool) {
+  case WAYTATOR_TOOL_BRUSH:
+    return "Brush";
+  case WAYTATOR_TOOL_MARKER:
+    return "Highlighter";
+  case WAYTATOR_TOOL_RECTANGLE:
+    return "Rectangle";
+  case WAYTATOR_TOOL_CIRCLE:
+    return "Circle";
+  case WAYTATOR_TOOL_LINE:
+    return "Line";
+  case WAYTATOR_TOOL_ARROW:
+    return "Arrow";
+  case WAYTATOR_TOOL_TEXT:
+    return "Text";
+  case WAYTATOR_TOOL_BLUR:
+    return "Blur";
+  case WAYTATOR_TOOL_KEYS:
+    return "Keys";
+  default:
+    g_return_val_if_reached("");
+  }
+}
+
+//a time down to hundredths, the way the editor shows where the playhead is
+static void
+waytator_video_timeline_append_time(GString *text,
+                                    gint64   time,
+                                    gboolean hours)
+{
+  const gint64 seconds = time / WAYTATOR_VIDEO_SECOND;
+  char buffer[32];
+
+  waytator_video_timeline_format_time(buffer,
+                                      sizeof buffer,
+                                      seconds,
+                                      time % WAYTATOR_VIDEO_SECOND / (WAYTATOR_VIDEO_SECOND / 100),
+                                      TRUE,
+                                      hours);
+  g_string_append(text, buffer);
+}
+
+//all there is to know of a chip, since one that is short or on a thin lane shows no more than a color: its tool or how
+//many strokes it has, what it says, and when it shows
+static char *
+waytator_video_timeline_describe_chip(WaytatorVideoTimeline   *self,
+                                      const WaytatorVideoChip *chip)
+{
+  const gboolean hours = waytator_video_timeline_duration(self) >= 3600 * WAYTATOR_VIDEO_SECOND;
+  g_autofree char *words = waytator_video_timeline_chip_words(chip);
+  GString *text = g_string_new(waytator_video_timeline_tool_name(waytator_video_object_get_stroke(chip->object)->tool));
+
+  if (chip->n_ids > 1)
+    g_string_append_printf(text, ", %u strokes", chip->n_ids);
+  if (words != NULL && *words != '\0') {
+    const glong length = g_utf8_strlen(words, -1);
+    g_autofree char *start = g_utf8_substring(words, 0, MIN(length, WAYTATOR_TIMELINE_TOOLTIP_LENGTH));
+
+    g_string_append_printf(text, "\n%s%s", start, length > WAYTATOR_TIMELINE_TOOLTIP_LENGTH ? "…" : "");
+  }
+  g_string_append_c(text, '\n');
+  waytator_video_timeline_append_time(text, chip->start, hours);
+  g_string_append(text, " to ");
+  waytator_video_timeline_append_time(text, chip->end, hours);
+  return g_string_free(text, FALSE);
+}
+
+static gboolean
+waytator_video_timeline_query_tooltip(GtkWidget  *widget,
+                                      int         x,
+                                      int         y,
+                                      gboolean    keyboard,
+                                      GtkTooltip *tooltip)
+{
+  WaytatorVideoTimeline *self = WAYTATOR_VIDEO_TIMELINE(widget);
+  const WaytatorVideoChip *chip;
+  WaytatorTimelineHit hit;
+  graphene_rect_t bounds;
+  g_autofree char *text = NULL;
+  double left;
+  double right;
+
+  //what is dragged says by itself how far it has gone
+  if (keyboard || self->drag.mode != WAYTATOR_TIMELINE_DRAG_NONE)
+    return FALSE;
+
+  waytator_video_timeline_hit(self, x, y, FALSE, &hit);
+  chip = hit.object != 0 ? waytator_video_lanes_find(self->lanes, hit.object) : NULL;
+  if (chip == NULL)
+    return FALSE;
+
+  text = waytator_video_timeline_describe_chip(self, chip);
+  gtk_tooltip_set_text(tooltip, text);
+
+  //beside the part of the chip that is in view. gtk only shows it for an area the pointer is in, which can be a little
+  //beside a small chip or in the gap between two lanes. a pixel more than that, as x and y are rounded
+  waytator_video_timeline_chip_bounds(self, chip, &bounds);
+  left = CLAMP(bounds.origin.x, self->gutter, x);
+  right = CLAMP(bounds.origin.x + bounds.size.width, x + 1, MAX(gtk_widget_get_width(widget), x + 1));
+  gtk_tooltip_set_tip_area(tooltip,
+                           &(GdkRectangle) {
+                             (int) left - 1,
+                             (int) bounds.origin.y - 2,
+                             (int) ceil(right - left) + 2,
+                             (int) bounds.size.height + 4,
+                           });
+  return TRUE;
+}
+
 static void
 waytator_video_timeline_class_init(WaytatorVideoTimelineClass *klass)
 {
@@ -3790,6 +3905,7 @@ waytator_video_timeline_class_init(WaytatorVideoTimelineClass *klass)
   widget_class->snapshot = waytator_video_timeline_snapshot;
   widget_class->measure = waytator_video_timeline_measure;
   widget_class->size_allocate = waytator_video_timeline_size_allocate;
+  widget_class->query_tooltip = waytator_video_timeline_query_tooltip;
 
   waytator_video_timeline_signals[SIGNAL_SEEK] = g_signal_new("seek",
                                                              G_TYPE_FROM_CLASS(klass),
@@ -3866,6 +3982,7 @@ waytator_video_timeline_init(WaytatorVideoTimeline *self)
   waytator_video_timeline_update_lanes(self);
 
   gtk_widget_set_focusable(widget, TRUE);
+  gtk_widget_set_has_tooltip(widget, TRUE);
   gtk_widget_set_overflow(widget, GTK_OVERFLOW_HIDDEN);
   self->accent = g_object_new(GTK_TYPE_BOX,
                               "css-name", "accent",
