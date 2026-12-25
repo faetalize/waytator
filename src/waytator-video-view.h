@@ -13,7 +13,8 @@ G_BEGIN_DECLS
 #define WAYTATOR_TYPE_VIDEO_VIEW (waytator_video_view_get_type())
 G_DECLARE_FINAL_TYPE(WaytatorVideoView, waytator_video_view, WAYTATOR, VIDEO_VIEW, GtkWidget)
 
-//how small the picture's room can get. what is above and below the view in a short window has to give way first
+//how small the picture's room can get while a video is open. what is above and below the view in a short window has to
+//give way first
 #define WAYTATOR_VIDEO_VIEW_MIN_HEIGHT 48
 
 //emits "place-changed" when waytator_video_view_get_place gives another place, or none any more: after a resize, a

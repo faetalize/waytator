@@ -1213,6 +1213,11 @@ test_keeps_a_height(void)
   waytator_video_view_set_annotating(test.view, FALSE, 58);
   gtk_widget_measure(GTK_WIDGET(test.view), GTK_ORIENTATION_VERTICAL, -1, &minimum, NULL, NULL, NULL);
   g_assert_cmpint(minimum, ==, WAYTATOR_VIDEO_VIEW_MIN_HEIGHT);
+
+  //a window with an image has the view in it too, and can be as small as ever
+  waytator_video_view_set_edit(test.view, NULL);
+  gtk_widget_measure(GTK_WIDGET(test.view), GTK_ORIENTATION_VERTICAL, -1, &minimum, NULL, NULL, NULL);
+  g_assert_cmpint(minimum, ==, 0);
 }
 
 //----- playback

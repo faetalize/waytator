@@ -1653,6 +1653,7 @@ waytator_video_view_set_edit(WaytatorVideoView *self,
     waytator_video_view_update_showing(self);
     waytator_video_view_update(self);
   }
+  gtk_widget_queue_resize(GTK_WIDGET(self));
   gtk_widget_queue_draw(GTK_WIDGET(self));
   waytator_video_view_check_place(self);
 }
@@ -1915,7 +1916,10 @@ waytator_video_view_measure(GtkWidget      *widget,
 
   (void) for_size;
 
-  *minimum = orientation == GTK_ORIENTATION_VERTICAL ? WAYTATOR_VIDEO_VIEW_MIN_HEIGHT + self->reserved : 0;
+  //nothing without a video: every window has a view in it, and one with an image would not get as small as it can
+  *minimum = orientation == GTK_ORIENTATION_VERTICAL && self->state != NULL
+           ? WAYTATOR_VIDEO_VIEW_MIN_HEIGHT + self->reserved
+           : 0;
   *natural = *minimum;
   *minimum_baseline = -1;
   *natural_baseline = -1;
