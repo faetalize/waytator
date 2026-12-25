@@ -42,6 +42,8 @@ BuildRequires:  dbus-daemon
 Requires:       wl-clipboard
 Requires:       hicolor-icon-theme
 Recommends:     tesseract
+#asks for the password for recordings that show shortcuts
+Recommends:     /usr/bin/pkexec
 
 %description
 Screenshot and record the screen, annotate images and edit videos, all in one
