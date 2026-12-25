@@ -108,7 +108,11 @@ paint_frame(const TestVideo *video,
     for (int x = 0; x < WIDTH; x++) {
       const int quarter = (y >= HEIGHT / 2 ? 2 : 0) + (x >= WIDTH / 2 ? 1 : 0);
 
-      if (video->counted && x >= COUNT_LEFT && x < COUNT_LEFT + COUNT_SIZE && y >= COUNT_TOP && y < COUNT_TOP + COUNT_SIZE)
+      const gboolean counts = video->counted
+                           && x >= COUNT_LEFT && x < COUNT_LEFT + COUNT_SIZE
+                           && y >= COUNT_TOP && y < COUNT_TOP + COUNT_SIZE;
+
+      if (counts)
         memset(rgb->data[0] + y * rgb->linesize[0] + x * 3, frame_level(index), 3);
       else
         memcpy(rgb->data[0] + y * rgb->linesize[0] + x * 3, colours[quarter], 3);
@@ -962,6 +966,44 @@ check_annotated(const AVFrame      *frame,
   av_frame_free(&rgb);
 }
 
+//pictures the gpu has to pad come out turned and flipped without moving by what was padded. 180 is no multiple of 16
+//and 240 is one, the crop is neither way round
+static void
+test_padded(gconstpointer data)
+{
+  const WaytatorVideoCrop crops[] = { { 0, 0, WIDTH, HEIGHT }, { 14, 6, 292, 220 } };
+  g_autofree char *input = make_video_with(&(TestVideo) { .counted = TRUE });
+  g_autoptr(GError) error = NULL;
+  g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(input, NULL, &error);
+
+  g_assert_no_error(error);
+  for (int i = 0; i < 32; i++) {
+    const WaytatorVideoSegment values = { .flip_horizontal = i & 1, .flip_vertical = (i & 2) != 0 };
+    g_autoptr(WaytatorVideoEdit) edit = NULL;
+    g_autoptr(WaytatorVideoState) state = NULL;
+    g_autoptr(WaytatorVideoProfile) profile = test_profile();
+    g_autoptr(GPtrArray) frames = NULL;
+    g_autofree char *output = NULL;
+    guint seen[3] = { 0 };
+
+    edit = waytator_video_edit_new(waytator_video_source_get_frames(source), WIDTH, HEIGHT, FALSE);
+    waytator_video_edit_set_crop(edit, &crops[i / 16]);
+    waytator_video_edit_set_rotation(edit, i / 4);
+    waytator_video_edit_set(edit, 0, G_MAXINT64, &values,
+                            WAYTATOR_VIDEO_FIELD_FLIP_HORIZONTAL | WAYTATOR_VIDEO_FIELD_FLIP_VERTICAL);
+    state = waytator_video_edit_get_state(edit);
+    profile->encoder = GPOINTER_TO_INT(data);
+    profile->quality = 95;
+    profile->max_size = i < 16 ? 180 : 0;
+    g_assert_true(export_to(source, state, profile, "mp4", &output));
+    frames = read_frames(output);
+    g_test_message("crop %d, %d turns, flips %d", i / 16, i / 4 % 4, i % 4);
+    check_annotated(g_ptr_array_index(frames, 0), state, 0, FALSE, seen);
+    g_unlink(output);
+  }
+  g_unlink(input);
+}
+
 //every frame of an export
 static void
 check_annotated_file(const char                 *path,
@@ -969,12 +1011,13 @@ check_annotated_file(const char                 *path,
                      const WaytatorVideoProfile *profile)
 {
   g_autoptr(GPtrArray) frames = read_frames(path);
+  const double seconds = waytator_video_state_get_duration(state) / 1e6;
   const WaytatorVideoFrames *times = waytator_video_state_get_frames(state);
   const double own_rate = (double) times->rate_num / times->rate_den;
   const double rate = profile->max_rate > 0 ? MIN(profile->max_rate, own_rate) : own_rate;
   guint seen[3] = { 0 };
 
-  g_assert_cmpint(abs((int) frames->len - (int) ceil(waytator_video_state_get_duration(state) / 1e6 * rate - 0.01)), <=, 1);
+  g_assert_cmpint(abs((int) frames->len - (int) ceil(seconds * rate - 0.01)), <=, 1);
   for (guint i = 0; i < frames->len; i++)
     check_annotated(g_ptr_array_index(frames, i), state, llround(i * 1e6 / rate),
                     profile->encoder != WAYTATOR_VIDEO_ENCODER_SOFTWARE, seen);
@@ -982,9 +1025,9 @@ check_annotated_file(const char                 *path,
     g_assert_cmpint(seen[box], >, 0);
 }
 
-//a video of a second: a quarter of it at a quarter of the speed, a half mirrored, and the rest upside down on top of that.
-//the boxes come and go in the first part in the middle of a frame that is shown four times, and lie across where the
-//others begin
+//a video of a second: a quarter of it at a quarter of the speed, a half mirrored, and the rest upside down on top of
+//that. the boxes come and go in the first part in the middle of a frame that is shown four times, and lie across where
+//the others begin
 static WaytatorVideoEdit *
 make_annotated_edit(WaytatorVideoSource *source,
                     int                  rotation)
@@ -1036,6 +1079,7 @@ static const AnnotatedCase annotated_cases[] = {
   { "software-rgb", SOFTWARE, { .counted = TRUE, .lossless = TRUE, .rgb = TRUE }, 0, WHOLE, 0, 0, 0 },
   { "automatic", AUTOMATIC, { .counted = TRUE }, 0, WHOLE, 0, 0, 0 },
   { "automatic-turned", AUTOMATIC, { .counted = TRUE }, 1, WHOLE, 0, 0, 0 },
+  { "automatic-small", AUTOMATIC, { .counted = TRUE }, 2, WHOLE, 180, 15, 0 },
   { "automatic-cropped", AUTOMATIC, { .counted = TRUE }, 3, { 14, 6, 300, 234 }, 0, 0, 0 },
   { "automatic-from-memory", AUTOMATIC, { .counted = TRUE, .lossless = TRUE }, 0, WHOLE, 0, 0, 0 },
 };
@@ -1114,9 +1158,11 @@ test_annotated_colours(gconstpointer data)
         g_assert_cmpint(yuv->color_range, ==, tests[i].range);
       for (int plane = 0; plane < 3; plane++) {
         const int sub = plane > 0 ? 2 : 1;
+        const guint8 white = yuv->data[plane][50 / sub * yuv->linesize[plane] + 70 / sub];
+        const guint8 red = yuv->data[plane][190 / sub * yuv->linesize[plane] + 255 / sub];
 
-        g_assert_cmpint(abs(yuv->data[plane][50 / sub * yuv->linesize[plane] + 70 / sub] - tests[i].white[plane]), <=, 2);
-        g_assert_cmpint(abs(yuv->data[plane][190 / sub * yuv->linesize[plane] + 255 / sub] - tests[i].red[plane]), <=, 2);
+        g_assert_cmpint(abs(white - tests[i].white[plane]), <=, 2);
+        g_assert_cmpint(abs(red - tests[i].red[plane]), <=, 2);
       }
     }
     g_unlink(output);
@@ -1279,6 +1325,10 @@ main(int   argc,
   g_test_add_data_func("/video-export/transforms/automatic",
                        GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_AUTO), test_transforms);
   g_test_add_func("/video-export/transforms/decoded-in-memory", test_decoded_in_memory);
+  g_test_add_data_func("/video-export/transforms/padded/software",
+                       GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_SOFTWARE), test_padded);
+  g_test_add_data_func("/video-export/transforms/padded/automatic",
+                       GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_AUTO), test_padded);
   g_test_add_func("/video-export/crop-and-speed", test_crop_and_speed);
   g_test_add_data_func("/video-export/sound/aac", GINT_TO_POINTER(WAYTATOR_VIDEO_SOUND_AAC), test_sound);
   g_test_add_data_func("/video-export/sound/opus", GINT_TO_POINTER(WAYTATOR_VIDEO_SOUND_OPUS), test_sound);

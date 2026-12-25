@@ -446,6 +446,15 @@ waytator_export_clear_palette_graph(WaytatorExporter *exporter)
   memset(&exporter->palette_graph, 0, sizeof exporter->palette_graph);
 }
 
+//whether the gpu turns and flips a picture right. its pictures are padded to whole blocks of 16 pixels, and Mesa turns
+//one over with the padding, so the picture moves by as much and a strip of the padding shows. that is so for a 1080p
+//video
+static gboolean
+waytator_export_turns_on_gpu(const WaytatorExportPlan *plan)
+{
+  return plan->scaled_width % 16 == 0 && plan->scaled_height % 16 == 0;
+}
+
 //the filters a frame goes through: crop, scale, turn and flip, and the format the picture is finished in
 static char *
 waytator_export_graph_description(WaytatorExporter  *exporter,
@@ -460,8 +469,10 @@ waytator_export_graph_description(WaytatorExporter  *exporter,
     //the crop rides along on the frame, and scaling on the gpu is what applies it
     g_string_append_printf(description, "scale_vaapi=w=%d:h=%d:format=nv12",
                            plan->scaled_width, plan->scaled_height);
-    if (direction != NULL)
+    if (direction != NULL && waytator_export_turns_on_gpu(plan))
       g_string_append_printf(description, ",transpose_vaapi=dir=%s", direction);
+    else if (direction != NULL)
+      g_string_append_printf(description, ",hwdownload,format=nv12,%s", software);
     return g_string_free(g_steal_pointer(&description), FALSE);
   }
 
