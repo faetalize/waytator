@@ -744,6 +744,49 @@ test_a_slider_is_one_step(void)
   g_assert_cmpfloat_with_epsilon(test_stroke(test, 0)->width, width, 0.001);
 }
 
+static void
+test_wait_for(guint milliseconds)
+{
+  gboolean done = FALSE;
+
+  g_timeout_add(milliseconds, test_give_up, &done);
+  while (!done)
+    g_main_context_iteration(NULL, TRUE);
+}
+
+//the options go away under a slider that is still held, and never hear that it was let go
+static void
+test_a_slider_lost_is_let_go(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorWindow *window = test->window;
+  GtkWidget *scale = GTK_WIDGET(window->width_scale);
+  double width;
+
+  test_press_key(test, GDK_KEY_a, 0);
+  test_drag(test, 0.2, 0.3, 0.6, 0.7);
+  gtk_toggle_button_set_active(window->size_drawer_button, TRUE);
+  test_wait(gtk_revealer_get_child_revealed(window->size_drawer));
+  test_lay_out(window);
+  test_pointer(test, TEST_WIRE_MOVE, scale, 40, gtk_widget_get_height(scale) / 2.0);
+  test_pointer(test, TEST_WIRE_PRESS, scale, 40, gtk_widget_get_height(scale) / 2.0);
+  for (int i = 0; i < 3; i++)
+    test_press_key(test, GDK_KEY_Escape, 0);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  test_pointer(test, TEST_WIRE_RELEASE, test_child(test, "view"), 5, 5);
+
+  test_press_key(test, GDK_KEY_v, 0);
+  test_drag(test, 0.4, 0.5, 0.5, 0.5);
+  test_press_key(test, GDK_KEY_bracketright, 0);
+  width = test_stroke(test, 0)->width;
+  //longer than sizes that follow each other are one change for
+  test_wait_for(700);
+  test_press_key(test, GDK_KEY_bracketright, 0);
+  g_assert_cmpfloat(test_stroke(test, 0)->width, >, width);
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_cmpfloat_with_epsilon(test_stroke(test, 0)->width, width, 0.001);
+}
+
 //--- the selection
 
 static void
@@ -1231,6 +1274,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/duplicates", test_duplicates);
   g_test_add_func("/video-editor/options-follow-the-selection", test_options_follow_the_selection);
   g_test_add_func("/video-editor/a-slider-is-one-step", test_a_slider_is_one_step);
+  g_test_add_func("/video-editor/a-slider-lost-is-let-go", test_a_slider_lost_is_let_go);
   g_test_add_func("/video-editor/escape-one-level-at-a-time", test_escape_goes_back_one_level_at_a_time);
   g_test_add_func("/video-editor/delete-leaves-the-footage", test_delete_leaves_the_footage);
   g_test_add_func("/video-editor/nudges", test_nudges);

@@ -1478,6 +1478,8 @@ waytator_video_editor_set_annotating(WaytatorVideoEditor *self,
   }
 
   self->annotating = annotating;
+  //options that are gone never hear of what is let go on them
+  self->options_held = FALSE;
   waytator_video_view_set_annotating(self->view, annotating, WAYTATOR_VIDEO_OPTIONS_ROOM);
   waytator_video_timeline_set_annotating(self->timeline, annotating);
   gtk_toggle_button_set_active(self->annotate_button, annotating);
