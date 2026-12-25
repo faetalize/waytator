@@ -227,6 +227,24 @@ test_start(const char *program,
   return helper;
 }
 
+//once it has said something it has every keyboard open, and none is left behind by a test that fails from then on
+static void
+test_remove_folder(void)
+{
+  g_autoptr(GDir) folder = world->folder[0] != '\0' ? g_dir_open(world->folder, 0, NULL) : NULL;
+  const char *name;
+
+  if (folder == NULL)
+    return;
+  while ((name = g_dir_read_name(folder)) != NULL) {
+    g_autofree char *path = g_build_filename(world->folder, name, NULL);
+
+    g_unlink(path);
+  }
+  g_assert_cmpint(g_rmdir(world->folder), ==, 0);
+  world->folder[0] = '\0';
+}
+
 //what it says next, or NULL when it says no more
 static char *
 test_read_line(TestHelper *helper)
@@ -244,6 +262,7 @@ test_read_line(TestHelper *helper)
       return line;
     }
     g_assert_cmpint(poll(&wait, 1, TEST_TIMEOUT), ==, 1);
+    test_remove_folder();
     size = read(helper->output, buffer, sizeof buffer);
     g_assert_cmpint(size, >=, 0);
     if (size == 0) {
@@ -286,19 +305,6 @@ test_end(TestHelper *helper,
   }
   g_string_free(helper->said, TRUE);
   g_free(helper);
-
-  if (world->folder[0] != '\0') {
-    g_autoptr(GDir) folder = g_dir_open(world->folder, 0, NULL);
-    const char *name;
-
-    while ((name = g_dir_read_name(folder)) != NULL) {
-      g_autofree char *path = g_build_filename(world->folder, name, NULL);
-
-      g_unlink(path);
-    }
-    g_assert_cmpint(g_rmdir(world->folder), ==, 0);
-    world->folder[0] = '\0';
-  }
 
   return WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
 }
