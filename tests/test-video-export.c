@@ -58,6 +58,14 @@ static const guint8 quarter_colours[4][3] = {
   [BOTTOM_RIGHT] = { 240, 240, 240 },
 };
 
+//what the quarters change to halfway through, in a video that does
+static const guint8 later_colours[4][3] = {
+  [TOP_LEFT] = { 250, 150, 0 },
+  [TOP_RIGHT] = { 0, 200, 210 },
+  [BOTTOM_LEFT] = { 150, 60, 170 },
+  [BOTTOM_RIGHT] = { 20, 20, 20 },
+};
+
 typedef struct {
   //tagged as needing that many quarter turns clockwise to be upright
   int turns;
@@ -65,7 +73,25 @@ typedef struct {
   gboolean sound;
   //losslessly, as FFV1 in a matroska file, which no gpu decodes
   gboolean lossless;
+  //in other colours from the middle on
+  gboolean changes;
 } TestVideo;
+
+static void
+paint_frame(const TestVideo *video,
+            AVFrame         *rgb,
+            int              index)
+{
+  const guint8 (*colours)[3] = video->changes && index >= N_FRAMES / 2 ? later_colours : quarter_colours;
+
+  for (int y = 0; y < HEIGHT; y++) {
+    for (int x = 0; x < WIDTH; x++) {
+      const int quarter = (y >= HEIGHT / 2 ? 2 : 0) + (x >= WIDTH / 2 ? 1 : 0);
+
+      memcpy(rgb->data[0] + y * rgb->linesize[0] + x * 3, colours[quarter], 3);
+    }
+  }
+}
 
 //a short video of four coloured quarters
 static char *
@@ -143,18 +169,16 @@ make_video_with(const TestVideo *video)
   yuv->width = WIDTH;
   yuv->height = HEIGHT;
   av_frame_get_buffer(yuv, 0);
-  for (int y = 0; y < HEIGHT; y++) {
-    for (int x = 0; x < WIDTH; x++) {
-      const int quarter = (y >= HEIGHT / 2 ? 2 : 0) + (x >= WIDTH / 2 ? 1 : 0);
-
-      memcpy(rgb->data[0] + y * rgb->linesize[0] + x * 3, quarter_colours[quarter], 3);
-    }
-  }
   scaler = sws_getContext(WIDTH, HEIGHT, AV_PIX_FMT_RGB24, WIDTH, HEIGHT, AV_PIX_FMT_YUV420P,
                           SWS_BILINEAR, NULL, NULL, NULL);
-  sws_scale(scaler, (const uint8_t *const *) rgb->data, rgb->linesize, 0, HEIGHT, yuv->data, yuv->linesize);
 
   for (int i = 0; i <= N_FRAMES; i++) {
+    if (i < N_FRAMES) {
+      paint_frame(video, rgb, i);
+      //the encoder can still be holding the one before
+      g_assert_cmpint(av_frame_make_writable(yuv), >=, 0);
+      sws_scale(scaler, (const uint8_t *const *) rgb->data, rgb->linesize, 0, HEIGHT, yuv->data, yuv->linesize);
+    }
     yuv->pts = i;
     g_assert_cmpint(avcodec_send_frame(encoder, i < N_FRAMES ? yuv : NULL), >=, 0);
     while (avcodec_receive_packet(encoder, packet) >= 0) {
@@ -212,19 +236,26 @@ make_video(int turns)
   return make_video_with(&(TestVideo) { .turns = turns });
 }
 
-//the first frame of a file as RGB
-static AVFrame *
-read_first_frame(const char *path)
+static void
+free_frame(gpointer data)
 {
+  AVFrame *frame = data;
+
+  av_frame_free(&frame);
+}
+
+//every frame of a file, as it was decoded
+static GPtrArray *
+read_frames(const char *path)
+{
+  g_autoptr(GPtrArray) frames = g_ptr_array_new_with_free_func(free_frame);
   AVFormatContext *demuxer = NULL;
   const AVCodec *codec = NULL;
   AVCodecContext *decoder;
   AVPacket *packet = av_packet_alloc();
   AVFrame *frame = av_frame_alloc();
-  AVFrame *rgb = av_frame_alloc();
-  struct SwsContext *scaler;
+  gboolean more = TRUE;
   int index;
-  gboolean got = FALSE;
 
   g_assert_cmpint(avformat_open_input(&demuxer, path, NULL, NULL), >=, 0);
   avformat_find_stream_info(demuxer, NULL);
@@ -234,18 +265,31 @@ read_first_frame(const char *path)
   avcodec_parameters_to_context(decoder, demuxer->streams[index]->codecpar);
   g_assert_cmpint(avcodec_open2(decoder, codec, NULL), >=, 0);
 
-  while (!got && av_read_frame(demuxer, packet) >= 0) {
-    if (packet->stream_index == index) {
-      avcodec_send_packet(decoder, packet);
-      got = avcodec_receive_frame(decoder, frame) >= 0;
+  while (more) {
+    more = av_read_frame(demuxer, packet) >= 0;
+    if (more && packet->stream_index != index) {
+      av_packet_unref(packet);
+      continue;
     }
+    g_assert_cmpint(avcodec_send_packet(decoder, more ? packet : NULL), >=, 0);
     av_packet_unref(packet);
+    while (avcodec_receive_frame(decoder, frame) >= 0)
+      g_ptr_array_add(frames, av_frame_clone(frame));
   }
-  if (!got) {
-    avcodec_send_packet(decoder, NULL);
-    got = avcodec_receive_frame(decoder, frame) >= 0;
-  }
-  g_assert_true(got);
+
+  av_frame_free(&frame);
+  av_packet_free(&packet);
+  avcodec_free_context(&decoder);
+  avformat_close_input(&demuxer);
+  g_assert_cmpint(frames->len, >, 0);
+  return g_steal_pointer(&frames);
+}
+
+static AVFrame *
+to_rgb(const AVFrame *frame)
+{
+  AVFrame *rgb = av_frame_alloc();
+  struct SwsContext *scaler;
 
   rgb->format = AV_PIX_FMT_RGB24;
   rgb->width = frame->width;
@@ -254,19 +298,24 @@ read_first_frame(const char *path)
   scaler = sws_getContext(frame->width, frame->height, frame->format, rgb->width, rgb->height, AV_PIX_FMT_RGB24,
                           SWS_BILINEAR, NULL, NULL, NULL);
   sws_scale(scaler, (const uint8_t *const *) frame->data, frame->linesize, 0, frame->height, rgb->data, rgb->linesize);
-
   sws_freeContext(scaler);
-  av_frame_free(&frame);
-  av_packet_free(&packet);
-  avcodec_free_context(&decoder);
-  avformat_close_input(&demuxer);
   return rgb;
 }
 
-//which test colour is closest to the pixel a quarter of the way in from a corner
+//the first frame of a file as RGB
+static AVFrame *
+read_first_frame(const char *path)
+{
+  g_autoptr(GPtrArray) frames = read_frames(path);
+
+  return to_rgb(g_ptr_array_index(frames, 0));
+}
+
+//which of four colours is closest to the pixel a quarter of the way in from a corner
 static int
-quarter_at(const AVFrame *rgb,
-           int            corner)
+closest_at(const AVFrame *rgb,
+           int            corner,
+           const guint8   colours[4][3])
 {
   const int x = (corner == TOP_LEFT || corner == BOTTOM_LEFT) ? rgb->width / 4 : rgb->width * 3 / 4;
   const int y = (corner == TOP_LEFT || corner == TOP_RIGHT) ? rgb->height / 4 : rgb->height * 3 / 4;
@@ -275,9 +324,9 @@ quarter_at(const AVFrame *rgb,
   int best_distance = G_MAXINT;
 
   for (int i = 0; i < 4; i++) {
-    const int distance = abs(pixel[0] - quarter_colours[i][0])
-                       + abs(pixel[1] - quarter_colours[i][1])
-                       + abs(pixel[2] - quarter_colours[i][2]);
+    const int distance = abs(pixel[0] - colours[i][0])
+                       + abs(pixel[1] - colours[i][1])
+                       + abs(pixel[2] - colours[i][2]);
 
     if (distance < best_distance) {
       best_distance = distance;
@@ -286,6 +335,13 @@ quarter_at(const AVFrame *rgb,
   }
 
   return best;
+}
+
+static int
+quarter_at(const AVFrame *rgb,
+           int            corner)
+{
+  return closest_at(rgb, corner, quarter_colours);
 }
 
 //where a corner of the picture ends up after turning it clockwise and then flipping it, worked out by
@@ -692,6 +748,53 @@ test_gif(void)
   g_unlink(input);
 }
 
+//the colours of the second half are in the GIF too. they stay to the end, so nothing changes them again, and mirrored
+//they come out of filters of their own
+static void
+test_gif_colours(gconstpointer data)
+{
+  const gboolean mirrored = GPOINTER_TO_INT(data);
+  g_autofree char *input = make_video_with(&(TestVideo) { .lossless = TRUE, .changes = TRUE });
+  g_autoptr(GError) error = NULL;
+  g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(input, NULL, &error);
+  g_autoptr(WaytatorVideoEdit) edit = NULL;
+  g_autoptr(WaytatorVideoState) state = NULL;
+  g_autoptr(WaytatorVideoProfile) profile = test_profile();
+  g_autoptr(GPtrArray) frames = NULL;
+  g_autofree char *output = NULL;
+  const WaytatorVideoSegment values = { .flip_horizontal = mirrored };
+
+  g_assert_no_error(error);
+  edit = waytator_video_edit_new(waytator_video_source_get_frames(source), WIDTH, HEIGHT, FALSE);
+  waytator_video_edit_set(edit, G_USEC_PER_SEC / 2, G_MAXINT64, &values, WAYTATOR_VIDEO_FIELD_FLIP_HORIZONTAL);
+  state = waytator_video_edit_get_state(edit);
+  profile->codec = WAYTATOR_VIDEO_CODEC_GIF;
+  profile->max_rate = 10;
+
+  g_assert_true(export_to(source, state, profile, "gif", &output));
+  frames = read_frames(output);
+  g_assert_cmpint(frames->len, >=, 10);
+  //one frame out of each half
+  for (guint i = 0; i < 10; i += 7) {
+    const gboolean second = i >= 5;
+    AVFrame *rgb = to_rgb(g_ptr_array_index(frames, i));
+
+    for (int corner = 0; corner < 4; corner++) {
+      const guint8 (*colours)[3] = second ? later_colours : quarter_colours;
+      const int at = expected_corner(corner, 0, second && mirrored, FALSE);
+      const int x = (at % 2 == 0 ? 1 : 3) * rgb->width / 4;
+      const int y = (at / 2 == 0 ? 1 : 3) * rgb->height / 4;
+
+      g_assert_cmpint(closest_at(rgb, at, colours), ==, corner);
+      for (int c = 0; c < 3; c++)
+        g_assert_cmpint(abs(rgb->data[0][y * rgb->linesize[0] + x * 3 + c] - colours[corner][c]), <=, 12);
+    }
+    av_frame_free(&rgb);
+  }
+  g_unlink(output);
+  g_unlink(input);
+}
+
 //the mode an export lands with, written to path in place of replaces
 static int
 export_mode(WaytatorVideoSource        *source,
@@ -787,6 +890,8 @@ main(int   argc,
                        GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_SOFTWARE), test_size_limit);
   g_test_add_func("/video-export/next-encoder", test_next_encoder);
   g_test_add_func("/video-export/gif", test_gif);
+  g_test_add_data_func("/video-export/gif/colours/plain", GINT_TO_POINTER(FALSE), test_gif_colours);
+  g_test_add_data_func("/video-export/gif/colours/mirrored", GINT_TO_POINTER(TRUE), test_gif_colours);
   g_test_add_func("/video-export/permissions", test_permissions);
 
   return g_test_run();
