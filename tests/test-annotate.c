@@ -332,6 +332,25 @@ waytator_test_draw(const WaytatorStroke *stroke,
   return surface;
 }
 
+//a blur doesn't turn, so it has no knob to leave room for, and its size is how strong it is rather than an outline
+static void
+test_blur_has_no_knob(void)
+{
+  g_autoptr(WaytatorStroke) stroke = waytator_test_stroke(WAYTATOR_TOOL_BLUR, 50.0, 60.0, 90.0, 80.0);
+  cairo_surface_t *surface;
+  cairo_matrix_t matrix;
+  WaytatorSelectArea area;
+
+  stroke->width = 32.0;
+  cairo_matrix_init(&matrix, 0.0, 2.0, -2.0, 0.0, 300.0, 0.0);
+  g_assert_true(waytator_annotate_get_selection_area(stroke, &matrix, &area));
+  waytator_test_assert_area(&area, 140.0 - 13.0, 100.0 - 13.0, 180.0 + 13.0, 180.0 + 13.0);
+
+  surface = waytator_test_draw(stroke, &matrix, SCREEN_WIDTH, SCREEN_HEIGHT);
+  waytator_test_assert_covers(surface, &area, 2.5);
+  cairo_surface_destroy(surface);
+}
+
 //in a turned or mirrored picture the box, the stem and the handles are drawn turned and mirrored with it, pixel for
 //pixel, at the same size. only the arrow in the knob stays the way it reads
 static void
@@ -526,6 +545,7 @@ main(int    argc,
   g_test_add_func("/annotate/metrics", test_metrics);
   g_test_add_func("/annotate/unchanged", test_unchanged);
   g_test_add_func("/annotate/selection-area", test_selection_area);
+  g_test_add_func("/annotate/blur-has-no-knob", test_blur_has_no_knob);
   g_test_add_func("/annotate/draw-follows-picture", test_draw_follows_picture);
   g_test_add_func("/annotate/draw-matches-press", test_draw_matches_press);
   g_test_add_func("/annotate/group", test_group);
