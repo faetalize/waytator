@@ -862,7 +862,7 @@ test_delete_leaves_the_footage(void)
   waytator_video_editor_set_annotating(test->editor, FALSE);
   g_assert_cmpuint(test_n_selected(test), ==, 0);
   test_lay_out(test->window);
-  test_click_at(test, timeline, 48 + 30, gtk_widget_get_height(timeline) - 10 - 42 + 10);
+  test_click_at(test, timeline, 48 + 30, gtk_widget_get_height(timeline) - 10 - 64 + 10);
   g_assert_true(waytator_video_editor_get_annotating(test->editor));
   g_assert_cmpint(test->window->active_tool, ==, WAYTATOR_TOOL_SELECT);
   {
@@ -1097,6 +1097,36 @@ test_a_lost_key_is_let_go(void)
     if (!whole)
       test_click(gtk_widget_get_next_sibling(entry));
   }
+}
+
+//--- names
+
+static void
+test_assert_named(gpointer    widget,
+                  const char *name)
+{
+  gtk_test_accessible_assert_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_LABEL, name);
+}
+
+//what a screen reader calls the fields that have no label or tooltip of their own
+static void
+test_fields_have_names(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+
+  test_press_key(test, GDK_KEY_t, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  test_assert_named(test_find_entry(test), "Text");
+  gtk_popover_popdown(GTK_POPOVER(gtk_widget_get_ancestor(test_find_entry(test), GTK_TYPE_POPOVER)));
+  test_press_key(test, GDK_KEY_y, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  test_assert_named(test_find_entry(test), "Shortcut");
+
+  test_assert_named(test->window->width_scale, "Size");
+  test_assert_named(test->window->text_size_spin, "Size");
+  test_assert_named(test->window->size_value_entry, "Size");
 }
 
 //--- shortcuts
@@ -1363,6 +1393,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/records-a-shortcut", test_records_a_shortcut);
   g_test_add_func("/video-editor/records-again-and-again", test_records_again_and_again);
   g_test_add_func("/video-editor/a-lost-key-is-let-go", test_a_lost_key_is_let_go);
+  g_test_add_func("/video-editor/fields-have-names", test_fields_have_names);
   g_test_add_func("/video-editor/badges-go-by-the-video", test_badges_go_by_the_video);
   g_test_add_func("/video-editor/preferences-say-where-keys-work", test_preferences_say_where_keys_work);
   g_test_add_func("/video-editor/an-image-gets-its-tools-back", test_an_image_gets_its_tools_back);

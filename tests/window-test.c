@@ -183,7 +183,8 @@ window_test_main(int    argc,
   g_setenv("GDK_DEBUG", "no-portals", TRUE);
   g_setenv("GTK_USE_PORTAL", "0", TRUE);
   g_setenv("ADW_DISABLE_PORTAL", "1", TRUE);
-  g_setenv("GTK_A11Y", "none", TRUE);
+  //tells nobody, and keeps what a screen reader would be told for gtk_test_accessible_check_property
+  g_setenv("GTK_A11Y", "test", TRUE);
   g_setenv("GSETTINGS_BACKEND", "memory", TRUE);
   g_setenv("DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
 

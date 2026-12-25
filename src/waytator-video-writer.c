@@ -411,6 +411,9 @@ waytator_video_writer_open(WaytatorVideoWriter *self)
   waytator_video_annotate_get_writing(self->annotate, NULL, &text, &area);
   waytator_video_writer_fill(self, text);
   waytator_video_writer_set_listening(self, FALSE);
+  gtk_accessible_update_property(GTK_ACCESSIBLE(self->entry),
+                                 GTK_ACCESSIBLE_PROPERTY_LABEL, keys ? "Shortcut" : "Text",
+                                 -1);
   gtk_editable_set_width_chars(self->entry, keys ? 18 : 24);
   gtk_widget_set_visible(self->listen_button, keys);
   gtk_widget_set_visible(GTK_WIDGET(self->hints), keys);
