@@ -284,7 +284,9 @@ static gint64
 waytator_video_state_shown_time(const WaytatorVideoState *state,
                                 gint64                    time)
 {
-  return MIN(MAX(time, 0) + WAYTATOR_VIDEO_EDGE_SLACK, waytator_video_state_get_duration(state) - 1);
+  const gint64 last = waytator_video_state_get_duration(state) - 1;
+
+  return MIN(CLAMP(time, 0, last) + WAYTATOR_VIDEO_EDGE_SLACK, last);
 }
 
 const GArray *
@@ -1211,7 +1213,7 @@ waytator_video_state_edge_at(WaytatorVideoState *state,
   guint index;
   gint64 cut;
 
-  if (time + WAYTATOR_VIDEO_EDGE_SLACK >= duration)
+  if (time >= duration - WAYTATOR_VIDEO_EDGE_SLACK)
     return state->segments->len;
 
   //an edge can lie between two steps. a time on one is taken as it is, since the step it falls in starts in the segment
@@ -1221,8 +1223,6 @@ waytator_video_state_edge_at(WaytatorVideoState *state,
     time = waytator_video_state_snap_time(state, time);
     index = waytator_video_state_segment_at(state, time + WAYTATOR_VIDEO_EDGE_SLACK);
   }
-  if (time + WAYTATOR_VIDEO_EDGE_SLACK >= duration)
-    return state->segments->len;
   if (index == 0 && time <= WAYTATOR_VIDEO_EDGE_SLACK)
     return 0;
 

@@ -761,6 +761,26 @@ test_block_off_grid(void)
   g_assert_cmpint(waytator_video_state_get_duration(state), ==, MS(8000));
 }
 
+//however far past the end of the video a time is, it means the end
+static void
+test_all_of_it(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_edit();
+  g_autoptr(WaytatorVideoState) state = NULL;
+  g_autoptr(GArray) shown = NULL;
+
+  set_speed(edit, 0, G_MAXINT64, 2.0);
+  g_assert_cmpint(duration(edit), ==, MS(500));
+  g_assert_cmpuint(frame_at(edit, G_MAXINT64), ==, 9);
+  assert_object(edit, add_object(edit, WAYTATOR_TOOL_LINE, MS(200), G_MAXINT64), MS(200), MS(500));
+  state = waytator_video_edit_get_state(edit);
+  shown = waytator_video_state_objects_at(state, G_MAXINT64);
+  g_assert_cmpuint(shown->len, ==, 1);
+  g_assert_false(waytator_video_edit_split(edit, G_MAXINT64));
+  g_assert_true(waytator_video_edit_remove(edit, MS(300), G_MAXINT64));
+  g_assert_cmpint(duration(edit), ==, MS(300));
+}
+
 static void
 test_move_edge(void)
 {
@@ -1920,6 +1940,7 @@ main(int   argc,
   g_test_add_func("/video-edit/cancel-group-full-history", test_cancel_group_full_history);
   g_test_add_func("/video-edit/locked", test_locked);
   g_test_add_func("/video-edit/block-off-grid", test_block_off_grid);
+  g_test_add_func("/video-edit/all-of-it", test_all_of_it);
   g_test_add_func("/video-edit/move-edge", test_move_edge);
   g_test_add_func("/video-edit/crop-rotation", test_crop_rotation);
   g_test_add_func("/video-edit/uneven-frames", test_uneven_frames);
