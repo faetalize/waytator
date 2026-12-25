@@ -2094,6 +2094,84 @@ test_objects_times_together(void)
   assert_object(edit, other, MS(3000), MS(3500));
 }
 
+//an object on its own among cuts, other objects and changed speeds, one end of which is dragged about: near and far, and
+//way past the other end. that one never moves, not by a microsecond, and what is left shows for a frame at least. the
+//seed is fixed, so it always tries the same drags
+static void
+test_object_other_end_stays(void)
+{
+  static const int rates[] = { 10, 24, 30, 50, 60, 144 };
+  static const double speeds[] = { 0.3, 0.7, 1.1, 3.0 };
+  g_autoptr(GRand) random = g_rand_new_with_seed(77);
+  guint n_moved = 0;
+  guint n_off_grid = 0;
+
+  for (guint video = 0; video < 3000; video++) {
+    const int rate = rates[g_rand_int_range(random, 0, G_N_ELEMENTS(rates))];
+    //some of them no longer than a few frames
+    const gint64 length = video % 3 == 0 ? MS(20) + random_time(random, MS(300)) : MS(1000) + random_time(random, MS(9000));
+    const gboolean at_start = g_rand_boolean(random);
+    const gboolean grouped = g_rand_boolean(random);
+    g_autoptr(WaytatorVideoEdit) edit = make_long_edit(rate, length);
+    WaytatorVideoPlacedObject was;
+    guint id = 0;
+
+    for (guint i = 0; i < 4; i++) {
+      const gint64 start = random_time(random, duration(edit));
+
+      id = add_object(edit, WAYTATOR_TOOL_LINE, start, start + random_time(random, duration(edit) / 2));
+    }
+    //leaves what comes after it between two steps
+    for (guint i = 0; i < 2; i++) {
+      const WaytatorVideoSegment values = { .speed = speeds[g_rand_int_range(random, 0, G_N_ELEMENTS(speeds))] };
+      const gint64 start = random_time(random, duration(edit));
+
+      waytator_video_edit_set(edit, start, start + random_time(random, duration(edit) / 2), &values, WAYTATOR_VIDEO_FIELD_SPEED);
+    }
+    settle(edit);
+    {
+      g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
+      const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(waytator_video_state_get_objects(state), id);
+
+      g_assert_nonnull(placed);
+      was = *placed;
+      n_off_grid += ABS(waytator_video_state_snap_time(state, was.start) - was.start) > 50;
+    }
+
+    if (grouped)
+      waytator_video_edit_begin_group(edit);
+    for (guint i = 0; i < 12; i++) {
+      const gint64 fixed = at_start ? was.end : was.start;
+      const gint64 spread = i % 3 == 0 ? MS(60) : 3 * duration(edit);
+      const gint64 to = i % 4 == 0 ? fixed + i : fixed + random_time(random, 2 * spread) - spread;
+      g_autoptr(WaytatorVideoState) state = NULL;
+      const WaytatorVideoPlacedObject *placed;
+      gboolean shows = FALSE;
+
+      n_moved += waytator_video_edit_set_object_times(edit, id, at_start ? to : was.start, at_start ? was.end : to);
+      state = waytator_video_edit_get_state(edit);
+      placed = waytator_video_objects_find(waytator_video_state_get_objects(state), id);
+      g_assert_cmpint(at_start ? placed->end : placed->start, ==, fixed);
+      g_assert_cmpint(placed->start, <, placed->end);
+      g_assert_cmpint(placed->start, >=, 0);
+      g_assert_cmpint(placed->end, <=, duration(edit));
+      for (gint64 step = 0; step < waytator_video_state_get_n_steps(state) && !shows; step++) {
+        const gint64 time = MIN(waytator_video_state_step_time(state, step) + 50, duration(edit) - 1);
+
+        shows = placed->start <= time && time < placed->end;
+      }
+      //a speed up can have left it too short to show at all, and against the end of the video there is no room for more
+      g_assert_true(shows || was.end - was.start < MS(1000) / rate);
+    }
+    if (grouped)
+      waytator_video_edit_end_group(edit);
+  }
+
+  g_test_message("%u changes, %u of the objects off the grid", n_moved, n_off_grid);
+  g_assert_cmpuint(n_moved, >, 10000);
+  g_assert_cmpuint(n_off_grid, >, 500);
+}
+
 static void
 test_set_objects(void)
 {
@@ -2194,6 +2272,7 @@ main(int   argc,
   g_test_add_func("/video-edit/object-times-off-grid", test_object_times_off_grid);
   g_test_add_func("/video-edit/object-times-there-and-back", test_object_times_there_and_back);
   g_test_add_func("/video-edit/objects-times-together", test_objects_times_together);
+  g_test_add_func("/video-edit/object-other-end-stays", test_object_other_end_stays);
   g_test_add_func("/video-edit/set-objects", test_set_objects);
   g_test_add_func("/video-edit/duplicate-objects", test_duplicate_objects);
   g_test_add_func("/video-edit/raise-objects", test_raise_objects);

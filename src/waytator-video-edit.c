@@ -1724,35 +1724,45 @@ waytator_video_state_place_end(const WaytatorVideoState *state,
   return time;
 }
 
-//keeps the ends of an object a step apart, by moving its start or else its end. where the video ends too soon for that
-//the other one gives way
+//the nearest an end of an object can come to the other one, at a time, and still leave a step between them. at the ends of
+//the video there may be less
+static gint64
+waytator_video_state_nearest_end(const WaytatorVideoState *state,
+                                 const GArray             *edges,
+                                 gboolean                  is_start,
+                                 gint64                    other)
+{
+  const gint64 shortest = waytator_video_frames_grid_time(state->frames, 1) - WAYTATOR_VIDEO_EDGE_SLACK;
+  gint64 time;
+
+  if (is_start) {
+    //the last step to start early enough
+    time = waytator_video_frames_grid_time(state->frames,
+                                           waytator_video_frames_grid_step(state->frames, MAX(other - shortest, 0)));
+  } else {
+    const gint64 step = waytator_video_frames_grid_step(state->frames, other + shortest);
+
+    //the first step to start late enough
+    time = waytator_video_frames_grid_time(state->frames, step);
+    if (time < other + shortest)
+      time = waytator_video_frames_grid_time(state->frames, step + 1);
+    time = MIN(time, waytator_video_state_get_duration(state));
+  }
+
+  waytator_video_edges_catch(edges, &time);
+  return time;
+}
+
+//keeps the ends of an object that is new, or changed at both of them, a step apart by moving its end. where the video ends
+//too soon for that the start gives way
 static void
 waytator_video_state_keep_step(const WaytatorVideoState *state,
                                const GArray             *edges,
-                               gboolean                  move_start,
                                gint64                   *start,
                                gint64                   *end)
 {
-  const gint64 shortest = waytator_video_frames_grid_time(state->frames, 1) - WAYTATOR_VIDEO_EDGE_SLACK;
-
-  for (int attempt = 0; attempt < 2 && *end - *start < shortest; attempt++) {
-    if (move_start) {
-      //the last step to start early enough
-      *start = waytator_video_frames_grid_time(state->frames,
-                                               waytator_video_frames_grid_step(state->frames, *end - shortest));
-      waytator_video_edges_catch(edges, start);
-    } else {
-      const gint64 step = waytator_video_frames_grid_step(state->frames, *start + shortest);
-
-      //the first step to start late enough
-      *end = waytator_video_frames_grid_time(state->frames, step);
-      if (*end < *start + shortest)
-        *end = waytator_video_frames_grid_time(state->frames, step + 1);
-      *end = MIN(*end, waytator_video_state_get_duration(state));
-      waytator_video_edges_catch(edges, end);
-    }
-    move_start = !move_start;
-  }
+  *end = MAX(*end, waytator_video_state_nearest_end(state, edges, FALSE, *start));
+  *start = MIN(*start, waytator_video_state_nearest_end(state, edges, TRUE, *end));
 }
 
 guint
@@ -1770,7 +1780,7 @@ waytator_video_edit_add_object(WaytatorVideoEdit   *self,
   edges = waytator_video_state_get_edges(self->state, NULL, 0);
   start = waytator_video_state_place_end(self->state, edges, -1, start);
   end = waytator_video_state_place_end(self->state, edges, -1, end);
-  waytator_video_state_keep_step(self->state, edges, FALSE, &start, &end);
+  waytator_video_state_keep_step(self->state, edges, &start, &end);
 
   id = self->next_id++;
   objects = waytator_video_objects_copy(self->state->objects);
@@ -1919,11 +1929,23 @@ waytator_video_edit_set_objects_times(WaytatorVideoEdit              *self,
         }
       }
     } else if (times[i].start != was->start || times[i].end != was->end) {
+      const gint64 start = home != NULL && home->end == was->end ? home->start : was->start;
+      const gint64 end = home != NULL && home->start == was->start ? home->end : was->end;
+
       if (times[i].start != was->start)
         placed->start = waytator_video_state_place_end(state, edges, home != NULL ? home->start : -1, times[i].start);
       if (times[i].end != was->end)
         placed->end = waytator_video_state_place_end(state, edges, home != NULL ? home->end : -1, times[i].end);
-      waytator_video_state_keep_step(state, edges, times[i].end == was->end, &placed->start, &placed->end);
+      //the end that is left alone never gives way, however far the other one is taken past it. one that a speed up has
+      //left closer than a step stays that close
+      if (times[i].end == was->end)
+        placed->start = MIN(placed->start,
+                            MAX(waytator_video_state_nearest_end(state, edges, TRUE, was->end), start));
+      else if (times[i].start == was->start)
+        placed->end = MAX(placed->end,
+                          MIN(waytator_video_state_nearest_end(state, edges, FALSE, was->start), end));
+      else
+        waytator_video_state_keep_step(state, edges, &placed->start, &placed->end);
     }
   }
 
