@@ -30,6 +30,19 @@ test_video_place = executable(
 )
 test('video-place', test_video_place)
 
+#how far something drawn on a video can be moved before nothing of it would be left in the picture
+test_video_reach = executable(
+  'test-video-reach',
+  'test-video-reach.c',
+  files('../src/waytator-video-reach.c'),
+  waytator_stroke_sources,
+  waytator_video_edit_sources,
+  waytator_video_overlay_sources,
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('video-reach', test_video_reach)
+
 #the objects of a video drawn as pictures, offscreen
 test_video_overlay = executable(
   'test-video-overlay',

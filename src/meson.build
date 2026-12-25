@@ -162,6 +162,8 @@ waytator_sources = files(
   'waytator-video-profile.h',
   'waytator-video-proxy.c',
   'waytator-video-proxy.h',
+  'waytator-video-reach.c',
+  'waytator-video-reach.h',
   'waytator-video-source.c',
   'waytator-video-source.h',
   'waytator-video-support.c',

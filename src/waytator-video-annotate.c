@@ -11,6 +11,7 @@
 #include "waytator-tool-behaviour.h"
 #include "waytator-video-blur.h"
 #include "waytator-video-lanes.h"
+#include "waytator-video-reach.h"
 
 //how near its ink a press has to land to take hold of the selected object while another tool than Select is picked, on
 //screen. less than the reach of Select, or the next arrow couldn't start close to the one just drawn
@@ -23,6 +24,8 @@
 //how far down the picture the middle of a text or keys goes that nothing says a place for, and what stays free below
 #define WAYTATOR_VIDEO_ANNOTATE_LOW 0.86
 #define WAYTATOR_VIDEO_ANNOTATE_LOW_MARGIN 0.04
+//how finely a resize is stopped where it would take the object out of reach: this often half of what is left
+#define WAYTATOR_VIDEO_ANNOTATE_HALVINGS 24
 //the cursor of a pen, on screen: a finer one still has a ring to find it by, and a bigger one is shown no bigger
 #define WAYTATOR_VIDEO_ANNOTATE_MIN_RING 8.0
 #define WAYTATOR_VIDEO_ANNOTATE_MAX_RING 256.0
@@ -99,7 +102,9 @@ struct _WaytatorVideoAnnotate {
   //of the pen now, below 0 for a stroke without
   double pressure;
   WaytatorHandle handle;
-  //what is dragged as it was
+  //it took hold of what lies outside the picture by pressing on nothing
+  gboolean holds_outside;
+  //what is dragged as it was, for a move brought to the edge of the picture from outside
   GArray *originals;
   //the press on the source, and the middle of what is dragged
   double start_x;
@@ -240,6 +245,20 @@ static gboolean
 waytator_video_annotate_is_freehand(WaytatorTool tool)
 {
   return tool == WAYTATOR_TOOL_BRUSH || tool == WAYTATOR_TOOL_MARKER;
+}
+
+//the place of the view, for how much of an object has to stay in the picture: that goes by how big it is on screen, also
+//for one that isn't showing now. what shows of the source is the same in every segment
+static WaytatorVideoPlace
+waytator_video_annotate_get_reach_place(WaytatorVideoAnnotate           *self,
+                                        const WaytatorVideoState        *state,
+                                        const WaytatorVideoPlacedObject *placed)
+{
+  WaytatorVideoPlace place;
+
+  if (waytator_video_view_get_place(self->view, &place))
+    return place;
+  return waytator_video_annotate_get_object_place(self, state, placed);
 }
 
 static WaytatorVideoSpot *
@@ -580,8 +599,22 @@ waytator_video_annotate_add_chip(const WaytatorVideoState *state,
     g_array_append_vals(ids, chip->ids, chip->n_ids);
 }
 
+//whether what is selected and would show now lies outside the picture altogether, where nothing of it can be pressed
+static gboolean
+waytator_video_annotate_is_outside(const GPtrArray          *shown,
+                                   const WaytatorVideoPlace *place)
+{
+  for (guint i = 0; i < shown->len; i++) {
+    const WaytatorVideoPlacedObject *placed = g_ptr_array_index(shown, i);
+
+    if (waytator_video_reach_shows(place, waytator_video_object_get_stroke(placed->object)))
+      return FALSE;
+  }
+  return shown->len > 0;
+}
+
 //what a press at a point of the view takes hold of, and what is selected after it, or NONE for nothing of what is there.
-//ids can be NULL
+//outside is set to whether that is only for what is selected being outside the picture. both can be NULL
 static WaytatorHandle
 waytator_video_annotate_find(WaytatorVideoAnnotate    *self,
                              const WaytatorVideoState *state,
@@ -589,7 +622,8 @@ waytator_video_annotate_find(WaytatorVideoAnnotate    *self,
                              double                    x,
                              double                    y,
                              gboolean                  is_touch,
-                             GArray                   *ids)
+                             GArray                   *ids,
+                             gboolean                 *outside)
 {
   g_autoptr(GArray) showing = NULL;
   g_autoptr(GPtrArray) shown = NULL;
@@ -600,6 +634,9 @@ waytator_video_annotate_find(WaytatorVideoAnnotate    *self,
   WaytatorHandle handle = WAYTATOR_HANDLE_NONE;
   double source_x = x;
   double source_y = y;
+
+  if (outside != NULL)
+    *outside = FALSE;
 
   //a line drawn by hand can start anywhere, also on the one before it
   if (waytator_video_annotate_is_freehand(self->style.tool))
@@ -666,8 +703,16 @@ waytator_video_annotate_find(WaytatorVideoAnnotate    *self,
       waytator_video_annotate_add_chip(state, picked->id, ids);
     return WAYTATOR_HANDLE_MOVE;
   }
-  if (picked == NULL && handle == WAYTATOR_HANDLE_NONE)
-    return WAYTATOR_HANDLE_NONE;
+  if (picked == NULL && handle == WAYTATOR_HANDLE_NONE) {
+    //what is selected outside the picture can be pulled in from anywhere on it
+    if (!waytator_video_annotate_is_inside(place, x, y) || !waytator_video_annotate_is_outside(shown, place))
+      return WAYTATOR_HANDLE_NONE;
+    if (ids != NULL)
+      g_array_append_vals(ids, self->selected->data, self->selected->len);
+    if (outside != NULL)
+      *outside = TRUE;
+    return WAYTATOR_HANDLE_MOVE;
+  }
 
   if (ids != NULL) {
     //one stroke of a word that was selected by itself brings the rest of the word along
@@ -719,7 +764,7 @@ waytator_video_annotate_update_cursor(WaytatorVideoAnnotate *self)
   }
 
   state = waytator_video_annotate_get_state(self);
-  handle = waytator_video_annotate_find(self, state, &place, self->pointer_x, self->pointer_y, FALSE, NULL);
+  handle = waytator_video_annotate_find(self, state, &place, self->pointer_x, self->pointer_y, FALSE, NULL, NULL);
   if (handle != WAYTATOR_HANDLE_NONE) {
     double x = self->pointer_x;
     double y = self->pointer_y;
@@ -994,6 +1039,45 @@ waytator_video_annotate_begin_draw(WaytatorVideoAnnotate    *self,
     waytator_video_view_set_draft(self->view, self->stroke);
 }
 
+//the strokes of a list of objects, only good for as long as the list
+static GPtrArray *
+waytator_video_annotate_get_strokes(const GArray *objects)
+{
+  GPtrArray *strokes = g_ptr_array_sized_new(objects->len);
+
+  for (guint i = 0; i < objects->len; i++)
+    g_ptr_array_add(strokes, (gpointer) waytator_video_object_get_stroke(waytator_video_objects_get(objects, i)->object));
+  return strokes;
+}
+
+//a move starts from the edge of the picture for what was outside of it, so it is there at once and then goes along with
+//the pointer. nothing of it shows before the press has become a drag
+static void
+waytator_video_annotate_bring_in_originals(WaytatorVideoAnnotate    *self,
+                                           const WaytatorVideoPlace *place)
+{
+  g_autoptr(GPtrArray) strokes = g_ptr_array_new_with_free_func((GDestroyNotify) waytator_stroke_free);
+  GArray *brought;
+
+  for (guint i = 0; i < self->originals->len; i++)
+    g_ptr_array_add(strokes,
+                    waytator_stroke_copy(waytator_video_object_get_stroke(
+                      waytator_video_objects_get(self->originals, i)->object)));
+  if (!waytator_video_reach_bring_in(place, (WaytatorStroke *const *) strokes->pdata, strokes->len))
+    return;
+
+  brought = waytator_video_objects_new();
+  for (guint i = 0; i < self->originals->len; i++) {
+    const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(self->originals, i);
+    g_autoptr(WaytatorVideoObject) object =
+      waytator_video_object_new(waytator_stroke_copy(g_ptr_array_index(strokes, i)));
+
+    waytator_video_objects_add(brought, placed->id, placed->start, placed->end, object);
+  }
+  g_array_unref(self->originals);
+  self->originals = brought;
+}
+
 static void
 waytator_video_annotate_begin_drag(WaytatorVideoAnnotate    *self,
                                    const WaytatorVideoPlace *place,
@@ -1006,6 +1090,7 @@ waytator_video_annotate_begin_drag(WaytatorVideoAnnotate    *self,
   g_autoptr(GPtrArray) held = handle == WAYTATOR_HANDLE_MOVE
                             ? waytator_video_annotate_filter_selected(self, waytator_video_state_get_objects(state))
                             : g_ptr_array_ref(shown);
+  g_autoptr(GPtrArray) shown_originals = NULL;
   WaytatorSelectArea area;
 
   if (shown->len == 0)
@@ -1017,6 +1102,8 @@ waytator_video_annotate_begin_drag(WaytatorVideoAnnotate    *self,
 
     waytator_video_objects_add(self->originals, placed->id, placed->start, placed->end, placed->object);
   }
+  if (handle == WAYTATOR_HANDLE_MOVE)
+    waytator_video_annotate_bring_in_originals(self, place);
 
   self->press = WAYTATOR_VIDEO_PRESS_DRAG;
   self->handle = handle;
@@ -1026,15 +1113,23 @@ waytator_video_annotate_begin_drag(WaytatorVideoAnnotate    *self,
 
   self->middle_x = self->start_x;
   self->middle_y = self->start_y;
-  if (shown->len == 1) {
-    const WaytatorVideoPlacedObject *placed = g_ptr_array_index(shown, 0);
+  //as they are now that they are in the picture
+  shown_originals = waytator_video_annotate_filter_selected(self, self->originals);
+  for (guint i = shown_originals->len; i > 0; i--) {
+    const WaytatorVideoPlacedObject *placed = g_ptr_array_index(shown_originals, i - 1);
+
+    if (waytator_video_objects_find(showing, placed->id) == NULL)
+      g_ptr_array_remove_index(shown_originals, i - 1);
+  }
+  if (shown_originals->len == 1) {
+    const WaytatorVideoPlacedObject *placed = g_ptr_array_index(shown_originals, 0);
     WaytatorSelectBox box;
 
     if (waytator_select_get_box(waytator_video_object_get_stroke(placed->object), 0.0, &box)) {
       self->middle_x = box.center_x;
       self->middle_y = box.center_y;
     }
-  } else if (waytator_video_annotate_get_objects_area(shown, place, &area)) {
+  } else if (waytator_video_annotate_get_objects_area(shown_originals, place, &area)) {
     self->middle_x = (area.left + area.right) / 2.0;
     self->middle_y = (area.top + area.bottom) / 2.0;
     waytator_video_place_point_to_source(place, &self->middle_x, &self->middle_y);
@@ -1052,6 +1147,7 @@ waytator_video_annotate_begin_press(WaytatorVideoAnnotate *self,
   g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(guint));
   WaytatorVideoPlace place;
   WaytatorHandle handle;
+  gboolean outside;
 
   waytator_video_annotate_call_off_press(self);
   if (self->edit == NULL
@@ -1068,7 +1164,7 @@ waytator_video_annotate_begin_press(WaytatorVideoAnnotate *self,
   }
 
   state = waytator_video_annotate_get_state(self);
-  handle = waytator_video_annotate_find(self, state, &place, x, y, is_touch, NULL);
+  handle = waytator_video_annotate_find(self, state, &place, x, y, is_touch, NULL, NULL);
   if (handle == WAYTATOR_HANDLE_NONE && !waytator_video_annotate_is_inside(&place, x, y)) {
     waytator_video_annotate_select(self, NULL, 0);
     return;
@@ -1080,7 +1176,7 @@ waytator_video_annotate_begin_press(WaytatorVideoAnnotate *self,
 
   waytator_video_state_unref(state);
   state = waytator_video_annotate_get_state(self);
-  handle = waytator_video_annotate_find(self, state, &place, x, y, is_touch, ids);
+  handle = waytator_video_annotate_find(self, state, &place, x, y, is_touch, ids, &outside);
   self->press_is_touch = is_touch;
   self->press_x = x;
   self->press_y = y;
@@ -1102,6 +1198,7 @@ waytator_video_annotate_begin_press(WaytatorVideoAnnotate *self,
       self->drawn_at = waytator_video_view_get_position(self->view);
     }
     waytator_video_annotate_begin_drag(self, &place, handle);
+    self->holds_outside = outside;
   } else if (self->style.tool == WAYTATOR_TOOL_SELECT || !waytator_video_annotate_is_inside(&place, x, y)) {
     waytator_video_annotate_select(self, NULL, 0);
   } else if (waytator_video_annotate_is_words(self->style.tool)) {
@@ -1172,7 +1269,95 @@ waytator_video_annotate_catch_middle(WaytatorVideoAnnotate    *self,
     *dx = x - self->middle_x;
     *dy = y - self->middle_y;
   }
-  waytator_video_view_set_guides(self->view, down, across);
+}
+
+//the lines through the middle of the picture, where a move has come to rest on them. the edge of the picture can have
+//held it off them, as with an outline that would go round all of it
+static void
+waytator_video_annotate_show_guides(WaytatorVideoAnnotate    *self,
+                                    const WaytatorVideoPlace *place,
+                                    gboolean                  catches,
+                                    double                    dx,
+                                    double                    dy)
+{
+  double x = self->middle_x + dx;
+  double y = self->middle_y + dy;
+
+  waytator_video_place_point_to_target(place, &x, &y);
+  waytator_video_view_set_guides(self->view,
+                                 catches && fabs(x - place->x - place->width / 2.0) < 0.01,
+                                 catches && fabs(y - place->y - place->height / 2.0) < 0.01);
+}
+
+//what a handle makes of a stroke with the pointer that far along from where it was pressed, 1 for all the way
+static WaytatorStroke *
+waytator_video_annotate_pull_handle(WaytatorVideoAnnotate *self,
+                                    const WaytatorStroke  *original,
+                                    double                 x,
+                                    double                 y,
+                                    double                 along,
+                                    gboolean               snap,
+                                    double                 size_scale)
+{
+  WaytatorStroke *stroke = waytator_stroke_copy(original);
+
+  waytator_select_drag(stroke,
+                       original,
+                       self->handle,
+                       self->start_x,
+                       self->start_y,
+                       self->start_x + (x - self->start_x) * along,
+                       self->start_y + (y - self->start_y) * along,
+                       snap,
+                       size_scale);
+  return stroke;
+}
+
+static gboolean
+waytator_video_annotate_is_in_reach(const WaytatorVideoPlace *place,
+                                    const WaytatorStroke     *stroke)
+{
+  double dx = 0.0;
+  double dy = 0.0;
+
+  waytator_video_reach_hold_step(place, &stroke, 1, &dx, &dy);
+  return dx == 0.0 && dy == 0.0;
+}
+
+//the same with the pointer all the way, or as far as leaves the stroke in reach: the end or the corner across from the
+//one that is pulled stays put, so it can't be moved back in instead. one that turns goes about its middle and can be, as
+//does one that wasn't in reach to begin with
+static WaytatorStroke *
+waytator_video_annotate_drag_handle(WaytatorVideoAnnotate    *self,
+                                    const WaytatorVideoPlace *place,
+                                    const WaytatorStroke     *original,
+                                    double                    x,
+                                    double                    y,
+                                    gboolean                  snap,
+                                    double                    size_scale)
+{
+  WaytatorStroke *stroke = waytator_video_annotate_pull_handle(self, original, x, y, 1.0, snap, size_scale);
+  double low = 0.0;
+  double high = 1.0;
+
+  if (waytator_video_annotate_is_in_reach(place, stroke))
+    return stroke;
+  if (self->handle == WAYTATOR_HANDLE_ROTATE || !waytator_video_annotate_is_in_reach(place, original)) {
+    waytator_video_reach_bring_in(place, &stroke, 1);
+    return stroke;
+  }
+
+  for (int i = 0; i < WAYTATOR_VIDEO_ANNOTATE_HALVINGS; i++) {
+    const double middle = (low + high) / 2.0;
+    g_autoptr(WaytatorStroke) tried = waytator_video_annotate_pull_handle(self, original, x, y, middle, snap, size_scale);
+
+    if (waytator_video_annotate_is_in_reach(place, tried))
+      low = middle;
+    else
+      high = middle;
+  }
+  waytator_stroke_free(stroke);
+  return waytator_video_annotate_pull_handle(self, original, x, y, low, snap, size_scale);
 }
 
 static void
@@ -1187,6 +1372,7 @@ waytator_video_annotate_continue_drag(WaytatorVideoAnnotate    *self,
   double y = self->last_y;
   double dx;
   double dy;
+  gboolean held = TRUE;
 
   if (!self->moved)
     return;
@@ -1196,23 +1382,34 @@ waytator_video_annotate_continue_drag(WaytatorVideoAnnotate    *self,
   dx = x - self->start_x;
   dy = y - self->start_y;
   if (self->handle == WAYTATOR_HANDLE_MOVE) {
+    g_autoptr(GPtrArray) strokes = waytator_video_annotate_get_strokes(self->originals);
+
     if (!snap)
       waytator_video_annotate_catch_middle(self, place, &dx, &dy);
-    else
-      waytator_video_view_set_guides(self->view, FALSE, FALSE);
+    held = waytator_video_reach_hold_step(place,
+                                          (const WaytatorStroke *const *) strokes->pdata,
+                                          strokes->len,
+                                          &dx,
+                                          &dy);
+    waytator_video_annotate_show_guides(self, place, !snap, dx, dy);
   }
 
   objects = waytator_video_objects_new();
   for (guint i = 0; i < self->originals->len; i++) {
     const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(self->originals, i);
     const WaytatorStroke *original = waytator_video_object_get_stroke(placed->object);
-    WaytatorStroke *stroke = waytator_stroke_copy(original);
+    WaytatorStroke *stroke;
     g_autoptr(WaytatorVideoObject) object = NULL;
 
-    if (self->handle == WAYTATOR_HANDLE_MOVE)
+    if (self->handle == WAYTATOR_HANDLE_MOVE) {
+      stroke = waytator_stroke_copy(original);
       waytator_stroke_move(stroke, dx, dy);
-    else
-      waytator_select_drag(stroke, original, self->handle, self->start_x, self->start_y, x, y, snap, size_scale);
+      //the picture got smaller on the way, and no longer has room for all of them as they lie
+      if (!held)
+        waytator_video_reach_bring_in(place, &stroke, 1);
+    } else {
+      stroke = waytator_video_annotate_drag_handle(self, place, original, x, y, snap, size_scale);
+    }
     object = waytator_video_object_new(stroke);
     waytator_video_objects_add(objects, placed->id, placed->start, placed->end, object);
   }
@@ -1431,6 +1628,11 @@ waytator_video_annotate_end_press(WaytatorVideoAnnotate *self,
     waytator_video_annotate_keep_dragged(self);
     waytator_video_view_set_guides(self->view, FALSE, FALSE);
     waytator_video_annotate_remember_selected_spot(self);
+    waytator_video_annotate_refresh(self);
+  } else if (self->holds_outside) {
+    //a click there is one on nothing
+    waytator_video_annotate_drop_press(self);
+    waytator_video_annotate_select(self, NULL, 0);
     waytator_video_annotate_refresh(self);
   } else {
     waytator_video_annotate_drop_press(self);
@@ -2246,6 +2448,7 @@ waytator_video_annotate_restyle(WaytatorVideoAnnotate            *self,
   for (guint i = 0; i < selected->len; i++) {
     const WaytatorVideoPlacedObject *placed = g_ptr_array_index(selected, i);
     const WaytatorVideoPlace place = waytator_video_annotate_get_object_place(self, state, placed);
+    const WaytatorVideoPlace reach = waytator_video_annotate_get_reach_place(self, state, placed);
     WaytatorStroke *stroke = waytator_stroke_copy(waytator_video_object_get_stroke(placed->object));
 
     waytator_video_annotate_apply_style(stroke,
@@ -2253,6 +2456,11 @@ waytator_video_annotate_restyle(WaytatorVideoAnnotate            *self,
                                         waytator_video_annotate_get_size_scale(state),
                                         values,
                                         fields);
+    //smaller words may be out of the picture where the big ones reached into it. what was outside stays there, only its
+    //size was asked for
+    if (stroke->width != waytator_video_object_get_stroke(placed->object)->width
+        && waytator_video_reach_shows(&reach, waytator_video_object_get_stroke(placed->object)))
+      waytator_video_reach_bring_in(&reach, &stroke, 1);
     g_ptr_array_add(strokes, stroke);
   }
   return waytator_video_annotate_set_strokes(self, selected, strokes);
@@ -2266,6 +2474,48 @@ waytator_video_annotate_settle_later(gpointer user_data)
   self->settle_id = 0;
   waytator_video_annotate_settle(self);
   return G_SOURCE_REMOVE;
+}
+
+//moves copies of what is selected by a step as it looks on screen, and leaves each in reach. in a mirrored segment the
+//same step goes the other way on the source, so those that go the same way are held together, and only those
+static void
+waytator_video_annotate_nudge_strokes(WaytatorVideoAnnotate    *self,
+                                      const WaytatorVideoState *state,
+                                      const GPtrArray          *selected,
+                                      const GPtrArray          *strokes,
+                                      int                       right,
+                                      int                       down)
+{
+  for (int way = 0; way < 4; way++) {
+    g_autoptr(GPtrArray) together = g_ptr_array_new();
+    WaytatorVideoPlace reach;
+    double dx = 0.0;
+    double dy = 0.0;
+
+    for (guint i = 0; i < selected->len; i++) {
+      const WaytatorVideoPlacedObject *placed = g_ptr_array_index(selected, i);
+      const WaytatorVideoPlace place = waytator_video_annotate_get_object_place(self, state, placed);
+
+      if ((place.flip_horizontal != FALSE) != ((way & 1) != 0) || (place.flip_vertical != FALSE) != ((way & 2) != 0))
+        continue;
+      dx = right;
+      dy = down;
+      waytator_video_place_step_to_source(&place, &dx, &dy);
+      reach = waytator_video_annotate_get_reach_place(self, state, placed);
+      g_ptr_array_add(together, g_ptr_array_index(strokes, i));
+    }
+    if (together->len == 0)
+      continue;
+
+    waytator_video_reach_bring_in(&reach, (WaytatorStroke *const *) together->pdata, together->len);
+    waytator_video_reach_hold_step(&reach,
+                                   (const WaytatorStroke *const *) together->pdata,
+                                   together->len,
+                                   &dx,
+                                   &dy);
+    for (guint i = 0; i < together->len; i++)
+      waytator_stroke_move(g_ptr_array_index(together, i), dx, dy);
+  }
 }
 
 gboolean
@@ -2293,15 +2543,10 @@ waytator_video_annotate_nudge(WaytatorVideoAnnotate *self,
   selected = waytator_video_annotate_filter_selected(self, waytator_video_state_get_objects(state));
   for (guint i = 0; i < selected->len; i++) {
     const WaytatorVideoPlacedObject *placed = g_ptr_array_index(selected, i);
-    const WaytatorVideoPlace place = waytator_video_annotate_get_object_place(self, state, placed);
-    WaytatorStroke *stroke = waytator_stroke_copy(waytator_video_object_get_stroke(placed->object));
-    double dx = right;
-    double dy = down;
 
-    waytator_video_place_step_to_source(&place, &dx, &dy);
-    waytator_stroke_move(stroke, dx, dy);
-    g_ptr_array_add(strokes, stroke);
+    g_ptr_array_add(strokes, waytator_stroke_copy(waytator_video_object_get_stroke(placed->object)));
   }
+  waytator_video_annotate_nudge_strokes(self, state, selected, strokes, right, down);
   waytator_video_annotate_set_strokes(self, selected, strokes);
   waytator_video_annotate_remember_selected_spot(self);
 
@@ -2344,6 +2589,38 @@ waytator_video_annotate_delete(WaytatorVideoAnnotate *self)
   return deleted;
 }
 
+//a copy of what lies outside the picture altogether would be one more that nobody sees, so it comes to its edge
+static void
+waytator_video_annotate_bring_in_copies(WaytatorVideoAnnotate *self,
+                                        const guint           *copies,
+                                        guint                  n_copies)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_annotate_get_state(self);
+  g_autoptr(GPtrArray) placed = g_ptr_array_new();
+  g_autoptr(GPtrArray) strokes = g_ptr_array_new();
+  WaytatorVideoPlace place;
+
+  for (guint i = 0; i < n_copies; i++) {
+    const WaytatorVideoPlacedObject *copy =
+      waytator_video_objects_find(waytator_video_state_get_objects(state), copies[i]);
+    const WaytatorStroke *stroke;
+
+    if (copy == NULL)
+      continue;
+    stroke = waytator_video_object_get_stroke(copy->object);
+    place = waytator_video_annotate_get_reach_place(self, state, copy);
+    if (waytator_video_reach_shows(&place, stroke))
+      continue;
+    g_ptr_array_add(placed, (gpointer) copy);
+    g_ptr_array_add(strokes, waytator_stroke_copy(stroke));
+  }
+  if (placed->len == 0)
+    return;
+
+  waytator_video_reach_bring_in(&place, (WaytatorStroke *const *) strokes->pdata, strokes->len);
+  waytator_video_annotate_set_strokes(self, placed, strokes);
+}
+
 gboolean
 waytator_video_annotate_duplicate(WaytatorVideoAnnotate *self)
 {
@@ -2368,7 +2645,11 @@ waytator_video_annotate_duplicate(WaytatorVideoAnnotate *self)
   waytator_video_annotate_settle(self);
   copies = g_new0(guint, n_ids);
   self->changing++;
+  waytator_video_edit_begin_group(self->edit);
   duplicated = waytator_video_edit_duplicate_objects(self->edit, (const guint *) self->selected->data, n_ids, copies);
+  if (duplicated)
+    waytator_video_annotate_bring_in_copies(self, copies, n_ids);
+  waytator_video_edit_end_group(self->edit);
   self->changing--;
   if (!duplicated)
     return FALSE;
@@ -2425,8 +2706,8 @@ waytator_video_annotate_cancel(WaytatorVideoAnnotate *self)
 
 //puts what is written where it belongs at the size it has by now
 static void
-waytator_video_annotate_lay_out_writing(WaytatorVideoAnnotate    *self,
-                                        const WaytatorVideoPlace *place)
+waytator_video_annotate_anchor_writing(WaytatorVideoAnnotate    *self,
+                                       const WaytatorVideoPlace *place)
 {
   double x = self->anchor_x;
   double y = self->anchor_y;
@@ -2452,6 +2733,17 @@ waytator_video_annotate_lay_out_writing(WaytatorVideoAnnotate    *self,
                                     - (area.top + area.bottom) / 2.0);
 }
 
+//the same, and where it can be got at: words that begin at the very edge of the picture, or that hung into it and got
+//shorter, move in as far as that takes
+static void
+waytator_video_annotate_lay_out_writing(WaytatorVideoAnnotate    *self,
+                                        const WaytatorVideoPlace *place,
+                                        const WaytatorVideoPlace *reach)
+{
+  waytator_video_annotate_anchor_writing(self, place);
+  waytator_video_reach_bring_in(reach, &self->writing, 1);
+}
+
 //has the view show what is written, in place of the object it changes
 static void
 waytator_video_annotate_show_writing(WaytatorVideoAnnotate *self)
@@ -2460,9 +2752,10 @@ waytator_video_annotate_show_writing(WaytatorVideoAnnotate *self)
   const WaytatorVideoPlacedObject *placed =
     waytator_video_objects_find(waytator_video_state_get_objects(state), self->writing_id);
   const WaytatorVideoPlace place = waytator_video_annotate_get_object_place(self, state, placed);
+  const WaytatorVideoPlace reach = waytator_video_annotate_get_reach_place(self, state, placed);
 
   if (placed == NULL) {
-    waytator_video_annotate_lay_out_writing(self, &place);
+    waytator_video_annotate_lay_out_writing(self, &place, &reach);
     waytator_video_view_set_draft(self->view, self->writing);
     return;
   }
@@ -2472,7 +2765,7 @@ waytator_video_annotate_show_writing(WaytatorVideoAnnotate *self)
     waytator_stroke_free(self->writing);
     self->writing = waytator_stroke_copy(waytator_video_object_get_stroke(placed->object));
   } else {
-    waytator_video_annotate_lay_out_writing(self, &place);
+    waytator_video_annotate_lay_out_writing(self, &place, &reach);
   }
 
   {
@@ -2550,7 +2843,7 @@ waytator_video_annotate_write_new(WaytatorVideoAnnotate *self)
     return FALSE;
 
   spot = waytator_video_annotate_get_spot(self, self->style.tool);
-  //low in the middle until there is one, which is where waytator_video_annotate_lay_out_writing centers it
+  //low in the middle until there is one, which is where waytator_video_annotate_anchor_writing centers it
   x = place.x + place.width * (spot->known ? spot->across : 0.5);
   y = place.y + place.height * (spot->known ? spot->down : WAYTATOR_VIDEO_ANNOTATE_LOW);
   waytator_video_place_point_to_source(&place, &x, &y);

@@ -2049,6 +2049,509 @@ test_words_are_kept(void)
   g_assert_cmpstr(test_stroke(test, 1)->text, ==, "two");
 }
 
+//--- staying in reach
+
+//room round the view for ink that is outside it
+#define TEST_AROUND 700
+
+//that some of an object's ink shows, 24 units of it or all when it is smaller, and that a press can find it there.
+//looks at what is drawn, and knows nothing of how it is kept there
+static void
+test_assert_in_reach(TestVideo *test,
+                     guint      index)
+{
+  const WaytatorVideoPlace place = test_place(test);
+  const guint id = test_object(test, index)->id;
+  WaytatorStroke *drawn = waytator_stroke_copy(test_stroke(test, index));
+  const int size = 640 + 2 * TEST_AROUND;
+  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
+  cairo_t *cr = cairo_create(surface);
+  const cairo_matrix_t matrix = waytator_video_place_get_stroke_matrix(&place, drawn);
+  //left, top, right and bottom of all of the ink, and of what shows of it
+  int all[4] = { G_MAXINT, G_MAXINT, -1, -1 };
+  int shows[4] = { G_MAXINT, G_MAXINT, -1, -1 };
+  gboolean found = FALSE;
+
+  //a blur has no ink of its own, but covers what a filled rectangle would
+  if (drawn->tool == WAYTATOR_TOOL_BLUR) {
+    drawn->tool = WAYTATOR_TOOL_RECTANGLE;
+    drawn->width = 0.0;
+    drawn->fill_r = drawn->fill_a = 1.0;
+  }
+  cairo_translate(cr, TEST_AROUND, TEST_AROUND);
+  cairo_transform(cr, &matrix);
+  waytator_stroke_render(cr, drawn, NULL);
+  cairo_destroy(cr);
+  cairo_surface_flush(surface);
+  for (int y = 0; y < size; y++) {
+    const guint32 *row = (const guint32 *) (cairo_image_surface_get_data(surface) + y * cairo_image_surface_get_stride(surface));
+
+    for (int x = 0; x < size; x++) {
+      const double view_x = x - TEST_AROUND + 0.5;
+      const double view_y = y - TEST_AROUND + 0.5;
+
+      if (row[x] == 0)
+        continue;
+      all[0] = MIN(all[0], x);
+      all[1] = MIN(all[1], y);
+      all[2] = MAX(all[2], x);
+      all[3] = MAX(all[3], y);
+      if (view_x < place.x || view_x > place.x + place.width || view_y < place.y || view_y > place.y + place.height)
+        continue;
+      shows[0] = MIN(shows[0], x);
+      shows[1] = MIN(shows[1], y);
+      shows[2] = MAX(shows[2], x);
+      shows[3] = MAX(shows[3], y);
+      found = found || waytator_video_annotate_find_at(test->annotate, view_x, view_y) == id;
+    }
+  }
+  cairo_surface_destroy(surface);
+  waytator_stroke_free(drawn);
+
+  if (shows[2] < 0)
+    g_error("nothing of object %u shows", index);
+  //half a unit of softness at each end
+  g_assert_cmpint(MAX(shows[2] - shows[0], shows[3] - shows[1]) + 2, >=,
+                  MIN(24, MAX(all[2] - all[0], all[3] - all[1])));
+  g_assert_true(found);
+}
+
+static guint
+test_add_words(TestVideo   *test,
+               WaytatorTool tool,
+               const char  *text,
+               double       x,
+               double       y)
+{
+  const GdkRGBA red = { 1.0f, 0.0f, 0.0f, 1.0f };
+  const WaytatorVideoPlace place = test_place(test);
+  WaytatorStroke *stroke = waytator_stroke_new(tool, 48.0, &red, NULL, 0);
+  g_autoptr(WaytatorVideoObject) object = NULL;
+
+  stroke->text = g_strdup(text);
+  stroke->rotation = waytator_video_place_get_upright_rotation(&place);
+  waytator_video_place_set_anchor(&place, stroke, x, y);
+  object = waytator_video_object_new(stroke);
+  return waytator_video_edit_add_object(test->edit, object, TEST_SECOND, 5 * TEST_SECOND);
+}
+
+//one of every tool about a point of the view, as wide as 100 units
+static guint
+test_add_about(TestVideo   *test,
+               WaytatorTool tool,
+               double       x,
+               double       y)
+{
+  if (tool == WAYTATOR_TOOL_TEXT)
+    return test_add_words(test, tool, "Hello", x - 20, y + 5);
+  if (tool == WAYTATOR_TOOL_KEYS)
+    return test_add_words(test, tool, "Ctrl+P", x, y);
+  return test_add_showing(test, tool, x - 50, y - 30, x + 50, y + 30);
+}
+
+static const WaytatorTool test_every_tool[] = {
+  WAYTATOR_TOOL_RECTANGLE, WAYTATOR_TOOL_ARROW, WAYTATOR_TOOL_TEXT, WAYTATOR_TOOL_BRUSH,
+  WAYTATOR_TOOL_BLUR, WAYTATOR_TOOL_CIRCLE, WAYTATOR_TOOL_KEYS, WAYTATOR_TOOL_LINE,
+};
+
+//every other way the picture lies it is cropped too
+static void
+test_lay_cropped(TestVideo *test,
+                 int        way)
+{
+  const WaytatorVideoCrop crop = { 310, 190, 1100, 640 };
+
+  test_lay(test, way);
+  if (way % 2 == 1)
+    waytator_video_edit_set_crop(test->edit, &crop);
+}
+
+//pulled off the picture every way there is, a piece of it stays, and it is back under the pointer once that is back
+static void
+test_moves_stay_in_reach(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+
+  for (int way = 0; way < 32; way++) {
+    const WaytatorTool tool = test_every_tool[(way + way / 16 * 3) % G_N_ELEMENTS(test_every_tool)];
+    WaytatorVideoPlace place;
+    int x;
+    int y;
+
+    test_undo_all(test);
+    test_lay_cropped(test, way % 16);
+    place = test_place(test);
+    x = (int) lround(place.x + place.width / 2.0) + 11;
+    y = (int) lround(place.y + place.height / 2.0) + 13;
+    test_set_tool(test, WAYTATOR_TOOL_SELECT);
+    test_add_about(test, tool, x, y);
+
+    for (int to = 0; to < 9; to++) {
+      const int across = to % 3 - 1;
+      const int down = to / 3 - 1;
+      double before_x;
+      double before_y;
+
+      if (across == 0 && down == 0)
+        continue;
+      waytator_video_annotate_set_selected(test->annotate, &test_object(test, 0)->id, 1);
+      test_press(test, x, y);
+      test_move(test, x + across * 300, y + down * 300);
+      test_move(test, x + across * 600, y + down * 600);
+      test_release(test);
+      test_assert_in_reach(test, 0);
+      g_assert_true(waytator_video_edit_undo(test->edit));
+
+      before_x = g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x;
+      before_y = g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).y;
+      waytator_video_place_point_to_target(&place, &before_x, &before_y);
+      waytator_video_annotate_set_selected(test->annotate, &test_object(test, 0)->id, 1);
+      test_press(test, x, y);
+      test_move(test, x + across * 600, y + down * 600);
+      test_move(test, x + 20, y + 25);
+      test_release(test);
+      test_assert_point(test, 0, 0, before_x + 20, before_y + 25);
+      g_assert_true(waytator_video_edit_undo(test->edit));
+    }
+  }
+}
+
+//of several each keeps a piece in the picture, and they stay as far from each other as they were
+static void
+test_several_stay_in_reach(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+
+  for (int way = 0; way < 16; way++) {
+    WaytatorVideoPlace place;
+    guint ids[3];
+    WaytatorPoint before[3];
+
+    test_undo_all(test);
+    test_lay_cropped(test, way);
+    place = test_place(test);
+    test_set_tool(test, WAYTATOR_TOOL_SELECT);
+    ids[0] = test_add_about(test, test_every_tool[way % 8], place.x + place.width * 0.3, place.y + place.height * 0.3);
+    ids[1] = test_add_about(test, test_every_tool[(way + 3) % 8], place.x + place.width * 0.7, place.y + place.height * 0.4);
+    ids[2] = test_add_about(test, test_every_tool[(way + 5) % 8], place.x + place.width * 0.5, place.y + place.height * 0.7);
+    for (int i = 0; i < 3; i++)
+      before[i] = g_array_index(test_stroke(test, i)->points, WaytatorPoint, 0);
+
+    for (int to = 0; to < 9; to++) {
+      const int x = (int) lround(place.x + place.width * 0.5);
+      const int y = (int) lround(place.y + place.height * 0.5);
+
+      if (to == 4)
+        continue;
+      waytator_video_annotate_set_selected(test->annotate, ids, 3);
+      test_drag(test, x, y, x + (to % 3 - 1) * 700, y + (to / 3 - 1) * 600);
+      for (int i = 0; i < 3; i++) {
+        const WaytatorPoint after = g_array_index(test_stroke(test, i)->points, WaytatorPoint, 0);
+        const WaytatorPoint first = g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0);
+
+        test_assert_in_reach(test, i);
+        g_assert_cmpfloat_with_epsilon(after.x - first.x, before[i].x - before[0].x, 0.001);
+        g_assert_cmpfloat_with_epsilon(after.y - first.y, before[i].y - before[0].y, 0.001);
+      }
+      g_assert_true(waytator_video_edit_undo(test->edit));
+    }
+  }
+}
+
+static void
+test_nudges_stay_in_reach(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+
+  for (int way = 0; way < 16; way++) {
+    WaytatorVideoPlace place;
+    WaytatorPoint before;
+
+    test_undo_all(test);
+    test_lay_cropped(test, way);
+    place = test_place(test);
+    test_add_about(test, test_every_tool[(way * 3) % 8], place.x + place.width / 2.0, place.y + place.height / 2.0);
+    before = g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0);
+    waytator_video_annotate_set_selected(test->annotate, &test_object(test, 0)->id, 1);
+    for (int to = 0; to < 4; to++) {
+      static const int directions[4][2] = { { 10, 0 }, { 0, 10 }, { -10, 0 }, { 0, -10 } };
+
+      for (int i = 0; i < 220; i++)
+        g_assert_true(waytator_video_annotate_nudge(test->annotate, directions[to][0], directions[to][1]));
+      test_assert_in_reach(test, 0);
+      waytator_video_annotate_settle(test->annotate);
+      g_assert_true(waytator_video_edit_undo(test->edit));
+      g_assert_cmpfloat(g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x, ==, before.x);
+    }
+  }
+}
+
+//one that hangs out of the picture, made smaller or turned out of what is left of it
+static void
+test_resizing_stays_in_reach(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+
+  for (int way = 0; way < 16; way++) {
+    static const WaytatorTool tools[] = { WAYTATOR_TOOL_RECTANGLE, WAYTATOR_TOOL_BLUR, WAYTATOR_TOOL_LINE, WAYTATOR_TOOL_TEXT };
+    static const WaytatorHandle handles[] = {
+      WAYTATOR_HANDLE_START, WAYTATOR_HANDLE_END, WAYTATOR_HANDLE_TOP_LEFT, WAYTATOR_HANDLE_TOP_RIGHT,
+      WAYTATOR_HANDLE_BOTTOM_LEFT, WAYTATOR_HANDLE_BOTTOM_RIGHT, WAYTATOR_HANDLE_ROTATE,
+    };
+    const WaytatorTool tool = tools[way / 4 % 2 * 2 + way % 2];
+    WaytatorVideoPlace place;
+    guint tried = 0;
+
+    test_undo_all(test);
+    test_lay_cropped(test, way);
+    place = test_place(test);
+    test_set_tool(test, WAYTATOR_TOOL_SELECT);
+    if (tool == WAYTATOR_TOOL_TEXT)
+      test_add_words(test, tool, "Hello there", place.x - 60, place.y + 120);
+    else
+      test_add_showing(test, tool, place.x - 80, place.y + 80, place.x + 60, place.y + 120);
+    for (guint i = 0; i < G_N_ELEMENTS(handles); i++) {
+      const WaytatorSelectMetrics metrics = waytator_annotate_get_metrics(waytator_video_place_get_scale(&place), FALSE);
+      double x;
+      double y;
+
+      if (!waytator_select_has_handle(test_stroke(test, 0), handles[i]))
+        continue;
+      g_assert_true(waytator_select_get_handle(test_stroke(test, 0), &metrics, handles[i], &x, &y));
+      waytator_video_place_point_to_target(&place, &x, &y);
+      if (x < 5 || y < 5 || y > 475)
+        continue;
+      waytator_video_annotate_set_selected(test->annotate, &test_object(test, 0)->id, 1);
+      test_drag(test, (int) x, (int) y, (int) x - 500, (int) y - 20);
+      test_assert_in_reach(test, 0);
+      g_assert_true(waytator_video_edit_undo(test->edit));
+      g_assert_cmpuint(test_n_objects(test), ==, 1);
+      tried++;
+    }
+    g_assert_cmpuint(tried, >, 0);
+  }
+}
+
+//what turns goes on turning about its middle where that takes the end that showed out of the picture
+static void
+test_turning_stays_in_reach(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+
+  guint n_turned = 0;
+
+  for (int way = 0; way < 16; way++) {
+    WaytatorVideoPlace place;
+    WaytatorStroke *standing;
+    double before;
+    double x;
+    double y;
+
+    test_undo_all(test);
+    test_lay_cropped(test, way);
+    place = test_place(test);
+    //no room beside the picture for the knob
+    if (place.y < 40)
+      continue;
+    test_set_tool(test, WAYTATOR_TOOL_SELECT);
+    //standing on end with its middle above the picture, so that all of it is above once it lies level
+    test_add_words(test, WAYTATOR_TOOL_KEYS, "Ctrl+Shift+P", place.x + 200, place.y - 20);
+    standing = waytator_stroke_copy(test_stroke(test, 0));
+    before = standing->rotation;
+    standing->rotation += G_PI / 2.0;
+    {
+      const guint id = test_object(test, 0)->id;
+      g_autoptr(WaytatorVideoObject) object = waytator_video_object_new(standing);
+      WaytatorVideoObject *objects[] = { object };
+
+      g_assert_true(waytator_video_edit_set_objects(test->edit, &id, objects, 1));
+      waytator_video_annotate_set_selected(test->annotate, &id, 1);
+    }
+    test_get_handle(test, 0, WAYTATOR_HANDLE_ROTATE, &x, &y);
+    test_press(test, (int) lround(x), (int) lround(y));
+    test_move(test, (int) place.x + 230, (int) place.y + 100);
+    test_move(test, (int) place.x + 200, (int) place.y + 200);
+    test_release(test);
+    //level, either way up
+    g_assert_cmpfloat_with_epsilon(fabs(remainder(test_stroke(test, 0)->rotation - before, G_PI)), 0.0, 0.05);
+    test_assert_in_reach(test, 0);
+    n_turned++;
+  }
+  g_assert_cmpuint(n_turned, >, 2);
+}
+
+//two that a crop left on either side of the picture, too far apart for one step to bring both in
+static void
+test_comes_back_from_both_sides(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+  const WaytatorVideoCrop crop = { 800, 400, 300, 200 };
+
+  for (int way = 0; way < 16; way += 5) {
+    guint ids[2];
+    double xs[2] = { 200, 1700 };
+    WaytatorVideoPlace place;
+    int x;
+    int y;
+
+    test_undo_all(test);
+    test_lay(test, way);
+    place = test_place(test);
+    for (int i = 0; i < 2; i++) {
+      double at_y = 500;
+
+      waytator_video_place_point_to_target(&place, &xs[i], &at_y);
+      ids[i] = test_add_about(test, WAYTATOR_TOOL_RECTANGLE, xs[i], at_y);
+    }
+    waytator_video_edit_set_crop(test->edit, &crop);
+    place = test_place(test);
+    x = (int) lround(place.x + place.width / 2.0);
+    y = (int) lround(place.y + place.height / 2.0);
+    test_set_tool(test, WAYTATOR_TOOL_SELECT);
+    waytator_video_annotate_set_selected(test->annotate, ids, 2);
+    test_drag(test, x, y, x + 10, y + 10);
+    test_assert_in_reach(test, 0);
+    test_assert_in_reach(test, 1);
+    g_assert_true(waytator_video_edit_undo(test->edit));
+
+    waytator_video_annotate_set_selected(test->annotate, ids, 2);
+    g_assert_true(waytator_video_annotate_nudge(test->annotate, 1, 0));
+    test_assert_in_reach(test, 0);
+    test_assert_in_reach(test, 1);
+  }
+}
+
+//words typed at the very edge, and ones that get shorter or smaller while they hang out of the picture
+static void
+test_words_stay_in_reach(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+
+  for (int way = 0; way < 16; way++) {
+    const WaytatorVideoAnnotateStyle small = { .tool = WAYTATOR_TOOL_TEXT, .size = 8.0 };
+    WaytatorVideoPlace place;
+    guint id;
+
+    test_undo_all(test);
+    test_lay_cropped(test, way);
+    place = test_place(test);
+    test_set_tool(test, way % 3 == 0 ? WAYTATOR_TOOL_KEYS : WAYTATOR_TOOL_TEXT);
+    test_press_and_release(test,
+                           (int) floor(place.x + place.width) - 1,
+                           way % 2 == 0 ? (int) ceil(place.y) + 1 : (int) floor(place.y + place.height) - 1);
+    waytator_video_annotate_set_text(test->annotate, way % 3 == 0 ? "Ctrl+P" : "Hello there");
+    waytator_video_annotate_finish_writing(test->annotate, TRUE);
+    g_assert_cmpuint(test_n_objects(test), ==, 1);
+    test_assert_in_reach(test, 0);
+
+    test_undo_all(test);
+    test_lay_cropped(test, way);
+    test_set_tool(test, WAYTATOR_TOOL_SELECT);
+    id = test_add_words(test, WAYTATOR_TOOL_TEXT, "Hello there", place.x - 45, place.y + 100);
+    test_assert_in_reach(test, 0);
+    g_assert_true(waytator_video_annotate_write_object(test->annotate, id));
+    waytator_video_annotate_set_text(test->annotate, "He");
+    waytator_video_annotate_finish_writing(test->annotate, TRUE);
+    test_assert_in_reach(test, 0);
+    g_assert_true(waytator_video_edit_undo(test->edit));
+
+    waytator_video_annotate_set_selected(test->annotate, &id, 1);
+    g_assert_true(waytator_video_annotate_restyle(test->annotate, &small, WAYTATOR_VIDEO_ANNOTATE_FIELD_SIZE));
+    test_assert_in_reach(test, 0);
+  }
+}
+
+//what a crop leaves outside stays where it is until it is taken hold of: dragging anywhere on the picture, a nudge and a
+//copy bring it to the edge, a click doesn't
+static void
+test_comes_back_from_outside(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+
+  for (int way = 0; way < 16; way++) {
+    const WaytatorVideoCrop crop = { 900, 500, 900, 500 };
+    WaytatorVideoPlace place;
+    WaytatorPoint before;
+    WaytatorPoint after;
+    guint id;
+    int x;
+    int y;
+
+    test_undo_all(test);
+    test_lay(test, way);
+    {
+      const WaytatorTool tool = test_every_tool[way % 8];
+      double at_x = 300;
+      double at_y = 250;
+
+      place = test_place(test);
+      waytator_video_place_point_to_target(&place, &at_x, &at_y);
+      id = test_add_about(test, tool, at_x, at_y);
+    }
+    before = g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0);
+    waytator_video_edit_set_crop(test->edit, &crop);
+    place = test_place(test);
+    x = (int) lround(place.x + place.width / 2.0);
+    y = (int) lround(place.y + place.height / 2.0);
+    test_set_tool(test, WAYTATOR_TOOL_SELECT);
+
+    waytator_video_annotate_set_selected(test->annotate, &id, 1);
+    after = g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0);
+    g_assert_cmpfloat(after.x, ==, before.x);
+    test_press_and_release(test, x, y);
+    test_assert_selected(test, 0);
+    g_assert_cmpfloat(g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x, ==, before.x);
+
+    //to the edge at once, whichever way it is dragged, and on from there with the pointer. snapping is off for that
+    for (int back = -1; back <= 1; back += 2) {
+      double at_x = before.x;
+      double at_y = before.y;
+      double edge_x;
+      double edge_y;
+
+      waytator_video_annotate_set_selected(test->annotate, &id, 1);
+      test->state = GDK_SHIFT_MASK;
+      test_press(test, x, y);
+      test_move(test, x + back * 6, y);
+      test_move(test, x, y);
+      test_release(test);
+      test->state = 0;
+      test_assert_in_reach(test, 0);
+      test_assert_selected(test, 1, id);
+      edge_x = g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x;
+      edge_y = g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).y;
+      waytator_video_place_point_to_target(&place, &edge_x, &edge_y);
+      g_assert_true(waytator_video_edit_undo(test->edit));
+
+      //which way in from there is
+      waytator_video_place_point_to_target(&place, &at_x, &at_y);
+      waytator_video_annotate_set_selected(test->annotate, &id, 1);
+      test->state = GDK_SHIFT_MASK;
+      test_drag(test, x, y, x + (at_x < x ? 40 : -40), y + (at_y < y ? 30 : -30));
+      test->state = 0;
+      test_assert_point(test, 0, 0, edge_x + (at_x < x ? 40 : -40), edge_y + (at_y < y ? 30 : -30));
+      g_assert_true(waytator_video_edit_undo(test->edit));
+    }
+
+    waytator_video_annotate_set_selected(test->annotate, &id, 1);
+    for (int i = 0; i < 3; i++)
+      g_assert_true(waytator_video_annotate_nudge(test->annotate, way % 2 == 0 ? 1 : -1, 0));
+    test_assert_in_reach(test, 0);
+    waytator_video_annotate_settle(test->annotate);
+    g_assert_true(waytator_video_edit_undo(test->edit));
+    g_assert_cmpfloat(g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x, ==, before.x);
+
+    waytator_video_annotate_set_selected(test->annotate, &id, 1);
+    g_assert_true(waytator_video_annotate_duplicate(test->annotate));
+    test_assert_in_reach(test, 1);
+    g_assert_cmpfloat(g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x, ==, before.x);
+    test_seek(test, 2 * TEST_SECOND, FALSE);
+    //one step
+    g_assert_true(waytator_video_edit_undo(test->edit));
+    g_assert_cmpuint(test_n_objects(test), ==, 1);
+  }
+}
+
 //--- cut short
 
 typedef enum {
@@ -2641,6 +3144,14 @@ test_add_all(void)
   g_test_add_func("/video-annotate/a-plate-is-part-of-the-text", test_a_plate_is_part_of_the_text);
   g_test_add_func("/video-annotate/a-words-tool-takes-its-own", test_a_words_tool_takes_its_own);
   g_test_add_func("/video-annotate/words-are-kept", test_words_are_kept);
+  g_test_add_func("/video-annotate/moves-stay-in-reach", test_moves_stay_in_reach);
+  g_test_add_func("/video-annotate/several-stay-in-reach", test_several_stay_in_reach);
+  g_test_add_func("/video-annotate/nudges-stay-in-reach", test_nudges_stay_in_reach);
+  g_test_add_func("/video-annotate/resizing-stays-in-reach", test_resizing_stays_in_reach);
+  g_test_add_func("/video-annotate/turning-stays-in-reach", test_turning_stays_in_reach);
+  g_test_add_func("/video-annotate/words-stay-in-reach", test_words_stay_in_reach);
+  g_test_add_func("/video-annotate/comes-back-from-both-sides", test_comes_back_from_both_sides);
+  g_test_add_func("/video-annotate/comes-back-from-outside", test_comes_back_from_outside);
   g_test_add_func("/video-annotate/everything-can-be-cut-short", test_everything_can_be_cut_short);
   g_test_add_func("/video-annotate/another-button-ends-a-drag", test_another_button_ends_a_drag);
   g_test_add_func("/video-annotate/another-tool-in-the-middle", test_another_tool_in_the_middle);
