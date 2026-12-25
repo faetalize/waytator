@@ -990,6 +990,7 @@ test_keys_is_not_for_images(void)
   const WaytatorShortcut keys = WAYTATOR_SHORTCUT_TOOL_FIRST + WAYTATOR_TOOL_KEYS;
   const WaytatorShortcut color = WAYTATOR_SHORTCUT_COLOR_FIRST + 2;
   WaytatorWindow *window;
+  GtkWidget *dialog;
   GtkWidget *row;
 
   g_assert_cmpint(g_mkdir_with_parents(folder, 0700), ==, 0);
@@ -1011,11 +1012,26 @@ test_keys_is_not_for_images(void)
   g_assert_true(test_key(window, "key-pressed", GDK_KEY_y, 29, 0));
   g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[2]));
 
-  //its key is set with the others, and the row says where it works
+  //so nothing holds that key here, and the color's button still says it works
+  g_assert_cmpint(waytator_window_shortcut_conflict(window, color, TRUE), ==, -1);
+  waytator_window_update_tool_shortcut_hints(window);
+  g_assert_cmpstr(gtk_widget_get_tooltip_text(window->palette_buttons[2]), ==, "Pinned color 3 (Y)");
+
+  //its key is set with the others, and the rows say where it works and where it takes a key from something else
   gtk_widget_activate_action(GTK_WIDGET(window), "win.preferences", NULL);
-  row = test_find_row(GTK_WIDGET(adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(window))), "Keys");
+  dialog = GTK_WIDGET(adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(window)));
+  row = test_find_row(dialog, "Keys");
   g_assert_nonnull(row);
   g_assert_cmpstr(adw_action_row_get_subtitle(ADW_ACTION_ROW(row)), ==, "Only in videos");
+  row = test_find_row(dialog, "Color 3");
+  g_assert_nonnull(row);
+  g_assert_cmpstr(adw_action_row_get_subtitle(ADW_ACTION_ROW(row)), ==, "Already used by Keys in videos");
+
+  //one that has the key everywhere comes before it, though it is later in the list
+  g_free(window->shortcut_accels[WAYTATOR_SHORTCUT_SIZE_DECREASE]);
+  window->shortcut_accels[WAYTATOR_SHORTCUT_SIZE_DECREASE] = g_strdup("y");
+  g_assert_cmpint(waytator_window_shortcut_conflict(window, color, TRUE), ==, WAYTATOR_SHORTCUT_SIZE_DECREASE);
+  g_assert_cmpint(waytator_window_shortcut_conflict(window, color, FALSE), ==, WAYTATOR_SHORTCUT_SIZE_DECREASE);
 
   gtk_window_destroy(GTK_WINDOW(window));
   test_forget_settings();

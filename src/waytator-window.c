@@ -543,7 +543,9 @@ waytator_window_fixed_shortcut_title(WaytatorWindow *self,
   return NULL;
 }
 
-//the earlier shortcut holding the same key, or -1
+//the shortcut that has the same key and comes first, or -1. with_overrides asks about the keys as they work in this
+//window, for its hints. without them it goes for every window, which is what the preferences say: there a tool only
+//videos have counts too, unless something else has the key everywhere
 int
 waytator_window_shortcut_conflict(WaytatorWindow  *self,
                                   WaytatorShortcut shortcut,
@@ -552,18 +554,24 @@ waytator_window_shortcut_conflict(WaytatorWindow  *self,
   const char *accelerator = with_overrides
                           ? waytator_window_shortcut_accel(self, shortcut)
                           : self->shortcut_accels[shortcut];
+  int in_videos = -1;
 
   for (int i = 0; i < (int) shortcut; i++) {
     const char *other = with_overrides
                       ? waytator_window_shortcut_accel(self, i)
                       : self->shortcut_accels[i];
 
-    if (waytator_window_shortcut_exists(self, i)
-        && waytator_window_accelerators_equal(accelerator, other))
+    if (!waytator_window_shortcut_exists(self, i)
+        || !waytator_window_accelerators_equal(accelerator, other))
+      continue;
+    if (!waytator_shortcut_is_for_videos(i))
       return i;
+    if (in_videos < 0)
+      in_videos = i;
   }
 
-  return -1;
+  //an image has no such tool, so there it takes no key from anything
+  return with_overrides && !waytator_window_is_video(self) ? -1 : in_videos;
 }
 
 void
@@ -1265,8 +1273,11 @@ waytator_window_update_shortcut_conflicts(WaytatorWindow *self)
       continue;
 
     if (fixed != NULL || conflict >= 0) {
-      subtitle = g_strdup_printf("Already used by %s, which takes priority",
-                                 fixed != NULL ? fixed : waytator_shortcuts[conflict].title);
+      if (fixed == NULL && waytator_shortcut_is_for_videos(conflict))
+        subtitle = g_strdup_printf("Already used by %s in videos", waytator_shortcuts[conflict].title);
+      else
+        subtitle = g_strdup_printf("Already used by %s, which takes priority",
+                                   fixed != NULL ? fixed : waytator_shortcuts[conflict].title);
       gtk_widget_add_css_class(GTK_WIDGET(self->shortcut_rows[i]), "warning");
     } else {
       gtk_widget_remove_css_class(GTK_WIDGET(self->shortcut_rows[i]), "warning");
