@@ -1583,24 +1583,35 @@ waytator_video_timeline_make_legible(const WaytatorTimelinePalette *palette,
   return TRUE;
 }
 
+//what a text or a shortcut says, all on one line however many it has on the video. NULL for anything else
+static char *
+waytator_video_timeline_chip_words(const WaytatorVideoChip *chip)
+{
+  const WaytatorStroke *stroke = waytator_video_object_get_stroke(chip->object);
+
+  if ((stroke->tool != WAYTATOR_TOOL_TEXT && stroke->tool != WAYTATOR_TOOL_KEYS) || stroke->text == NULL)
+    return NULL;
+
+  return g_strstrip(g_strdelimit(g_strdup(stroke->text), "\n\r\t", ' '));
+}
+
 //a word written by hand says how many strokes it has, and a text or a shortcut what is written. the icon says
 //everything there is to say about the rest, which leaves this empty
 static void
 waytator_video_timeline_set_label(PangoLayout             *layout,
                                   const WaytatorVideoChip *chip)
 {
-  const WaytatorStroke *stroke = waytator_video_object_get_stroke(chip->object);
   g_autofree char *text = NULL;
 
   if (chip->n_ids > 1) {
-    text = g_strdup_printf("%u strokes", chip->n_ids);
-    pango_layout_set_text(layout, text, -1);
-    //the number is what counts, and "20 str…" would say no more
-    if (pango_layout_is_ellipsized(layout))
-      *strchr(text, ' ') = '\0';
-  } else if ((stroke->tool == WAYTATOR_TOOL_TEXT || stroke->tool == WAYTATOR_TOOL_KEYS) && stroke->text != NULL) {
-    //all on one line, however many it has on the video
-    text = g_strstrip(g_strdelimit(g_strdup(stroke->text), "\n\r\t", ' '));
+    g_autofree char *shortest = g_strdup_printf("%u str…", chip->n_ids);
+
+    //a number on its own doesn't say what of, and one cut short would be another number
+    pango_layout_set_text(layout, shortest, -1);
+    if (!pango_layout_is_ellipsized(layout))
+      text = g_strdup_printf("%u strokes", chip->n_ids);
+  } else {
+    text = waytator_video_timeline_chip_words(chip);
   }
   pango_layout_set_text(layout, text != NULL ? text : "", -1);
 }

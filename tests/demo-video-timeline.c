@@ -834,6 +834,24 @@ demo_rail_height(Demo *demo)
   return demo->timeline->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS].size.height;
 }
 
+//whether a chip says that much in as much room as this takes
+static gboolean
+demo_says(Demo                    *demo,
+          const WaytatorVideoChip *chip,
+          const char              *room_for,
+          const char              *expected)
+{
+  g_autoptr(PangoLayout) layout = waytator_video_timeline_text_layout(demo->timeline, 0.75, FALSE);
+  int width;
+
+  pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+  pango_layout_set_text(layout, room_for, -1);
+  pango_layout_get_size(layout, &width, NULL);
+  pango_layout_set_width(layout, width);
+  waytator_video_timeline_set_label(layout, chip);
+  return g_strcmp0(pango_layout_get_text(layout), expected) == 0;
+}
+
 static void
 demo_check_objects(Demo *demo)
 {
@@ -922,6 +940,19 @@ demo_check_objects(Demo *demo)
   demo_click_chip(demo, word[1], 0);
   demo_expect(demo, demo_has_selected(demo, 3, word[0]) && demo_has_selected(demo, 3, word[2]),
               "strokes at the same time are clicked as one");
+
+  //what is written on a chip
+  {
+    const WaytatorVideoChip *strokes = waytator_video_lanes_find(timeline->lanes, word[0]);
+
+    demo_expect(demo, demo_says(demo, strokes, "3 strokes", "3 strokes"), "a chip of several strokes says so");
+    demo_expect(demo, demo_says(demo, strokes, "3 strok…", "3 strokes"), "cut short where there is less room");
+    demo_expect(demo, demo_says(demo, strokes, "3 s", ""), "and never as a number alone");
+    demo_expect(demo, demo_says(demo, waytator_video_lanes_find(timeline->lanes, text), "Hello", "Hello"),
+                "a text's chip says what it does");
+    demo_expect(demo, demo_says(demo, waytator_video_lanes_find(timeline->lanes, arrow), "Hello", ""),
+                "an arrow's has nothing but its icon");
+  }
 
   //a double click, and two clicks too far apart in time
   demo->activated = 0;
