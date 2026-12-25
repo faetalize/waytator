@@ -28,10 +28,8 @@
 #define WAYTATOR_VIDEO_VIEW_PART_POINTS 64
 //what reaches out of the box of a selection: the handles and the outline around them
 #define WAYTATOR_VIDEO_VIEW_SELECTION_MARGIN 12.0
-//room over the picture while annotating, for the knob that turns what is selected at its top edge. the first of the
-//height goes to the picture, which in a short window needs it more
+//what the knob takes over the picture, that turns what is selected at its top edge
 #define WAYTATOR_VIDEO_VIEW_KNOB_ROOM 44.0
-#define WAYTATOR_VIDEO_VIEW_KNOB_AFTER 140.0
 
 typedef enum {
   WAYTATOR_VIDEO_GRAB_NONE = 0,
@@ -341,26 +339,28 @@ waytator_video_view_get_segment(WaytatorVideoView *self)
   return waytator_video_state_get_segment(self->state, waytator_video_state_segment_at(self->state, self->position));
 }
 
-//where the result shows, as big as it fits in the middle of the room there is over what is kept free at the bottom
+//where the result shows, as big as it fits in the middle of the room there is over what is kept free at the bottom. while
+//annotating, height it leaves over goes to the knob first. it is never made smaller for that: a picture to draw on is
+//worth more than the knob of the few things right at its top, which can be pulled down to turn them
 static WaytatorVideoPlace
 waytator_video_view_segment_place(WaytatorVideoView          *self,
                                   const WaytatorVideoSegment *segment)
 {
   const double width = gtk_widget_get_width(GTK_WIDGET(self));
   const double height = MAX(gtk_widget_get_height(GTK_WIDGET(self)) - self->reserved, 0);
-  const double over = self->annotating
-                    ? CLAMP(height - WAYTATOR_VIDEO_VIEW_KNOB_AFTER, 0.0, WAYTATOR_VIDEO_VIEW_KNOB_ROOM)
-                    : 0.0;
+  const double knob_room = self->annotating ? WAYTATOR_VIDEO_VIEW_KNOB_ROOM : 0.0;
   int output_width;
   int output_height;
   double scale;
+  double spare;
 
   waytator_video_state_get_output_size(self->state, &output_width, &output_height);
-  scale = MIN(width / output_width, (height - over) / output_height);
+  scale = MIN(width / output_width, height / output_height);
+  spare = height - output_height * scale;
   return waytator_video_place_new_output(self->state,
                                          segment,
                                          (width - output_width * scale) / 2.0,
-                                         MAX((height - output_height * scale) / 2.0, over),
+                                         MAX(spare / 2.0, MIN(spare, knob_room)),
                                          output_width * scale,
                                          output_height * scale);
 }

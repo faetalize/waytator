@@ -207,12 +207,12 @@ test_annotating_leaves_room(void)
   g_assert_cmphex(test_view_pixel(&test, width / 2.0 - 10.0, place.height - 6.0), ==, TEST_RED);
   g_assert_cmphex(test_view_pixel(&test, width / 2.0 - 10.0, place.height + 2.0), ==, 0);
 
-  //in a higher one there is room over it, up to what the knob takes. a picture that leaves more by itself stays in the
-  //middle
+  //in a higher one too, though the knob of what is selected at its top then doesn't fit
   waytator_video_view_set_annotating(test.view, TRUE, height - 160);
   g_assert_true(waytator_video_view_get_place(test.view, &place));
-  g_assert_cmpfloat_with_epsilon(place.y, 20.0, 0.001);
-  g_assert_cmpfloat_with_epsilon(place.y + place.height, 160.0, 0.001);
+  g_assert_cmpfloat_with_epsilon(place.y, 0.0, 0.001);
+  g_assert_cmpfloat_with_epsilon(place.height, 160.0, 0.001);
+  //height that is left over anyway goes over it first, up to what the knob takes, and then to both sides alike
   gtk_window_set_default_size(GTK_WINDOW(test.window), 320, 500);
   while (gtk_widget_get_height(GTK_WIDGET(test.view)) < height + 100)
     g_main_context_iteration(NULL, TRUE);
@@ -1120,21 +1120,31 @@ test_selection_is_marked(void)
   g_assert_false(test_is_marked(&test, 8, 20, 18, 30));
 }
 
-//what is selected at the very top of a picture that fills the view still has the knob that turns it, whole and in reach
+//what is selected at the very top of a picture has the knob that turns it, whole and in reach, once the picture leaves the
+//height for it
 static void
 test_knob_stays_on_the_view(void)
 {
   g_auto(TestView) test = test_view_new();
   const guint id = test_add_box(&test, 0, WAYTATOR_VIDEO_SECOND, TEST_GREEN, 24, 0, 40, 10);
   g_autoptr(WaytatorVideoObject) same = test_box_new(TEST_GREEN, 24, 0, 40, 10);
-  const int height = gtk_widget_get_height(GTK_WIDGET(test.view));
+  const int width = gtk_widget_get_width(GTK_WIDGET(test.view));
+  int output_width;
+  int output_height;
+  double natural;
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(test.edit);
   WaytatorVideoPlace place;
   WaytatorSelectArea area;
 
   waytator_video_view_set_texture(test.view, test.frame, test_segment(&test, 0));
   waytator_video_view_set_selected(test.view, &id, 1);
-  //as high as leaves the picture less than the width of the window
-  waytator_video_view_set_annotating(test.view, TRUE, height - 200);
+  //as wide as the window, with a little less than twice the knob's height to spare: in the middle it would be cut off
+  waytator_video_state_get_output_size(state, &output_width, &output_height);
+  natural = (double) output_height * width / output_width;
+  gtk_window_set_default_size(GTK_WINDOW(test.window), width, 500);
+  while (gtk_widget_get_height(GTK_WIDGET(test.view)) < natural + 60)
+    g_main_context_iteration(NULL, TRUE);
+  waytator_video_view_set_annotating(test.view, TRUE, gtk_widget_get_height(GTK_WIDGET(test.view)) - (int) natural - 50);
   g_assert_true(waytator_video_view_get_place(test.view, &place));
   g_assert_true(waytator_annotate_get_selection_area(waytator_video_object_get_stroke(same),
                                                      &place.to_target, &area));

@@ -46,7 +46,7 @@ gboolean waytator_video_view_get_cropping(WaytatorVideoView *self);
 
 //leaves room free under the picture for the options that float over the bottom of the view while annotating, reserved
 //units high, and draws what is selected. the room is part of the height the view asks for, on top of its smallest one.
-//unless the view is short, some is left over the picture too, for the knob that turns what is selected at its top edge.
+//height the picture doesn't fill goes over it first, for the knob that turns what is selected at its top edge.
 //always give the same height while it is on, whichever options show, or the picture would move under the pointer.
 //reserved doesn't matter when it is off
 void waytator_video_view_set_annotating(WaytatorVideoView *self,
