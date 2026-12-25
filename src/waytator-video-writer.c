@@ -381,6 +381,8 @@ waytator_video_writer_build(WaytatorVideoWriter *self)
   gtk_widget_set_focusable(self->content, TRUE);
   self->entry = GTK_EDITABLE(gtk_entry_new());
   gtk_widget_set_hexpand(GTK_WIDGET(self->entry), TRUE);
+  //most of a caption, or of a shortcut with its label
+  gtk_editable_set_width_chars(self->entry, 24);
   self->listen_button = gtk_button_new_with_label("Record again");
   gtk_widget_set_focus_on_click(self->listen_button, FALSE);
   //as wide as the wider of them all along: GTK closes an open popover that wants another size on Wayland
@@ -430,7 +432,6 @@ waytator_video_writer_open(WaytatorVideoWriter *self)
   gtk_accessible_update_property(GTK_ACCESSIBLE(self->entry),
                                  GTK_ACCESSIBLE_PROPERTY_LABEL, keys ? "Shortcut" : "Text",
                                  -1);
-  gtk_editable_set_width_chars(self->entry, keys ? 18 : 24);
   gtk_widget_set_visible(self->listen_button, keys);
   gtk_widget_set_visible(GTK_WIDGET(self->hints), keys);
   waytator_video_writer_point(self);

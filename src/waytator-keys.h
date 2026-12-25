@@ -56,8 +56,9 @@ char *waytator_keys_from_press(guint               keyval,
 //AltGr too, which only chooses what a key types
 GdkModifierType waytator_key_get_modifier(const WaytatorKey *key);
 //the key symbols waytator_keys_from_press calls by the name of this key, as an array of guint the caller's to free: the
-//keypad's own among them, small letters rather than capitals, and those of both keys for a modifier. never NULL, empty for
-//what is on no keyboard, like a click
+//keypad's own among them, small letters rather than capitals, and those of both keys for a modifier. the names key symbols
+//have themselves are known too, "Print" or "XF86AudioRaiseVolume", since that is how they are written in the settings of
+//compositors. never NULL, empty for what is on no keyboard, like a click
 GArray *waytator_key_get_keyvals(const WaytatorKey *key);
 
 G_END_DECLS

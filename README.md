@@ -248,7 +248,7 @@ Press the Annotate button at the start of the toolbar, or a tool's key. Then dra
 
 The **Text** tool (`T`) writes captions: white on a dark plate, so they read on any picture. Both colors are yours to pick, and with the plate's opacity at zero there is only the text. Click a caption with the tool, or double-click it any time, to change its words.
 
-The **Keys** tool (`Y`) shows a keyboard shortcut. Click where it should go and press the shortcut, then `Enter`. To type one instead, such as `Ctrl+K Ctrl+S` or `Ctrl+Click`, click the text field.
+The **Keys** tool (`Y`) shows a keyboard shortcut. Click where it should go and press the shortcut, then `Enter`. To type one instead, such as `Ctrl+K Ctrl+S` or `Ctrl+Click`, click the text field. A colon adds what it does: `Super+T: Open terminal`.
 
 | Key | |
 |---|---|
