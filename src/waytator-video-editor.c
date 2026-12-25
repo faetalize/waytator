@@ -75,7 +75,7 @@ struct _WaytatorVideoPanel {
   gboolean apart;
   //the room kept for the tools, those showing or the wider ones that can take their place
   int tools_room;
-  //the most height it asks for beyond what it needs, below 0 for as much as the timeline likes
+  //the most height it asks for, though never less than it needs. below 0 for as much as the timeline likes
   int most_height;
 };
 
@@ -265,8 +265,8 @@ waytator_video_panel_size_allocate(GtkWidget *widget,
                            -1);
   if (gtk_widget_get_visible(children.footer))
     gtk_widget_size_allocate(children.footer,
-                           &(GtkAllocation) { padding, height - padding - footer, MAX(width - 2 * padding, 0), footer },
-                           -1);
+                             &(GtkAllocation) { padding, height - padding - footer, MAX(width - 2 * padding, 0), footer },
+                             -1);
 }
 
 //playback alone on its row is a floating group of its own, in the strip it is part of the timeline's
