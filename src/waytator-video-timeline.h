@@ -32,8 +32,11 @@ typedef struct {
 #define WAYTATOR_TYPE_VIDEO_TIMELINE (waytator_video_timeline_get_type())
 G_DECLARE_FINAL_TYPE(WaytatorVideoTimeline, waytator_video_timeline, WAYTATOR, VIDEO_TIMELINE, GtkWidget)
 
-//emits "seek" (gint64 time, gboolean scrubbing) when the playhead is dragged or clicked somewhere, with
-//scrubbing set while the drag goes on, and "selection-changed" when the selection changes
+//emits "seek" (gint64 time, gboolean scrubbing) when the playhead is dragged or clicked somewhere, or a chip is clicked
+//whose object isn't showing, with scrubbing set while the drag goes on, and "selection-changed" when the selection
+//changes. for the objects "objects-selection-changed" when others are selected, whoever changed that, also when one is
+//gone from the edit, "objects-clicked" for a click anywhere on their rail, on a chip or beside them, once the selection
+//has changed, and "object-activated" (guint id) for a double click on a chip, with the first object it stands for
 GtkWidget *waytator_video_timeline_new(void);
 void waytator_video_timeline_set_edit(WaytatorVideoTimeline *self,
                                       WaytatorVideoEdit     *edit);
@@ -74,6 +77,24 @@ void waytator_video_timeline_set_selection(WaytatorVideoTimeline *self,
                                            gint64                 start,
                                            gint64                 end,
                                            WaytatorVideoRail      rail);
+
+//the objects selected on their rail, as ids in no order. they are apart from the stretches above, which are always
+//footage, and selecting some of either lets go of the other: both have changed by the time either's signal comes. a
+//chip that stands for several objects shows as selected when any of them is, and a click on it selects them all. the
+//ids stay valid until "objects-selection-changed", and are NULL for none
+const guint *waytator_video_timeline_get_selected_objects(WaytatorVideoTimeline *self,
+                                                          guint                 *n_ids);
+//ids the edit doesn't have are passed over, going by the edit itself, so an object can be selected as soon as it is
+//added. nothing is emitted when they already are what is selected, in whatever order, and giving none leaves the
+//stretches alone
+void waytator_video_timeline_set_selected_objects(WaytatorVideoTimeline *self,
+                                                  const guint           *ids,
+                                                  guint                  n_ids);
+//keeps the objects' rail as high as it is with objects on it, with a hint while it has none
+void waytator_video_timeline_set_annotating(WaytatorVideoTimeline *self,
+                                            gboolean               annotating);
+//calls off a drag of objects, which puts them back. FALSE when there is none, for the key to do something else
+gboolean waytator_video_timeline_escape(WaytatorVideoTimeline *self);
 
 //zoom in or out a step around the playhead, or fit the whole video
 void waytator_video_timeline_zoom_in(WaytatorVideoTimeline *self);

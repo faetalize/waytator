@@ -189,6 +189,9 @@ G_DEFINE_FINAL_TYPE(WaytatorVideoTimeline, waytator_video_timeline, GTK_TYPE_WID
 enum {
   SIGNAL_SEEK,
   SIGNAL_SELECTION_CHANGED,
+  SIGNAL_OBJECTS_SELECTION_CHANGED,
+  SIGNAL_OBJECTS_CLICKED,
+  SIGNAL_OBJECT_ACTIVATED,
   N_SIGNALS,
 };
 
@@ -2852,6 +2855,34 @@ waytator_video_timeline_class_init(WaytatorVideoTimelineClass *klass)
                                                                           NULL,
                                                                           G_TYPE_NONE,
                                                                           0);
+  waytator_video_timeline_signals[SIGNAL_OBJECTS_SELECTION_CHANGED] = g_signal_new("objects-selection-changed",
+                                                                                   G_TYPE_FROM_CLASS(klass),
+                                                                                   G_SIGNAL_RUN_LAST,
+                                                                                   0,
+                                                                                   NULL,
+                                                                                   NULL,
+                                                                                   NULL,
+                                                                                   G_TYPE_NONE,
+                                                                                   0);
+  waytator_video_timeline_signals[SIGNAL_OBJECTS_CLICKED] = g_signal_new("objects-clicked",
+                                                                         G_TYPE_FROM_CLASS(klass),
+                                                                         G_SIGNAL_RUN_LAST,
+                                                                         0,
+                                                                         NULL,
+                                                                         NULL,
+                                                                         NULL,
+                                                                         G_TYPE_NONE,
+                                                                         0);
+  waytator_video_timeline_signals[SIGNAL_OBJECT_ACTIVATED] = g_signal_new("object-activated",
+                                                                          G_TYPE_FROM_CLASS(klass),
+                                                                          G_SIGNAL_RUN_LAST,
+                                                                          0,
+                                                                          NULL,
+                                                                          NULL,
+                                                                          NULL,
+                                                                          G_TYPE_NONE,
+                                                                          1,
+                                                                          G_TYPE_UINT);
 
   gtk_widget_class_set_css_name(widget_class, "videotimeline");
 }
@@ -3099,6 +3130,43 @@ waytator_video_timeline_set_selection(WaytatorVideoTimeline *self,
                                          CLAMP(MIN(start, end), 0, duration),
                                          CLAMP(MAX(start, end), 0, duration),
                                          rail);
+}
+
+const guint *
+waytator_video_timeline_get_selected_objects(WaytatorVideoTimeline *self,
+                                             guint                 *n_ids)
+{
+  (void) self;
+
+  if (n_ids != NULL)
+    *n_ids = 0;
+  return NULL;
+}
+
+void
+waytator_video_timeline_set_selected_objects(WaytatorVideoTimeline *self,
+                                             const guint           *ids,
+                                             guint                  n_ids)
+{
+  (void) self;
+  (void) ids;
+  (void) n_ids;
+}
+
+void
+waytator_video_timeline_set_annotating(WaytatorVideoTimeline *self,
+                                       gboolean               annotating)
+{
+  (void) self;
+  (void) annotating;
+}
+
+gboolean
+waytator_video_timeline_escape(WaytatorVideoTimeline *self)
+{
+  (void) self;
+
+  return FALSE;
 }
 
 //zooms keeping the playhead where it is, or bringing it to the middle when it is out of view
