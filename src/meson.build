@@ -270,11 +270,26 @@ executable(
   install: true,
 )
 
-#what runs as root to hear the user's shortcuts while a recording shows them. it links nothing, on purpose
+#what runs as root to hear the user's shortcuts while a recording shows them. it links nothing, on purpose, and is built to
+#stop at the first sign of its memory being tampered with, whatever the rest of waytator is built with
+waytator_hardening_args = cc.get_supported_arguments(
+  '-fstack-protector-strong',
+  '-fstack-clash-protection',
+  '-ftrivial-auto-var-init=zero',
+  '-fcf-protection',
+  '-mbranch-protection=standard',
+)
+#needs an optimized build. a distribution's own flags can have a lower level already, which has to go first
+if get_option('optimization') not in ['0', 'plain']
+  waytator_hardening_args += ['-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=3']
+endif
 waytator_shortcut_helper = executable(
   'waytator-shortcut-helper',
   'waytator-shortcut-helper.c',
   waytator_shortcut_rules_sources,
+  c_args: waytator_hardening_args,
+  link_args: cc.get_supported_link_arguments('-Wl,-z,relro', '-Wl,-z,now', '-Wl,-z,noexecstack'),
+  pie: true,
   install: true,
   install_dir: get_option('libexecdir'),
 )
