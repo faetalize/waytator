@@ -188,6 +188,17 @@ WaytatorVideoEdit *waytator_video_edit_new(WaytatorVideoFrames *frames,
                                            int                  height,
                                            gboolean             has_audio);
 
+//the same for a video that starts out with objects on it, like the shortcuts of a recording. objects is a list as
+//waytator_video_objects_new makes it, bottom first, and stays the caller's. their ends go where
+//waytator_video_edit_add_object would put them and they get ids of the edit's own. they are there from the first state on, so
+//there is nothing to undo and nothing unsaved, though the opened file itself doesn't show them: only an export does. NULL is
+//the same as none
+WaytatorVideoEdit *waytator_video_edit_new_with_objects(WaytatorVideoFrames *frames,
+                                                        int                  width,
+                                                        int                  height,
+                                                        gboolean             has_audio,
+                                                        const GArray        *objects);
+
 //a reference that stays valid however the edit changes later
 WaytatorVideoState *waytator_video_edit_get_state(WaytatorVideoEdit *self);
 

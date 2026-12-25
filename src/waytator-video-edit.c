@@ -724,6 +724,19 @@ waytator_video_edit_new(WaytatorVideoFrames *frames,
   return self;
 }
 
+//leaves the objects out so far
+WaytatorVideoEdit *
+waytator_video_edit_new_with_objects(WaytatorVideoFrames *frames,
+                                     int                  width,
+                                     int                  height,
+                                     gboolean             has_audio,
+                                     const GArray        *objects)
+{
+  (void) objects;
+
+  return waytator_video_edit_new(frames, width, height, has_audio);
+}
+
 WaytatorVideoState *
 waytator_video_edit_get_state(WaytatorVideoEdit *self)
 {

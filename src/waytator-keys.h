@@ -23,6 +23,19 @@ GArray *waytator_keys_parse(const char *text);
 //the one way to write those keys, which parses back to the same. NULL when there are none
 char *waytator_keys_print(const GArray *keys);
 
+//a shortcut with what it does beside it, "Super+T: Open terminal", which is how the Keys tool, the preferences and the files
+//of recordings all write one. the first colon that comes right after a whole key and has a space or the end after it ends the
+//shortcut, and the rest is the label, without the space around it. so "Ctrl+:" is still the colon key, and "Ctrl+:: Zoom" is
+//that key with a label
+
+//the keys as waytator_keys_parse gives them. *label is the caller's to free, or NULL when there is none
+GArray *waytator_keys_parse_with_label(const char *text,
+                                       char      **label);
+//the one way to write the two, on one line whatever is in the label, which parses back to the same. label can be NULL, and
+//one with nothing in it is as good as none. NULL when there are no keys, whatever the label
+char *waytator_keys_print_with_label(const GArray *keys,
+                                     const char   *label);
+
 //what goes on the cap of a key: its name, or the character or arrow people know it by. belongs to the key or is static
 const char *waytator_key_get_label(const WaytatorKey *key);
 
@@ -36,5 +49,15 @@ char *waytator_keys_from_press(guint               keyval,
                                const GdkKeymapKey *keys,
                                const guint        *keyvals,
                                int                 n_entries);
+
+//the other way round, for looking up which keys to press for what was written down
+
+//the modifier a key is, one of GDK_CONTROL_MASK, GDK_SHIFT_MASK, GDK_ALT_MASK and GDK_SUPER_MASK. 0 for every other key,
+//AltGr too, which only chooses what a key types
+GdkModifierType waytator_key_get_modifier(const WaytatorKey *key);
+//the key symbols waytator_keys_from_press calls by the name of this key, as an array of guint the caller's to free: the
+//keypad's own among them, small letters rather than capitals, and those of both keys for a modifier. never NULL, empty for
+//what is on no keyboard, like a click
+GArray *waytator_key_get_keyvals(const WaytatorKey *key);
 
 G_END_DECLS

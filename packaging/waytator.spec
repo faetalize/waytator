@@ -66,7 +66,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/dev.faetalize.waytato
 %license LICENSE
 %doc README.md
 %{_bindir}/waytator
+%{_libexecdir}/waytator-shortcut-helper
 %{_datadir}/applications/dev.faetalize.waytator.desktop
+%{_datadir}/polkit-1/actions/dev.faetalize.waytator.shortcuts.policy
 %{_datadir}/icons/hicolor/*/apps/dev.faetalize.waytator.png
 
 %changelog

@@ -1733,6 +1733,16 @@ waytator_record_writer_add_sound(WaytatorRecordWriter *writer,
   g_mutex_unlock(&writer->lock);
 }
 
+//not kept in the file yet
+void
+waytator_record_writer_set_keys(WaytatorRecordWriter *writer,
+                                const GArray         *keys)
+{
+  g_return_if_fail(writer != NULL && !writer->finish_requested);
+
+  (void) keys;
+}
+
 //the finish's callback goes through here, so a writer that has been freed since is not called about it
 typedef struct {
   WaytatorRecordLink *link;

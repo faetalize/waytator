@@ -59,6 +59,12 @@ void waytator_record_writer_add_sound(WaytatorRecordWriter *writer,
                                       const float          *samples,
                                       guint                 n_frames,
                                       gint64                time);
+//the shortcuts pressed while recording, a list of waytator-recorded-keys.h in the same times as the pictures, copied. those
+//from before the first picture or from stop_time on don't count, and the rest go into the finished file as its
+//WAYTATOR_RECORDED_KEYS_TAG. with none of them, or without this, the file is the same to the byte as it was without shortcuts.
+//main thread, once at most and before finish
+void waytator_record_writer_set_keys(WaytatorRecordWriter *writer,
+                                     const GArray         *keys);
 //ends the recording at stop_time: the last picture stays on until then, the encoders are emptied, and the
 //file is tidied into a plain mp4 at path with the unfinished one deleted. fails with nothing written to
 //path if no picture ever came. when tidying fails the unfinished file is left as it is. main thread. the

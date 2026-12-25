@@ -13,6 +13,7 @@
 #include <libswscale/swscale.h>
 #include <math.h>
 
+#include "waytator-recorded-keys.h"
 #include "waytator-video-encoder.h"
 
 //decoded frames kept around the last one asked for. whatever wants frames in memory reads through the
@@ -52,6 +53,7 @@ struct _WaytatorVideoSource {
   int audio_channels;
   gint64 audio_offset;
   char *codec_name;
+  GArray *recorded_keys;
 };
 
 struct _WaytatorVideoFrame {
@@ -143,6 +145,7 @@ waytator_video_source_clear(gpointer data)
   g_free(source->timestamps);
   avcodec_parameters_free(&source->parameters);
   g_free(source->codec_name);
+  g_clear_pointer(&source->recorded_keys, g_array_unref);
 }
 
 WaytatorVideoSource *
@@ -446,6 +449,8 @@ waytator_video_source_open(const char   *path,
 
   source = g_atomic_rc_box_new0(WaytatorVideoSource);
   source->path = g_strdup(path);
+  //the file's own aren't read yet
+  source->recorded_keys = waytator_recorded_keys_new();
   source->stream_index = waytator_video_find_stream(format);
   if (source->stream_index < 0) {
     g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "%s is not a video", name);
@@ -585,6 +590,12 @@ const char *
 waytator_video_source_get_codec_name(WaytatorVideoSource *source)
 {
   return source->codec_name;
+}
+
+const GArray *
+waytator_video_source_get_recorded_keys(WaytatorVideoSource *source)
+{
+  return source->recorded_keys;
 }
 
 int

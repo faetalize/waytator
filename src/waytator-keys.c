@@ -206,6 +206,26 @@ waytator_keys_print(const GArray *keys)
   return g_string_free_and_steal(text);
 }
 
+//labels aren't told from the keys yet
+GArray *
+waytator_keys_parse_with_label(const char *text,
+                               char      **label)
+{
+  if (label != NULL)
+    *label = NULL;
+
+  return waytator_keys_parse(text);
+}
+
+char *
+waytator_keys_print_with_label(const GArray *keys,
+                               const char   *label)
+{
+  (void) label;
+
+  return waytator_keys_print(keys);
+}
+
 const char *
 waytator_key_get_label(const WaytatorKey *key)
 {
@@ -559,4 +579,21 @@ waytator_keys_from_press(guint               keyval,
   g_string_append(text, name);
 
   return g_string_free_and_steal(text);
+}
+
+//no key is looked up yet
+GdkModifierType
+waytator_key_get_modifier(const WaytatorKey *key)
+{
+  (void) key;
+
+  return 0;
+}
+
+GArray *
+waytator_key_get_keyvals(const WaytatorKey *key)
+{
+  (void) key;
+
+  return g_array_new(FALSE, FALSE, sizeof(guint));
 }

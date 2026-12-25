@@ -604,6 +604,16 @@ waytator_recorder_set_ended_func(WaytatorRecorder         *recorder,
   recorder->ended_data = user_data;
 }
 
+void
+waytator_recorder_set_keys(WaytatorRecorder *recorder,
+                           const GArray     *keys)
+{
+  g_return_if_fail(!recorder->stopped);
+
+  if (recorder->writer != NULL)
+    waytator_record_writer_set_keys(recorder->writer, keys);
+}
+
 static void
 waytator_recorder_stop_ready(GObject      *source_object,
                              GAsyncResult *result,

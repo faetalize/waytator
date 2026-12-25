@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD polkit Policy Configuration 1.0//EN" "http://www.freedesktop.org/software/polkit/policyconfig-1.dtd">
+<policyconfig>
+  <vendor>waytator</vendor>
+  <vendor_url>https://github.com/faetalize/waytator</vendor_url>
+  <icon_name>dev.faetalize.waytator</icon_name>
+  <!-- what pkexec asks before it starts waytator-shortcut-helper, which reads the keyboard while a recording runs.
+       auth_admin rather than auth_admin_keep: it asks for every recording, and nothing else started meanwhile gets the same
+       for free. nobody who isn't sitting at the machine is asked at all -->
+  <action id="dev.faetalize.waytator.shortcuts">
+    <description>Show the shortcuts you press in a recording</description>
+    <message>Authentication is needed to show the shortcuts you press in the recording</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@WAYTATOR_SHORTCUT_HELPER@</annotate>
+  </action>
+</policyconfig>
