@@ -79,6 +79,8 @@ typedef struct {
   gboolean changes;
   //with a square in the middle that says which frame it is, by how bright it is
   gboolean counted;
+  //in far more colours than a GIF can have, all of them moving
+  gboolean busy;
   //what the file says about its colours, nothing unless set
   enum AVColorSpace space;
   enum AVColorRange range;
@@ -112,10 +114,17 @@ paint_frame(const TestVideo *video,
                            && x >= COUNT_LEFT && x < COUNT_LEFT + COUNT_SIZE
                            && y >= COUNT_TOP && y < COUNT_TOP + COUNT_SIZE;
 
-      if (counts)
+      if (video->busy) {
+        guint8 *pixel = rgb->data[0] + y * rgb->linesize[0] + x * 3;
+
+        pixel[0] = (guint8) lrint(125 + 122 * sin(x / 23.0 + index / 2.0));
+        pixel[1] = (guint8) lrint(125 + 122 * sin(y / 19.0 - index / 3.0));
+        pixel[2] = (guint8) lrint(125 + 122 * sin((x + y) / 31.0 + index / 4.0));
+      } else if (counts) {
         memset(rgb->data[0] + y * rgb->linesize[0] + x * 3, frame_level(index), 3);
-      else
+      } else {
         memcpy(rgb->data[0] + y * rgb->linesize[0] + x * 3, colours[quarter], 3);
+      }
     }
   }
 }
@@ -1239,6 +1248,70 @@ test_annotated_gif(gconstpointer data)
   g_unlink(input);
 }
 
+//a flat annotation keeps its colour in a GIF of a video that has every other one, though it never changes and the video
+//does all the time
+static void
+test_annotated_gif_busy(void)
+{
+  g_autofree char *input = make_video_with(&(TestVideo) { .lossless = TRUE, .busy = TRUE });
+  g_autofree char *path = g_strdup(g_getenv("PATH"));
+  g_autofree char *folder = NULL;
+  g_autoptr(GError) error = NULL;
+  g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(input, NULL, &error);
+  g_autoptr(WaytatorVideoEdit) edit = NULL;
+  g_autoptr(WaytatorVideoState) state = NULL;
+  g_autoptr(WaytatorVideoProfile) profile = test_profile();
+  g_autoptr(GPtrArray) frames = NULL;
+  g_autofree char *output = NULL;
+  gboolean exported;
+
+  g_assert_no_error(error);
+  edit = waytator_video_edit_new(waytator_video_source_get_frames(source), WIDTH, HEIGHT, FALSE);
+  add_box(edit, WAYTATOR_TOOL_RECTANGLE, (GdkRGBA) { 1, 1, 1, 1 }, white_box, 0, 2 * G_USEC_PER_SEC);
+  add_box(edit, WAYTATOR_TOOL_RECTANGLE, (GdkRGBA) { 1, 0, 0, 1 }, black_box, 0, 2 * G_USEC_PER_SEC);
+  state = waytator_video_edit_get_state(edit);
+  profile->codec = WAYTATOR_VIDEO_CODEC_GIF;
+
+  //gifski picks its colours itself, so it is left out where it is installed
+  folder = g_dir_make_tmp("waytator-test-gif-XXXXXX", &error);
+  g_assert_no_error(error);
+  g_setenv("PATH", folder, TRUE);
+  exported = export_to(source, state, profile, "gif", &output);
+  g_setenv("PATH", path, TRUE);
+  g_assert_true(exported);
+
+  frames = read_frames(output);
+  for (guint i = 0; i < frames->len; i++) {
+    AVFrame *rgb = to_rgb(g_ptr_array_index(frames, i));
+
+    for (int box = 0; box < 2; box++) {
+      const WaytatorPoint *corners = box == 0 ? white_box : black_box;
+      const double wanted[] = { 255, box == 0 ? 255 : 0, box == 0 ? 255 : 0 };
+      double sums[3] = { 0 };
+      double off = 0;
+      int n = 0;
+
+      for (int y = (int) corners[0].y + 3; y < (int) corners[1].y - 3; y++) {
+        for (int x = (int) corners[0].x + 3; x < (int) corners[1].x - 3; x++, n++) {
+          for (int c = 0; c < 3; c++) {
+            const guint8 value = rgb->data[0][y * rgb->linesize[0] + x * 3 + c];
+
+            sums[c] += value;
+            off = MAX(off, fabs(value - wanted[c]));
+          }
+        }
+      }
+      g_test_message("frame %u, box %d: %.1f, %.1f, %.1f, at most %.0f off", i, box,
+                     sums[0] / n, sums[1] / n, sums[2] / n, off);
+      g_assert_cmpfloat(off, <=, 4);
+    }
+    av_frame_free(&rgb);
+  }
+  g_rmdir(folder);
+  g_unlink(output);
+  g_unlink(input);
+}
+
 //the mode an export lands with, written to path in place of replaces
 static int
 export_mode(WaytatorVideoSource        *source,
@@ -1359,6 +1432,7 @@ main(int   argc,
                        GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_AUTO), test_annotated_colours);
   g_test_add_data_func("/video-export/annotated/gif/palette", GINT_TO_POINTER(FALSE), test_annotated_gif);
   g_test_add_data_func("/video-export/annotated/gif/gifski", GINT_TO_POINTER(TRUE), test_annotated_gif);
+  g_test_add_func("/video-export/annotated/gif/busy", test_annotated_gif_busy);
 
   return g_test_run();
 }

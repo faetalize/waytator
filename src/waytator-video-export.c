@@ -649,10 +649,13 @@ waytator_export_open_palette_graph(WaytatorExporter *exporter,
     outputs->next->filter_ctx = palette_source;
   }
 
+  //every pixel of every picture counts. by default the filter does that too, but its other mode, which only counts the
+  //ones that change, is the one people suggest for a GIF: it takes an annotation, or a scene that stands still, for next
+  //to nothing and leaves it without colours of its own
   code = avfilter_graph_parse_ptr(graph->graph,
                                   exporter->palette != NULL
                                   ? "[picture][palette]paletteuse=dither=sierra2_4a:diff_mode=rectangle[out]"
-                                  : "[picture]palettegen=stats_mode=diff[out]",
+                                  : "[picture]palettegen=stats_mode=full[out]",
                                   &inputs, &outputs, NULL);
   if (code >= 0)
     code = avfilter_graph_config(graph->graph, NULL);
@@ -1169,25 +1172,10 @@ static gboolean
 waytator_export_finish_palette(WaytatorExporter *exporter,
                                GError          **error)
 {
-  AVFrame *last = av_frame_clone(exporter->repeat_frame);
   AVFrame *palette = av_frame_alloc();
   int code;
 
-  //the filter counts the colours of a pixel when it changes, and what stays to the end never does. so one more picture
-  //goes in, with every pixel different from the last. its own colours aren't counted
-  code = last != NULL ? av_frame_make_writable(last) : AVERROR(ENOMEM);
-  if (code >= 0) {
-    for (int y = 0; y < last->height; y++) {
-      guint8 *row = last->data[0] + (ptrdiff_t) y * last->linesize[0];
-
-      for (int x = 0; x < last->width * 3; x++)
-        row[x] ^= 0xff;
-    }
-    last->pts = exporter->plan.n_frames;
-    code = av_buffersrc_add_frame(exporter->palette_graph.source, last);
-  }
-  if (code >= 0)
-    code = av_buffersrc_add_frame(exporter->palette_graph.source, NULL);
+  code = av_buffersrc_add_frame(exporter->palette_graph.source, NULL);
   if (code >= 0)
     code = av_buffersink_get_frame(exporter->palette_graph.sink, palette);
   if (code >= 0) {
@@ -1195,7 +1183,6 @@ waytator_export_finish_palette(WaytatorExporter *exporter,
     exporter->palette = av_frame_clone(palette);
   }
 
-  av_frame_free(&last);
   av_frame_free(&palette);
   if (code < 0)
     return waytator_video_encoder_fail(error, code, "Could not find the GIF's colours");
