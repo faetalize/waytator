@@ -237,14 +237,16 @@ Copy puts the video on the clipboard as a file and only exports again once the e
 
 ### Annotating videos
 
-Draw arrows, shapes, lines, highlights and text on a video, blur or pixelate what nobody should see, and show the keys you press as key caps. Each annotation shows for as long as you want, and is there in the copy and in every export, GIFs too.
+Draw arrows, shapes, lines and highlights on a video, write captions, blur or pixelate what nobody should see, and show the keys you press as key caps. Each annotation shows for as long as you want, and is there in the copy and in every export, GIFs too.
 
 Press the Annotate button at the start of the toolbar, or a tool's key. Then draw where the video is:
 
 * an annotation shows for 3 seconds from there, a blur until the end of the video
 * it gets a chip on the timeline's third track: drag it to another time, or drag an end to show it for longer or shorter
-* click it, on the video or on the timeline, to move, resize, turn or recolor it. The buttons beside it edit its words, put a copy right after it, or delete it
+* click it, on the video or on the timeline, to move, resize, turn or recolor it, also before you press Annotate. The buttons beside it edit its words, put a copy right after it, or delete it
 * cut, move or speed up the footage and its annotations go along
+
+The **Text** tool (`T`) writes captions: white on a dark plate, so they read on any picture. Both colors are yours to pick, and with the plate's opacity at zero there is only the text. Click a caption with the tool, or double-click it any time, to change its words.
 
 The **Keys** tool (`Y`) shows a keyboard shortcut. Click where it should go and press the shortcut, then `Enter`. To type one instead, such as `Ctrl+K Ctrl+S` or `Ctrl+Click`, click the text field.
 
@@ -252,7 +254,8 @@ The **Keys** tool (`Y`) shows a keyboard shortcut. Click where it should go and 
 |---|---|
 | `V` `B` `H` `R` `A` `T` `U` `Y` | Select, brush, highlighter, rectangle, arrow, text, blur, keys |
 | `Alt` + arrows | Move what is selected by a pixel, with `Shift` by 10 |
-| `Enter` | With Text or Keys, place one where the last one was |
+| `Enter` | Edit the selected text or shortcut. With Text or Keys and nothing selected, place one where the last one was |
+| `Ctrl` + `A` | Select all annotations |
 | `Delete` | Delete what is selected |
 | `Escape` | Let go of it, then leave annotating |
 
