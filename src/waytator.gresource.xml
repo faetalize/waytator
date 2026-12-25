@@ -29,6 +29,7 @@
     <file>ui/icons/color/effect-grayscale-symbolic.svg</file>
     <file>ui/icons/color/effect-invert-symbolic.svg</file>
     <file>ui/icons/color/effect-posterize-symbolic.svg</file>
+    <file>ui/icons/keys-symbolic.svg</file>
     <file>ui/icons/scanner-symbolic.svg</file>
     <file>ui/icons/crop-symbolic.svg</file>
     <file>ui/icons/rotate-symbolic.svg</file>
@@ -70,6 +71,7 @@
     <file alias="waytator-effect-grayscale-symbolic.svg">ui/icons/color/effect-grayscale-symbolic.svg</file>
     <file alias="waytator-effect-invert-symbolic.svg">ui/icons/color/effect-invert-symbolic.svg</file>
     <file alias="waytator-effect-posterize-symbolic.svg">ui/icons/color/effect-posterize-symbolic.svg</file>
+    <file alias="waytator-keys-symbolic.svg">ui/icons/keys-symbolic.svg</file>
     <file alias="waytator-scanner-symbolic.svg">ui/icons/scanner-symbolic.svg</file>
     <file alias="waytator-rotate-counter-clockwise-symbolic.svg">ui/icons/rotate-symbolic.svg</file>
     <file alias="waytator-copy-symbolic.svg">ui/icons/copy-symbolic.svg</file>

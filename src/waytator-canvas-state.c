@@ -30,6 +30,8 @@ waytator_tool_icon_name(WaytatorTool tool)
     return "waytator-blur-symbolic";
   case WAYTATOR_TOOL_COLOR:
     return "waytator-color-symbolic";
+  case WAYTATOR_TOOL_KEYS:
+    return "waytator-keys-symbolic";
   default:
     return "waytator-shapes-symbolic";
   }
@@ -41,11 +43,18 @@ waytator_tool_has_size_control(WaytatorTool tool)
   return !waytator_tool_is_non_drawing(tool);
 }
 
-//text keeps its own spinner, everything else with a size gets thin, medium and thick
+//a size to read by rather than the width of a line
+static gboolean
+waytator_tool_has_text_size(WaytatorTool tool)
+{
+  return tool == WAYTATOR_TOOL_TEXT || tool == WAYTATOR_TOOL_KEYS;
+}
+
+//text and keys have a spinner, everything else with a size gets thin, medium and thick
 static gboolean
 waytator_tool_has_size_presets(WaytatorTool tool)
 {
-  return waytator_tool_has_size_control(tool) && tool != WAYTATOR_TOOL_TEXT;
+  return waytator_tool_has_size_control(tool) && !waytator_tool_has_text_size(tool);
 }
 
 static double
@@ -74,7 +83,7 @@ waytator_window_update_size_controls(WaytatorWindow *self)
 {
   static const char *preset_names[WAYTATOR_N_SIZE_PRESETS] = { "Thin", "Medium", "Thick" };
   GtkAdjustment *text_adjustment = gtk_spin_button_get_adjustment(self->text_size_spin);
-  const gboolean is_text_tool = self->active_tool == WAYTATOR_TOOL_TEXT;
+  const gboolean is_text_tool = waytator_tool_has_text_size(self->active_tool);
   const double value = self->tool_widths[self->active_tool];
   const double text_value = CLAMP(value, 8.0, 200.0);
   g_autofree char *label = g_strdup_printf("%.0f", value);
@@ -107,7 +116,7 @@ static void
 waytator_window_set_tool_size(WaytatorWindow *self,
                               double          size)
 {
-  const gboolean is_text_tool = self->active_tool == WAYTATOR_TOOL_TEXT;
+  const gboolean is_text_tool = waytator_tool_has_text_size(self->active_tool);
 
   self->tool_widths[self->active_tool] = CLAMP(round(size),
                                                is_text_tool ? 8.0 : 1.0,
@@ -508,6 +517,7 @@ waytator_window_blur_type_changed(GtkDropDown *dropdown,
   }
 }
 
+//NULL for a tool the image editor doesn't have
 static GtkToggleButton *
 waytator_window_tool_button(WaytatorWindow *self,
                             WaytatorTool    tool)
@@ -539,6 +549,8 @@ waytator_window_tool_button(WaytatorWindow *self,
     return self->blur_tool_button;
   case WAYTATOR_TOOL_COLOR:
     return self->color_tool_button;
+  case WAYTATOR_TOOL_KEYS:
+    return NULL;
   default:
     return self->brush_tool_button;
   }
@@ -548,11 +560,16 @@ void
 waytator_window_select_tool(WaytatorWindow *self,
                             WaytatorTool    tool)
 {
+  GtkToggleButton *button = waytator_window_tool_button(self, tool);
+
+  if (button == NULL)
+    return;
+
   //already active, the button won't toggle
   if (!self->pen_eraser_switching)
     waytator_pen_eraser_forget(&self->pen_eraser);
 
-  gtk_toggle_button_set_active(waytator_window_tool_button(self, tool), TRUE);
+  gtk_toggle_button_set_active(button, TRUE);
 }
 
 void
@@ -635,10 +652,14 @@ waytator_window_update_tool_shortcut_hints(WaytatorWindow *self)
 {
   for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
     const WaytatorShortcut shortcut = WAYTATOR_SHORTCUT_TOOL_FIRST + tool;
+    GtkToggleButton *button = waytator_window_tool_button(self, tool);
+
+    if (button == NULL)
+      continue;
 
     waytator_window_update_shortcut_hint(self,
                                          shortcut,
-                                         GTK_WIDGET(waytator_window_tool_button(self, tool)),
+                                         GTK_WIDGET(button),
                                          self->tool_shortcut_hints[tool],
                                          waytator_window_shortcut_title(shortcut));
   }
@@ -664,9 +685,15 @@ void
 waytator_window_setup_tool_shortcut_hints(WaytatorWindow *self)
 {
   for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
-    GtkButton *button = GTK_BUTTON(waytator_window_tool_button(self, tool));
-    GtkWidget *icon = g_object_ref(gtk_button_get_child(button));
+    GtkToggleButton *toggle = waytator_window_tool_button(self, tool);
+    GtkButton *button;
+    GtkWidget *icon;
 
+    if (toggle == NULL)
+      continue;
+
+    button = GTK_BUTTON(toggle);
+    icon = g_object_ref(gtk_button_get_child(button));
     //move the icon under the overlay so the key can sit on top of it
     gtk_button_set_child(button, NULL);
     gtk_button_set_child(button, waytator_key_hint_wrap(icon, &self->tool_shortcut_hints[tool]));
@@ -732,7 +759,7 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
                                 self->size_drawer_open
                                 && waytator_tool_has_size_presets(self->active_tool));
   gtk_widget_set_visible(GTK_WIDGET(self->text_size_spin),
-                         self->active_tool == WAYTATOR_TOOL_TEXT);
+                         waytator_tool_has_text_size(self->active_tool));
   gtk_widget_set_visible(GTK_WIDGET(self->blur_type_dropdown),
                          self->active_tool == WAYTATOR_TOOL_BLUR);
 

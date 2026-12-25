@@ -52,7 +52,7 @@ waytator_window_palette_sync(WaytatorWindow *self)
 
 //the drawing tools draw in one color, so what is picked stays picked whichever of them is in use. the highlighter keeps
 //its own: translucent yellow to start with, and switching between marking up and highlighting shouldn't make either
-//pick its color again
+//pick its color again. so do the key caps, which start out white like the ones on a keyboard
 static gboolean
 waytator_tool_shares_color(WaytatorTool tool)
 {
@@ -72,7 +72,7 @@ waytator_tool_shares_color(WaytatorTool tool)
 gboolean
 waytator_tool_has_stroke_color(WaytatorTool tool)
 {
-  return waytator_tool_shares_color(tool) || tool == WAYTATOR_TOOL_MARKER;
+  return waytator_tool_shares_color(tool) || tool == WAYTATOR_TOOL_MARKER || tool == WAYTATOR_TOOL_KEYS;
 }
 
 //a remembered tool saved when each tool kept a color of its own: the tools sharing one take the color of the tool in

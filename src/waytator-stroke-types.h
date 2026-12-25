@@ -22,9 +22,11 @@ typedef enum {
   WAYTATOR_TOOL_TEXT,
   WAYTATOR_TOOL_BLUR,
   WAYTATOR_TOOL_COLOR,
+  //a keyboard shortcut drawn as key caps
+  WAYTATOR_TOOL_KEYS,
 } WaytatorTool;
 
-#define WAYTATOR_N_TOOLS (WAYTATOR_TOOL_COLOR + 1)
+#define WAYTATOR_N_TOOLS (WAYTATOR_TOOL_KEYS + 1)
 
 typedef struct {
   double x;
@@ -50,7 +52,9 @@ typedef struct {
   //how far it is turned about its pivot, in radians, clockwise on screen. lines and arrows keep it at 0 and
   //move their ends instead, see waytator_stroke_get_pivot
   double rotation;
+  //WaytatorPoint
   GArray *points;
+  //what a text says, or the shortcut of a keys stroke as waytator-keys.h writes it
   char *text;
 } WaytatorStroke;
 

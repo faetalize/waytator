@@ -19,6 +19,7 @@
 #include "waytator-shortcut-defaults.h"
 #include "waytator-stroke.h"
 #include "waytator-tablet-button.h"
+#include "waytator-tool-behaviour.h"
 #include "waytator-transform.h"
 #include "waytator-color-widgets.h"
 #include "waytator-video-editor.h"
@@ -74,6 +75,7 @@ waytator_window_apply_default_tool_colors(WaytatorWindow *self)
   self->tool_colors[WAYTATOR_TOOL_MARKER] = self->default_highlighter_color;
   self->tool_colors[WAYTATOR_TOOL_BLUR] = (GdkRGBA){0.0, 0.0, 0.0, 1.0};
   self->tool_colors[WAYTATOR_TOOL_ERASER] = (GdkRGBA){1.0, 1.0, 1.0, 1.0};
+  self->tool_colors[WAYTATOR_TOOL_KEYS] = (GdkRGBA){1.0, 1.0, 1.0, 1.0};
 }
 
 static void
@@ -97,7 +99,9 @@ waytator_window_restore_last_tool(WaytatorWindow *self)
   if (!waytator_last_tool_load(&last_tool))
     return;
 
-  self->active_tool = last_tool.tool;
+  //a window starts out as one for images, and its brush stands in for a tool only videos have
+  if (waytator_tool_works_on_images(last_tool.tool))
+    self->active_tool = last_tool.tool;
   memcpy(self->tool_widths, last_tool.widths, sizeof(last_tool.widths));
   memcpy(self->tool_colors, last_tool.colors, sizeof(last_tool.colors));
   memcpy(self->tool_fill_colors, last_tool.fill_colors, sizeof(last_tool.fill_colors));
@@ -194,6 +198,7 @@ static const struct {
   [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_TEXT)] = { "text_tool_shortcut", NULL, "Text", NULL, "t" },
   [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_BLUR)] = { "blur_tool_shortcut", NULL, "Blur", NULL, "u" },
   [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_COLOR)] = { "color_tool_shortcut", NULL, "Color", NULL, "k" },
+  [WAYTATOR_TOOL_SHORTCUT(WAYTATOR_TOOL_KEYS)] = { "keys_tool_shortcut", NULL, "Keys", NULL, "y" },
   [WAYTATOR_SHORTCUT_SIZE_DECREASE] = { "size_decrease_shortcut", NULL, "Decrease size", NULL, "bracketleft" },
   [WAYTATOR_SHORTCUT_SIZE_INCREASE] = { "size_increase_shortcut", NULL, "Increase size", NULL, "bracketright" },
   [WAYTATOR_SHORTCUT_COMPARE_ORIGINAL] = { "compare_original_shortcut", NULL, "Compare with original", NULL, "backslash" },
@@ -429,6 +434,15 @@ waytator_window_shortcut_exists(WaytatorWindow  *self,
       || shortcut - WAYTATOR_SHORTCUT_COLOR_FIRST < self->n_palette_colors;
 }
 
+//a tool only videos have, which leaves its key to whatever else is on it while an image is open
+static gboolean
+waytator_shortcut_is_for_videos(WaytatorShortcut shortcut)
+{
+  return shortcut >= WAYTATOR_SHORTCUT_TOOL_FIRST
+      && shortcut <= WAYTATOR_SHORTCUT_TOOL_LAST
+      && !waytator_tool_works_on_images(shortcut - WAYTATOR_SHORTCUT_TOOL_FIRST);
+}
+
 gboolean
 waytator_window_shortcut_is_active(WaytatorWindow  *self,
                                    WaytatorShortcut shortcut)
@@ -441,6 +455,9 @@ waytator_window_shortcut_is_active(WaytatorWindow  *self,
   //compare is only something in the Color tool, elsewhere the key does what it would without it
   if (shortcut == WAYTATOR_SHORTCUT_COMPARE_ORIGINAL)
     return self->texture != NULL && self->active_tool == WAYTATOR_TOOL_COLOR;
+
+  if (waytator_shortcut_is_for_videos(shortcut))
+    return FALSE;
 
   //the toolbar ones need an image, and stay out of the way of a stroke in progress
   if (shortcut >= WAYTATOR_SHORTCUT_TOOL_FIRST)
@@ -1254,6 +1271,10 @@ waytator_window_update_shortcut_conflicts(WaytatorWindow *self)
     } else {
       gtk_widget_remove_css_class(GTK_WIDGET(self->shortcut_rows[i]), "warning");
     }
+
+    //the list is the same whatever the window shows, so the row says where its key does something
+    if (subtitle == NULL && waytator_shortcut_is_for_videos(i))
+      subtitle = g_strdup("Only in videos");
 
     adw_action_row_set_subtitle(self->shortcut_rows[i], subtitle != NULL ? subtitle : "");
   }

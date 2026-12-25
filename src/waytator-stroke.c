@@ -40,6 +40,8 @@ waytator_tool_width(WaytatorTool tool)
     return 32.0;
   case WAYTATOR_TOOL_TEXT:
     return 24.0;
+  case WAYTATOR_TOOL_KEYS:
+    return 48.0;
   case WAYTATOR_TOOL_BRUSH:
   default:
     return 8.0;

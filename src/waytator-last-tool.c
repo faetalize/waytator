@@ -20,6 +20,7 @@ static const char *const waytator_last_tool_names[WAYTATOR_N_TOOLS] = {
   [WAYTATOR_TOOL_TEXT] = "text",
   [WAYTATOR_TOOL_BLUR] = "blur",
   [WAYTATOR_TOOL_COLOR] = "color",
+  [WAYTATOR_TOOL_KEYS] = "keys",
 };
 
 const char *
@@ -68,7 +69,7 @@ waytator_last_tool_read(WaytatorLastTool *last_tool,
     if (g_key_file_has_key(key_file, WAYTATOR_LAST_TOOL_GROUP, width_key, NULL)) {
       const double width = g_key_file_get_double(key_file, WAYTATOR_LAST_TOOL_GROUP, width_key, NULL);
 
-      //the text tool goes up to 200, the rest stop at 100
+      //text and keys go up to 200, the rest stop at 100
       if (isfinite(width) && width >= 1.0 && width <= 200.0)
         last_tool->widths[i] = width;
     }

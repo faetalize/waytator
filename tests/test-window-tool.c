@@ -980,6 +980,47 @@ test_autosave_needs_a_folder(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//Keys is a tool for videos. an image has no button for it and leaves its key to whatever else is on it, also when it
+//was the last tool of a window with a video
+static void
+test_keys_is_not_for_images(void)
+{
+  g_autofree char *path = waytator_settings_path();
+  g_autofree char *folder = g_path_get_dirname(path);
+  const WaytatorShortcut keys = WAYTATOR_SHORTCUT_TOOL_FIRST + WAYTATOR_TOOL_KEYS;
+  const WaytatorShortcut color = WAYTATOR_SHORTCUT_COLOR_FIRST + 2;
+  WaytatorWindow *window;
+  GtkWidget *row;
+
+  g_assert_cmpint(g_mkdir_with_parents(folder, 0700), ==, 0);
+  g_assert_true(g_file_set_contents(path,
+                                    "[preferences]\nremember_last_tool=true\n\n"
+                                    "[" WAYTATOR_LAST_TOOL_GROUP "]\ntool=keys\nkeys_width=60\n",
+                                    -1,
+                                    NULL));
+  window = test_window_with_image();
+  g_assert_cmpfloat(window->tool_widths[WAYTATOR_TOOL_KEYS], ==, 60.0);
+
+  g_assert_cmpstr(waytator_window_shortcut_accel(window, keys), ==, "y");
+  g_assert_false(test_key(window, "key-pressed", GDK_KEY_y, 29, 0));
+  waytator_window_select_tool(window, WAYTATOR_TOOL_KEYS);
+  g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_BRUSH);
+
+  g_free(window->shortcut_accels[color]);
+  window->shortcut_accels[color] = g_strdup("y");
+  g_assert_true(test_key(window, "key-pressed", GDK_KEY_y, 29, 0));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[2]));
+
+  //its key is set with the others, and the row says where it works
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.preferences", NULL);
+  row = test_find_row(GTK_WIDGET(adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(window))), "Keys");
+  g_assert_nonnull(row);
+  g_assert_cmpstr(adw_action_row_get_subtitle(ADW_ACTION_ROW(row)), ==, "Only in videos");
+
+  gtk_window_destroy(GTK_WINDOW(window));
+  test_forget_settings();
+}
+
 //a pinned color's dot is edged in the color of the text around it, so a white one still shows on the light
 //Preferences page as a black one does on the dark toolbar
 static void
@@ -1072,6 +1113,7 @@ test_add_all(void)
   g_test_add_func("/window-tool/palette-fit", test_palette_fit);
   g_test_add_func("/window-tool/palette-takes-over-primary", test_palette_takes_over_primary);
   g_test_add_func("/window-tool/autosave-needs-a-folder", test_autosave_needs_a_folder);
+  g_test_add_func("/window-tool/keys-is-not-for-images", test_keys_is_not_for_images);
   g_test_add_func("/window-tool/swatch-edge-follows-text", test_swatch_edge_follows_text);
 }
 
