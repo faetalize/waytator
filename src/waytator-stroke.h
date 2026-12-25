@@ -53,6 +53,18 @@ void waytator_stroke_move(WaytatorStroke *stroke,
 void waytator_stroke_render(cairo_t              *cr,
                             const WaytatorStroke *stroke,
                             cairo_surface_t      *source_surface);
+//how much of what is under it a pen or highlighter stroke hides, 0 to 1. the highlighter's is always the same
+double waytator_stroke_get_opacity(const WaytatorStroke *stroke);
+//n_points of a pen or highlighter stroke from the one at first, in its color but solid, for a stroke that is drawn a
+//part at a time while the pen is still down. two parts that share a point join up, and showing all of them together at
+//waytator_stroke_get_opacity looks like the whole stroke. shown one by one they would darken where they overlap
+void waytator_stroke_render_part(cairo_t              *cr,
+                                 const WaytatorStroke *stroke,
+                                 guint                 first,
+                                 guint                 n_points);
+//has text come out equally wide whatever cr is scaled by. cairo rounds each letter to whole pixels otherwise, and a
+//video is drawn at one size on screen and at another in the file
+void waytator_stroke_unhint_text(cairo_t *cr);
 gboolean waytator_stroke_intersects_segment(const WaytatorStroke *stroke,
                                             double                x0,
                                             double                y0,

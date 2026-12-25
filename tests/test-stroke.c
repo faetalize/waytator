@@ -548,6 +548,85 @@ test_arrowhead_is_hit(void)
   waytator_stroke_free(arrow);
 }
 
+//a stroke drawn in parts while the pen is down looks like the whole one that replaces it: no gap where two parts meet and
+//nothing darker where they overlap
+static void
+test_parts_make_the_whole(void)
+{
+  const WaytatorTool tools[] = { WAYTATOR_TOOL_BRUSH, WAYTATOR_TOOL_MARKER };
+
+  for (guint t = 0; t < G_N_ELEMENTS(tools); t++) {
+    WaytatorStroke *stroke = waytator_test_stroke_new(0.5);
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, CANVAS_WIDTH, CANVAS_HEIGHT);
+    cairo_t *cr = cairo_create(surface);
+    cairo_surface_t *whole;
+    int inked = 0;
+
+    stroke->tool = tools[t];
+    for (int i = 0; i <= 16; i++)
+      waytator_stroke_add_point(stroke, 20.0 + i * 10.0, i % 2 == 0 ? 40.0 : 60.0);
+
+    cairo_push_group(cr);
+    waytator_stroke_render_part(cr, stroke, 0, 9);
+    waytator_stroke_render_part(cr, stroke, 8, 9);
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, waytator_stroke_get_opacity(stroke));
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+
+    whole = waytator_test_render(stroke);
+    for (int y = 0; y < CANVAS_HEIGHT; y++) {
+      for (int x = 0; x < CANVAS_WIDTH; x++) {
+        const int alpha = waytator_test_alpha(whole, x, y);
+
+        inked += alpha > 0;
+        //the edges are smoothed once for each part, so only the inside is exact
+        if (alpha == 0 || alpha == waytator_test_alpha(whole, 100, 50))
+          g_assert_cmpint(abs(waytator_test_alpha(surface, x, y) - alpha), <=, 1);
+      }
+    }
+    g_assert_cmpint(inked, >, 1000);
+
+    cairo_surface_destroy(whole);
+    cairo_surface_destroy(surface);
+    waytator_stroke_free(stroke);
+  }
+}
+
+static double
+waytator_test_text_width(double   scale,
+                         gboolean unhint)
+{
+  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, CANVAS_WIDTH, CANVAS_HEIGHT);
+  cairo_t *cr = cairo_create(surface);
+  cairo_text_extents_t extents;
+
+  cairo_scale(cr, scale, scale);
+  if (unhint)
+    waytator_stroke_unhint_text(cr);
+  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+  cairo_set_font_size(cr, 24.0);
+  cairo_text_extents(cr, "The quick brown fox jumps over the lazy dog", &extents);
+  cairo_destroy(cr);
+  cairo_surface_destroy(surface);
+  return extents.x_advance;
+}
+
+static void
+test_unhinted_text_keeps_its_width(void)
+{
+  const double width = waytator_test_text_width(1.0, TRUE);
+
+  if (width < 1.0) {
+    g_test_skip("no font to measure text with");
+    return;
+  }
+
+  g_test_message("hinted %f %f", waytator_test_text_width(1.0, FALSE), waytator_test_text_width(0.4, FALSE));
+  g_assert_cmpfloat_with_epsilon(waytator_test_text_width(0.4, TRUE), width, width * 0.005);
+  g_assert_cmpfloat_with_epsilon(waytator_test_text_width(2.0, TRUE), width, width * 0.005);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -569,6 +648,8 @@ main(int argc, char **argv)
   g_test_add_func("/stroke/sweep-across-erases", test_sweep_across_erases);
   g_test_add_func("/stroke/flat-ellipse-ends-where-drawn", test_flat_ellipse_ends_where_drawn);
   g_test_add_func("/stroke/arrowhead-is-hit", test_arrowhead_is_hit);
+  g_test_add_func("/stroke/parts-make-the-whole", test_parts_make_the_whole);
+  g_test_add_func("/stroke/unhinted-text-keeps-its-width", test_unhinted_text_keeps_its_width);
 
   return g_test_run();
 }

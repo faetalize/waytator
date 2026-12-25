@@ -497,11 +497,21 @@ waytator_arrowhead_length(const WaytatorStroke *stroke)
   return MAX(12.0, stroke->width * 3.0);
 }
 
-//the stroke as it was drawn, before it is turned
+//the highlighter lets the picture through whatever its color says
+#define WAYTATOR_MARKER_OPACITY 0.45
+
+double
+waytator_stroke_get_opacity(const WaytatorStroke *stroke)
+{
+  return stroke->tool == WAYTATOR_TOOL_MARKER ? WAYTATOR_MARKER_OPACITY : stroke->a;
+}
+
+//the stroke as it was drawn, before it is turned. solid leaves out the opacity of a pen or highlighter stroke
 static void
 waytator_stroke_render_unturned(cairo_t              *cr,
                                 const WaytatorStroke *stroke,
-                                cairo_surface_t      *source_surface)
+                                cairo_surface_t      *source_surface,
+                                gboolean              solid)
 {
   const guint len = stroke->points->len;
   guint i;
@@ -516,7 +526,7 @@ waytator_stroke_render_unturned(cairo_t              *cr,
 
   switch (stroke->tool) {
   case WAYTATOR_TOOL_MARKER:
-    cairo_set_source_rgba(cr, stroke->r, stroke->g, stroke->b, 0.45);
+    cairo_set_source_rgba(cr, stroke->r, stroke->g, stroke->b, solid ? 1.0 : WAYTATOR_MARKER_OPACITY);
     break;
   case WAYTATOR_TOOL_BLUR:
     cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.6);
@@ -525,7 +535,7 @@ waytator_stroke_render_unturned(cairo_t              *cr,
     cairo_set_source_rgba(cr, stroke->r, stroke->g, stroke->b, stroke->a);
     break;
   default:
-    cairo_set_source_rgba(cr, stroke->r, stroke->g, stroke->b, stroke->a);
+    cairo_set_source_rgba(cr, stroke->r, stroke->g, stroke->b, solid ? 1.0 : stroke->a);
     break;
   }
 
@@ -793,7 +803,7 @@ waytator_stroke_render(cairo_t              *cr,
   double pivot_y;
 
   if (stroke->rotation == 0.0) {
-    waytator_stroke_render_unturned(cr, stroke, source_surface);
+    waytator_stroke_render_unturned(cr, stroke, source_surface, FALSE);
     return;
   }
 
@@ -802,8 +812,37 @@ waytator_stroke_render(cairo_t              *cr,
   cairo_translate(cr, pivot_x, pivot_y);
   cairo_rotate(cr, stroke->rotation);
   cairo_translate(cr, -pivot_x, -pivot_y);
-  waytator_stroke_render_unturned(cr, stroke, source_surface);
+  waytator_stroke_render_unturned(cr, stroke, source_surface, FALSE);
   cairo_restore(cr);
+}
+
+void
+waytator_stroke_render_part(cairo_t              *cr,
+                            const WaytatorStroke *stroke,
+                            guint                 first,
+                            guint                 n_points)
+{
+  g_autoptr(GArray) points = NULL;
+  WaytatorStroke part = *stroke;
+
+  g_return_if_fail(first + n_points <= stroke->points->len);
+
+  points = g_array_sized_new(FALSE, FALSE, sizeof(WaytatorPoint), n_points);
+  g_array_append_vals(points, &g_array_index(stroke->points, WaytatorPoint, first), n_points);
+  part.points = points;
+  waytator_stroke_render_unturned(cr, &part, NULL, TRUE);
+}
+
+void
+waytator_stroke_unhint_text(cairo_t *cr)
+{
+  cairo_font_options_t *options = cairo_font_options_create();
+
+  cairo_get_font_options(cr, options);
+  cairo_font_options_set_hint_style(options, CAIRO_HINT_STYLE_NONE);
+  cairo_font_options_set_hint_metrics(options, CAIRO_HINT_METRICS_OFF);
+  cairo_set_font_options(cr, options);
+  cairo_font_options_destroy(options);
 }
 
 static double
