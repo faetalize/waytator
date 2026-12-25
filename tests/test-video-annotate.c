@@ -664,6 +664,45 @@ test_undo_all(TestVideo *test)
     continue;
 }
 
+//everything the view draws, its pictures' pixels included. the same bytes are the same picture. it only has a frame for
+//as long as this looks, since Broadway takes a tenth of a second to put one on screen, for every event
+static GBytes *
+test_draw(TestVideo *test)
+{
+  g_autoptr(GBytes) pixels = g_bytes_new_take(g_malloc0(64 * 36 * 4), 64 * 36 * 4);
+  g_autoptr(GdkTexture) frame = gdk_memory_texture_new(64, 36, GDK_MEMORY_DEFAULT, pixels, 64 * 4);
+  GtkSnapshot *snapshot = gtk_snapshot_new();
+  g_autoptr(GskRenderNode) node = NULL;
+
+  waytator_video_view_set_texture(test->view, frame, 0);
+  GTK_WIDGET_GET_CLASS(test->view)->snapshot(GTK_WIDGET(test->view), snapshot);
+  waytator_video_view_set_texture(test->view, NULL, 0);
+  node = gtk_snapshot_free_to_node(snapshot);
+  g_assert_nonnull(node);
+  return gsk_render_node_serialize(node);
+}
+
+//what the view shows. a thread of its own draws the objects, so it is asked until nothing changes any more
+static GBytes *
+test_get_picture(TestVideo *test)
+{
+  GBytes *picture = test_draw(test);
+
+  for (int same = 0; same < 3; same++) {
+    GBytes *next;
+
+    g_usleep(10000);
+    while (g_main_context_iteration(NULL, FALSE))
+      continue;
+    next = test_draw(test);
+    if (!g_bytes_equal(next, picture))
+      same = -1;
+    g_bytes_unref(picture);
+    picture = next;
+  }
+  return picture;
+}
+
 static GdkCursor *
 test_cursor(TestVideo *test)
 {
@@ -1158,6 +1197,88 @@ test_a_move_catches_the_middle(void)
   }
 }
 
+static gboolean
+test_shows_guides(TestVideo *test)
+{
+  g_autoptr(GBytes) before = test_get_picture(test);
+  g_autoptr(GBytes) after = NULL;
+
+  waytator_video_view_set_guides(test->view, FALSE, FALSE);
+  after = test_get_picture(test);
+  return !g_bytes_equal(before, after);
+}
+
+//the picture is the same just before and just after letting go, and the lines through the middle go with the drag
+static void
+test_letting_go_shows_no_difference(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+  const WaytatorVideoPlace place = test_place(test);
+  const int middle_x = (int) lround(place.x + place.width / 2.0);
+  g_autoptr(GBytes) held = NULL;
+  g_autoptr(GBytes) let_go = NULL;
+  double x;
+  double y;
+
+  test_add_showing(test, WAYTATOR_TOOL_RECTANGLE, 200, 200, 300, 240);
+  test_set_tool(test, WAYTATOR_TOOL_SELECT);
+  test_press(test, 250, 200);
+  test_move(test, 270, 260);
+  held = test_get_picture(test);
+  test_release(test);
+  let_go = test_get_picture(test);
+  g_assert_true(g_bytes_equal(held, let_go));
+  g_clear_pointer(&held, g_bytes_unref);
+  g_clear_pointer(&let_go, g_bytes_unref);
+
+  test_get_handle(test, 0, WAYTATOR_HANDLE_BOTTOM_RIGHT, &x, &y);
+  test_press(test, (int) x, (int) y);
+  test_move(test, (int) x + 30, (int) y + 20);
+  held = test_get_picture(test);
+  test_release(test);
+  let_go = test_get_picture(test);
+  g_assert_true(g_bytes_equal(held, let_go));
+
+  g_assert_false(test_shows_guides(test));
+  test_undo_all(test);
+  test_add_showing(test, WAYTATOR_TOOL_LINE, 200, 200, 300, 200);
+  test_press(test, 250, 200);
+  test_move(test, middle_x + 2, 200);
+  g_assert_true(test_shows_guides(test));
+  test_move(test, middle_x + 3, 200);
+  test->state |= GDK_SHIFT_MASK;
+  test_move(test, middle_x + 2, 200);
+  g_assert_false(test_shows_guides(test));
+  test->state &= ~GDK_SHIFT_MASK;
+  test_move(test, middle_x + 1, 200);
+  test_release(test);
+  g_assert_false(test_shows_guides(test));
+
+  test_press(test, middle_x, 200);
+  test_move(test, middle_x + 2, 230);
+  waytator_video_annotate_cancel(test->annotate);
+  test_release(test);
+  g_assert_false(test_shows_guides(test));
+}
+
+//a line follows the pen, and doesn't wait for it to be lifted
+static void
+test_a_line_follows_the_pen(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+  g_autoptr(GBytes) before = NULL;
+  g_autoptr(GBytes) after = NULL;
+
+  test_set_tool(test, WAYTATOR_TOOL_BRUSH);
+  test_press(test, 200, 200);
+  test_move(test, 250, 220);
+  before = test_get_picture(test);
+  test_move(test, 300, 200);
+  after = test_get_picture(test);
+  g_assert_false(g_bytes_equal(before, after));
+  test_release(test);
+}
+
 //what the rail selects is moved with the rest, and an object that isn't showing can't be pressed
 static void
 test_selection_from_the_rail(void)
@@ -1316,6 +1437,8 @@ test_nudges_settle_by_themselves(void)
   waytator_video_annotate_nudge(test->annotate, 10, 0);
   g_timeout_add(1200, test_quit, loop);
   g_main_loop_run(loop);
+  waytator_video_annotate_nudge(test->annotate, 0, 30);
+  waytator_video_annotate_settle(test->annotate);
   waytator_video_annotate_nudge(test->annotate, 10, 0);
   waytator_video_annotate_nudge(test->annotate, 0, 10);
   waytator_video_annotate_nudge(test->annotate, -10, 0);
@@ -1323,7 +1446,9 @@ test_nudges_settle_by_themselves(void)
   waytator_video_annotate_settle(test->annotate);
   test_assert_selected(test, 1, test_object(test, 0)->id);
 
-  //only the first one, then the object itself
+  //the second one, the first one, then the object itself
+  g_assert_true(waytator_video_edit_undo(test->edit));
+  test_assert_point(test, 0, 0, 300 + 10 / 3.0, 200);
   g_assert_true(waytator_video_edit_undo(test->edit));
   test_assert_point(test, 0, 0, 300, 200);
   g_assert_true(waytator_video_edit_undo(test->edit));
@@ -1340,6 +1465,15 @@ test_nudges_settle_by_themselves(void)
   test_add_showing(test, WAYTATOR_TOOL_LINE, 300, 280, 340, 280);
   g_assert_true(waytator_video_edit_undo(test->edit));
   g_assert_cmpuint(test_n_objects(test), ==, 2);
+
+  //and something else selected begins another run
+  waytator_video_annotate_nudge(test->annotate, 30, 0);
+  waytator_video_annotate_set_selected(test->annotate, &test_object(test, 1)->id, 1);
+  waytator_video_annotate_nudge(test->annotate, 30, 0);
+  waytator_video_annotate_settle(test->annotate);
+  g_assert_true(waytator_video_edit_undo(test->edit));
+  test_assert_point(test, 0, 0, 310, 200);
+  test_assert_point(test, 1, 0, 300, 250);
 }
 
 //each field goes only to what has it, and a size only to what the values are for
@@ -1555,13 +1689,16 @@ static void
 test_empty_and_unchanged_words(void)
 {
   g_autoptr(TestVideo) test = test_video_new();
-  const WaytatorTool tools[] = { WAYTATOR_TOOL_TEXT, WAYTATOR_TOOL_KEYS };
 
-  for (guint i = 0; i < G_N_ELEMENTS(tools); i++) {
+  for (int way = 0; way < 16; way++) {
     g_autoptr(WaytatorVideoState) state = NULL;
+    gboolean could_undo;
     guint id;
 
-    test_set_tool(test, tools[i]);
+    test_undo_all(test);
+    test_lay(test, way);
+    could_undo = waytator_video_edit_can_undo(test->edit);
+    test_set_tool(test, way % 3 == 0 ? WAYTATOR_TOOL_KEYS : WAYTATOR_TOOL_TEXT);
     test_press_and_release(test, 300, 200);
     waytator_video_annotate_finish_writing(test->annotate, TRUE);
     test_press_and_release(test, 300, 200);
@@ -1571,7 +1708,7 @@ test_empty_and_unchanged_words(void)
     waytator_video_annotate_set_text(test->annotate, "Ctrl+A");
     waytator_video_annotate_finish_writing(test->annotate, FALSE);
     g_assert_cmpuint(test_n_objects(test), ==, 0);
-    g_assert_false(waytator_video_edit_can_undo(test->edit));
+    g_assert_cmpint(waytator_video_edit_can_undo(test->edit), ==, could_undo);
 
     test_press_and_release(test, 300, 200);
     waytator_video_annotate_set_text(test->annotate, "Ctrl+A");
@@ -1601,7 +1738,6 @@ test_empty_and_unchanged_words(void)
     test_assert_selected(test, 0);
     g_assert_true(waytator_video_edit_undo(test->edit));
     g_assert_cmpuint(test_n_objects(test), ==, 1);
-    g_assert_true(waytator_video_edit_undo(test->edit));
   }
 }
 
@@ -1729,6 +1865,10 @@ test_clicks_open_words(void)
   test_press_and_release(test, 310, 196);
   g_assert_false(waytator_video_annotate_get_writing(test->annotate, NULL, NULL, NULL));
   test_assert_selected(test, 1, text);
+
+  test_press_and_release(test, 500, 250);
+  test_press_and_release(test, 310, 196);
+  g_assert_false(waytator_video_annotate_get_writing(test->annotate, NULL, NULL, NULL));
 
   //one that isn't showing is gone to first
   test_seek(test, 9 * TEST_SECOND, FALSE);
@@ -1913,8 +2053,8 @@ test_mend(TestVideo *test,
   }
 }
 
-//every way something under way can be stopped: nothing of it stays, the rest of the drag does nothing, and the next one
-//works again
+//every way something under way can be stopped: nothing of it stays, in the edit or on the view, the rest of the drag does
+//nothing, and the next one works again
 static void
 test_everything_can_be_cut_short(void)
 {
@@ -1923,6 +2063,7 @@ test_everything_can_be_cut_short(void)
       const gboolean pressed = under_way <= TEST_UNDER_WAY_PRESS;
       g_autoptr(TestVideo) test = test_video_new();
       g_autoptr(WaytatorVideoState) before = NULL;
+      g_autoptr(GBytes) picture = NULL;
       const GdkRGBA red = { 1.0f, 0.0f, 0.0f, 1.0f };
       WaytatorStroke *stroke = waytator_stroke_new(WAYTATOR_TOOL_TEXT, 48.0, &red, NULL, 0);
       g_autoptr(WaytatorVideoObject) text = NULL;
@@ -1936,8 +2077,14 @@ test_everything_can_be_cut_short(void)
       if (cut == TEST_CUT_UNDO)
         waytator_video_edit_split(test->edit, 8 * TEST_SECOND);
       before = waytator_video_edit_get_state(test->edit);
+      picture = test_get_picture(test);
 
       test_begin_under_way(test, under_way);
+      {
+        g_autoptr(GBytes) now = test_get_picture(test);
+
+        g_assert_false(g_bytes_equal(now, picture));
+      }
       {
         g_autoptr(WaytatorVideoState) now = waytator_video_edit_get_state(test->edit);
 
@@ -1976,6 +2123,13 @@ test_everything_can_be_cut_short(void)
           g_main_context_iteration(NULL, TRUE);
       }
       test_seek(test, 2 * TEST_SECOND, FALSE);
+      waytator_video_annotate_set_selected(test->annotate, NULL, 0);
+      {
+        g_autoptr(GBytes) now = test_get_picture(test);
+
+        g_assert_true(g_bytes_equal(now, picture));
+      }
+
       test_set_tool(test, WAYTATOR_TOOL_LINE);
       test_drag(test, 400, 150, 500, 170);
       g_assert_cmpuint(test_n_objects(test), ==, 3);
@@ -2315,6 +2469,8 @@ test_add_all(void)
   g_test_add_func("/video-annotate/resizes", test_resizes);
   g_test_add_func("/video-annotate/turns", test_turns);
   g_test_add_func("/video-annotate/a-move-catches-the-middle", test_a_move_catches_the_middle);
+  g_test_add_func("/video-annotate/letting-go-shows-no-difference", test_letting_go_shows_no_difference);
+  g_test_add_func("/video-annotate/a-line-follows-the-pen", test_a_line_follows_the_pen);
   g_test_add_func("/video-annotate/selection-from-the-rail", test_selection_from_the_rail);
   g_test_add_func("/video-annotate/just-drawn-is-let-go-of", test_just_drawn_is_let_go_of);
   g_test_add_func("/video-annotate/a-press-pauses", test_a_press_pauses);
