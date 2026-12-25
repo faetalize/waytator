@@ -20,7 +20,7 @@ G_DECLARE_FINAL_TYPE(WaytatorVideoView, waytator_video_view, WAYTATOR, VIDEO_VIE
 //crop, a turn, or a segment with other flips. never from the middle of a layout, so a handler can move other widgets
 GtkWidget *waytator_video_view_new(void);
 //the edit the crop goes into. the view follows its crop, its rotation and its objects. what is dragged, drawn and
-//selected is let go of
+//selected is let go of, and the position is the beginning, where a player starts too
 void waytator_video_view_set_edit(WaytatorVideoView *self,
                                   WaytatorVideoEdit *edit);
 //quarter turns clockwise that decoded frames need to be upright
