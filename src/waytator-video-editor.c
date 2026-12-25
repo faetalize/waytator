@@ -2786,6 +2786,13 @@ waytator_video_editor_handle_key(WaytatorVideoEditor *self,
   switch (keyval) {
   case GDK_KEY_a:
   case GDK_KEY_A:
+    //the footage while annotating would be out of sight of the tools for it
+    if (self->annotating) {
+      waytator_video_timeline_select_all_objects(self->timeline);
+      //which says nothing when all of them already were, for having just been drawn
+      waytator_video_editor_take_rail_selection(self);
+      return TRUE;
+    }
     waytator_video_timeline_set_selection(self->timeline, 0, waytator_video_state_get_duration(video),
                                           WAYTATOR_VIDEO_RAIL_VIDEO);
     return TRUE;

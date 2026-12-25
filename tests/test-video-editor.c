@@ -491,7 +491,7 @@ test_strip_swaps(void)
   test_press_key(test, GDK_KEY_p, 0);
   g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_KEYS);
 
-  //working on the footage brings its tools back: marking it, cropping, picking all of it
+  //working on the footage brings its tools back: marking it, cropping
   test_press_key(test, GDK_KEY_i, 0);
   g_assert_false(waytator_video_editor_get_annotating(test->editor));
   g_assert_cmpstr(test_scope(test), !=, "");
@@ -503,8 +503,44 @@ test_strip_swaps(void)
   g_assert_true(waytator_video_view_get_cropping(WAYTATOR_VIDEO_VIEW(test_child(test, "view"))));
   test_press_key(test, GDK_KEY_b, 0);
   g_assert_false(waytator_video_view_get_cropping(WAYTATOR_VIDEO_VIEW(test_child(test, "view"))));
+}
+
+//all of what is worked on: the footage, or while annotating every annotation of the video
+static void
+test_selects_all(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorVideoTimeline *timeline = WAYTATOR_VIDEO_TIMELINE(test_child(test, "timeline"));
+
+  //without any there is nothing to do, and it doesn't turn to the footage for that
+  test_press_key(test, GDK_KEY_b, 0);
+  test_press_key(test, GDK_KEY_a, GDK_CONTROL_MASK);
+  g_assert_true(waytator_video_editor_get_annotating(test->editor));
+  g_assert_cmpuint(waytator_video_timeline_get_n_ranges(timeline), ==, 0);
+  g_assert_cmpint(test->window->active_tool, ==, WAYTATOR_TOOL_BRUSH);
+
+  test_drag(test, 0.2, 0.2, 0.4, 0.4);
+  test_press_key(test, GDK_KEY_a, GDK_CONTROL_MASK);
+  g_assert_cmpint(test->window->active_tool, ==, WAYTATOR_TOOL_SELECT);
+  g_assert_cmpuint(test_n_selected(test), ==, 1);
+  for (int i = 0; i < 4; i++)
+    test_press_key(test, GDK_KEY_Right, GDK_SHIFT_MASK);
+  test_press_key(test, GDK_KEY_r, 0);
+  test_drag(test, 0.6, 0.2, 0.8, 0.4);
+  test_press_key(test, GDK_KEY_a, GDK_CONTROL_MASK);
+  g_assert_true(waytator_video_editor_get_annotating(test->editor));
+  g_assert_cmpuint(test_n_selected(test), ==, 2);
+  g_assert_cmpuint(waytator_video_timeline_get_n_ranges(timeline), ==, 0);
+  //any other tool would let go of them
+  g_assert_cmpint(test->window->active_tool, ==, WAYTATOR_TOOL_SELECT);
+  test_press_key(test, GDK_KEY_Delete, 0);
+  g_assert_cmpuint(test_n_objects(test), ==, 0);
+  g_assert_cmpint(test_duration(test), ==, 10 * WAYTATOR_VIDEO_SECOND);
+
+  test_press_key(test, GDK_KEY_Escape, 0);
   test_press_key(test, GDK_KEY_a, GDK_CONTROL_MASK);
   g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  g_assert_cmpuint(waytator_video_timeline_get_n_ranges(timeline), ==, 1);
 }
 
 static int
@@ -1422,6 +1458,7 @@ static void
 test_add_all(void)
 {
   g_test_add_func("/video-editor/strip-swaps", test_strip_swaps);
+  g_test_add_func("/video-editor/selects-all", test_selects_all);
   g_test_add_func("/video-editor/strip-fits", test_strip_fits);
   g_test_add_func("/video-editor/draws-and-undoes", test_draws_and_undoes);
   g_test_add_func("/video-editor/undo-calls-off-a-drag", test_undo_calls_off_a_drag);
