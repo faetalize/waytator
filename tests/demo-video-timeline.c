@@ -1177,7 +1177,7 @@ demo_check_bar(Demo *demo)
     on_track = demo_brightness(pixels, stride, track.origin.x + 1, thumb.origin.y + thumb.size.height + 4);
     demo_expect(demo, on_thumb > 0.5 && on_track > backdrop + 0.08 && on_track < on_thumb - 0.3,
                 "with a fourth there is one, its thumb plain to see on its track");
-    demo_expect(demo, thumb.size.width >= 8 && fabs(thumb.size.height / (track.size.height - 18) - 64.0 / 86) < 0.01,
+    demo_expect(demo, thumb.size.width >= 8 && fabs(thumb.size.height / track.size.height - 64.0 / 86) < 0.01,
                 "that says how much of the lanes is in view");
   }
 
@@ -1211,8 +1211,8 @@ demo_check_bar(Demo *demo)
                            : place == 1 ? "in the middle both ways" : "and at the end above");
     demo_expect(demo, thumb.size.height >= 14 && track.origin.y >= rail->origin.y
                       && fabs(thumb.origin.y + thumb.size.height * place / 2.0
-                              - track.origin.y - 9 - (track.size.height - 18) * place / 2.0) < (place == 1 ? 2 : 0.01),
-                "with the thumb where it belongs");
+                              - track.origin.y - track.size.height * place / 2.0) < (place == 1 ? 2 : 0.01),
+                "with the thumb where it belongs, up to the very end where there is no more");
   }
 
   //however little there is, on a rail of any height
@@ -1260,7 +1260,7 @@ demo_check_bar(Demo *demo)
   waytator_video_timeline_press(timeline, x, thumb.origin.y + 3, 0, FALSE);
   demo_expect(demo, timeline->drag.mode == WAYTATOR_TIMELINE_DRAG_LANES_BAR && timeline->scrolled == 0,
               "pressing the thumb holds it where it is");
-  waytator_video_timeline_motion(timeline, x - 300, thumb.origin.y + 3 + (track.size.height - 18 - thumb.size.height) / 2);
+  waytator_video_timeline_motion(timeline, x - 300, thumb.origin.y + 3 + (track.size.height - thumb.size.height) / 2);
   demo_expect(demo, fabs(timeline->scrolled - 17 * 22 / 2.0) < 0.01, "half way down the track is half way down the lanes");
   waytator_video_timeline_motion(timeline, x, thumb.origin.y + 300);
   demo_expect(demo, timeline->scrolled == 17 * 22, "and it stops at the end");
