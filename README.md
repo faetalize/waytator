@@ -3,7 +3,7 @@
 `waytator` is a fast screen-capture tool, image annotator and video editor, all in one.
 
 * Screenshot and record your screen
-* Edit images and videos
+* Edit and annotate images and videos
 * GPU-accelerated, super light on resources
 * CLI-friendly
 
@@ -231,11 +231,32 @@ waytator path/to/recording.mp4      # open a video
 cat recording.mkv | waytator        # open a video piped in
 ```
 
-Available functions: cropping, trimming, rotation, horizontal and vertical flipping, splitting, deletion of segments, muting, audio gain changes, pitch, speed changing, joins.
+Available functions: cropping, trimming, rotation, horizontal and vertical flipping, splitting, deletion of segments, muting, audio gain changes, pitch, speed changing, joins, annotations.
 
 Copy puts the video on the clipboard as a file and only exports again once the edit or its profile changes. **Copied videos are temporary:** they are kept in `~/.cache/waytator/copies` and deleted about a week after they were last copied. Use Export to keep a video.
 
-There's a timeline track for 'objects', it isn't used yet, but it will be in the future for video annotations.
+### Annotating videos
+
+Draw arrows, shapes, lines, highlights and text on a video, blur or pixelate what nobody should see, and show the keys you press as key caps. Each annotation shows for as long as you want, and is there in the copy and in every export, GIFs too.
+
+Press the Annotate button at the start of the toolbar, or a tool's key. Then draw where the video is:
+
+* an annotation shows for 3 seconds from there, a blur until the end of the video
+* it gets a chip on the timeline's third track: drag it to another time, or drag an end to show it for longer or shorter
+* click it, on the video or on the timeline, to move, resize, turn or recolor it. The buttons beside it edit its words, put a copy right after it, or delete it
+* cut, move or speed up the footage and its annotations go along
+
+The **Keys** tool (`Y`) shows a keyboard shortcut. Click where it should go and press the shortcut, then `Enter`. To type one instead, such as `Ctrl+K Ctrl+S` or `Ctrl+Click`, click the text field.
+
+| Key | |
+|---|---|
+| `V` `B` `H` `R` `A` `T` `U` `Y` | Select, brush, highlighter, rectangle, arrow, text, blur, keys |
+| `Alt` + arrows | Move what is selected by a pixel, with `Shift` by 10 |
+| `Enter` | With Text or Keys, place one where the last one was |
+| `Delete` | Delete what is selected |
+| `Escape` | Let go of it, then leave annotating |
+
+Playback and editing keys keep working meanwhile, so `Space`, `J`, `K`, `L`, the arrows, `I`, `O`, `S`, `M` and `C` are theirs. The circle and the line are in the shapes menu.
 
 ### Taking screenshots
 
