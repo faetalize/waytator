@@ -93,5 +93,11 @@ void waytator_video_view_set_selected(WaytatorVideoView *self,
 void waytator_video_view_set_guides(WaytatorVideoView *self,
                                     gboolean           down,
                                     gboolean           across);
+//what a pen or a highlighter would put down where the pointer is, area being that on the view: an ellipse in it or all of
+//it, in the color, inside the picture. NULL for nothing. the view shows it on top until it is told otherwise
+void waytator_video_view_set_nib(WaytatorVideoView     *self,
+                                 const graphene_rect_t *area,
+                                 gboolean               round,
+                                 const GdkRGBA         *color);
 
 G_END_DECLS

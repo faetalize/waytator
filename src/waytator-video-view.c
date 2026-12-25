@@ -123,6 +123,10 @@ struct _WaytatorVideoView {
   GArray *selected;
   gboolean guide_down;
   gboolean guide_across;
+  //what a pen would put down under the pointer, nothing while it has no width
+  graphene_rect_t nib;
+  gboolean nib_round;
+  GdkRGBA nib_color;
   WaytatorVideoBlurCache blurs;
 
   //NULL until there is something to draw
@@ -1205,6 +1209,27 @@ waytator_video_view_snapshot_guides(WaytatorVideoView        *self,
   }
 }
 
+static void
+waytator_video_view_snapshot_nib(WaytatorVideoView        *self,
+                                 GtkSnapshot              *snapshot,
+                                 const WaytatorVideoPlace *place)
+{
+  if (self->nib.size.width <= 0)
+    return;
+
+  gtk_snapshot_push_clip(snapshot, &GRAPHENE_RECT_INIT(place->x, place->y, place->width, place->height));
+  if (self->nib_round) {
+    GskRoundedRect round;
+
+    gsk_rounded_rect_init_from_rect(&round, &self->nib, self->nib.size.width / 2);
+    gtk_snapshot_push_rounded_clip(snapshot, &round);
+  }
+  gtk_snapshot_append_color(snapshot, &self->nib_color, &self->nib);
+  if (self->nib_round)
+    gtk_snapshot_pop(snapshot);
+  gtk_snapshot_pop(snapshot);
+}
+
 //the crop over the whole picture
 static void
 waytator_video_view_snapshot_cropping(WaytatorVideoView *self,
@@ -1312,6 +1337,8 @@ waytator_video_view_snapshot(GtkWidget   *widget,
     waytator_video_view_snapshot_guides(self, snapshot, &place);
     if (self->annotating && self->selected->len > 0)
       waytator_video_view_snapshot_selection(self, snapshot, &place);
+    if (self->annotating)
+      waytator_video_view_snapshot_nib(self, snapshot, &place);
   }
 }
 
@@ -1637,6 +1664,7 @@ waytator_video_view_forget_objects(WaytatorVideoView *self)
   g_array_set_size(self->selected, 0);
   self->guide_down = FALSE;
   self->guide_across = FALSE;
+  self->nib = GRAPHENE_RECT_INIT(0, 0, 0, 0);
 }
 
 void
@@ -1886,6 +1914,28 @@ waytator_video_view_set_guides(WaytatorVideoView *self,
 
   self->guide_down = down;
   self->guide_across = across;
+  gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+void
+waytator_video_view_set_nib(WaytatorVideoView     *self,
+                            const graphene_rect_t *area,
+                            gboolean               round,
+                            const GdkRGBA         *color)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_VIEW(self));
+
+  if (area == NULL) {
+    if (self->nib.size.width <= 0)
+      return;
+    self->nib = GRAPHENE_RECT_INIT(0, 0, 0, 0);
+  } else {
+    if (graphene_rect_equal(&self->nib, area) && self->nib_round == round && gdk_rgba_equal(&self->nib_color, color))
+      return;
+    self->nib = *area;
+    self->nib_round = round;
+    self->nib_color = *color;
+  }
   gtk_widget_queue_draw(GTK_WIDGET(self));
 }
 

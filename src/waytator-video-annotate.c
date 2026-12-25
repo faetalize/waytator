@@ -26,9 +26,6 @@
 #define WAYTATOR_VIDEO_ANNOTATE_LOW_MARGIN 0.04
 //how finely a resize is stopped where it would take the object out of reach: this often half of what is left
 #define WAYTATOR_VIDEO_ANNOTATE_HALVINGS 24
-//the cursor of a pen, on screen: a finer one still has a ring to find it by, and a bigger one is shown no bigger
-#define WAYTATOR_VIDEO_ANNOTATE_MIN_RING 8.0
-#define WAYTATOR_VIDEO_ANNOTATE_MAX_RING 256.0
 
 //what a press on the view is doing until it is let go
 typedef enum {
@@ -40,14 +37,6 @@ typedef enum {
   //holding what is selected
   WAYTATOR_VIDEO_PRESS_DRAG,
 } WaytatorVideoPress;
-
-//a cursor in the shape and size of what a pen or a highlighter puts down
-typedef struct {
-  double width;
-  double height;
-  gboolean round;
-  GdkRGBA color;
-} WaytatorVideoNib;
 
 //where the last text or keys was put, across and down the picture as it is shown, 0 to 1. on screen and not on the
 //footage: captions belong in one place, also over a segment that is mirrored
@@ -147,8 +136,6 @@ struct _WaytatorVideoAnnotate {
   double pointer_x;
   double pointer_y;
   GdkCursor *dot_cursor;
-  GdkCursor *nib_cursor;
-  WaytatorVideoNib nib;
   guint warm_up_id;
 };
 
@@ -453,109 +440,37 @@ waytator_video_annotate_get_words_area(const WaytatorStroke     *stroke,
 
 //--- the cursor
 
-static GdkTexture *
-waytator_video_annotate_draw_nib(GdkCursor *cursor,
-                                 int        cursor_size,
-                                 double     scale,
-                                 int       *width,
-                                 int       *height,
-                                 int       *hotspot_x,
-                                 int       *hotspot_y,
-                                 gpointer   data)
+//what the pen or the highlighter in hand would put down under the pointer, the way the image editor shows it: as big and
+//in the color that it draws in, so there are no surprises
+static void
+waytator_video_annotate_show_nib(WaytatorVideoAnnotate    *self,
+                                 const WaytatorVideoState *state,
+                                 const WaytatorVideoPlace *place)
 {
-  const WaytatorVideoNib *nib = data;
-  const double ring_width = MAX(nib->width, WAYTATOR_VIDEO_ANNOTATE_MIN_RING);
-  const double ring_height = MAX(nib->height, WAYTATOR_VIDEO_ANNOTATE_MIN_RING);
-  //an odd size has a middle to put the hotspot on
-  const int across = (int) ceil(ring_width / 2.0 + 2.0) * 2 + 1;
-  const int down = (int) ceil(ring_height / 2.0 + 2.0) * 2 + 1;
-  const int pixels_across = (int) ceil(across * scale);
-  const int pixels_down = (int) ceil(down * scale);
-  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixels_across, pixels_down);
-  cairo_t *cr = cairo_create(surface);
-  g_autoptr(GBytes) bytes = NULL;
-  GdkTexture *texture;
+  const double size = self->style.size
+                    * waytator_video_annotate_get_size_scale(state)
+                    * waytator_video_place_get_scale(place);
+  GdkRGBA color = self->style.color;
+  double width = size;
+  double height = size;
 
-  (void) cursor;
-  (void) cursor_size;
-
-  cairo_scale(cr, pixels_across / (double) across, pixels_down / (double) down);
-  cairo_translate(cr, across / 2.0, down / 2.0);
-
-  //see-through, so what is about to be drawn over can still be seen
-  if (nib->round)
-    cairo_arc(cr, 0.0, 0.0, nib->width / 2.0, 0.0, 2.0 * G_PI);
-  else
-    cairo_rectangle(cr, -nib->width / 2.0, -nib->height / 2.0, nib->width, nib->height);
-  cairo_set_source_rgba(cr, nib->color.red, nib->color.green, nib->color.blue, 0.5);
-  cairo_fill(cr);
-
-  //light over dark, so it shows on any picture
-  if (nib->round)
-    cairo_arc(cr, 0.0, 0.0, ring_width / 2.0, 0.0, 2.0 * G_PI);
-  else
-    cairo_rectangle(cr, -ring_width / 2.0, -ring_height / 2.0, ring_width, ring_height);
-  cairo_set_line_width(cr, 3.0);
-  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.6);
-  cairo_stroke_preserve(cr);
-  cairo_set_line_width(cr, 1.25);
-  cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
-  cairo_stroke(cr);
-  cairo_destroy(cr);
-  cairo_surface_flush(surface);
-
-  bytes = g_bytes_new(cairo_image_surface_get_data(surface),
-                      (gsize) cairo_image_surface_get_stride(surface) * pixels_down);
-  texture = gdk_memory_texture_new(pixels_across,
-                                   pixels_down,
-                                   GDK_MEMORY_DEFAULT,
-                                   bytes,
-                                   cairo_image_surface_get_stride(surface));
-  cairo_surface_destroy(surface);
-
-  *width = across;
-  *height = down;
-  *hotspot_x = across / 2;
-  *hotspot_y = down / 2;
-  return texture;
-}
-
-static GdkCursor *
-waytator_video_annotate_get_nib_cursor(WaytatorVideoAnnotate    *self,
-                                       const WaytatorVideoState *state,
-                                       const WaytatorVideoPlace *place)
-{
-  const double size = CLAMP(self->style.size
-                            * waytator_video_annotate_get_size_scale(state)
-                            * waytator_video_place_get_scale(place),
-                            1.0,
-                            WAYTATOR_VIDEO_ANNOTATE_MAX_RING);
-  WaytatorVideoNib nib = { .width = size, .height = size, .round = TRUE, .color = self->style.color };
-
-  //the highlighter's is half as wide as it is tall, on the source
   if (self->style.tool == WAYTATOR_TOOL_MARKER) {
-    nib.round = FALSE;
+    WaytatorStroke marker = { .tool = WAYTATOR_TOOL_MARKER, .a = 1.0 };
+
+    color.alpha = waytator_stroke_get_opacity(&marker);
+    //half as wide as it is tall, on the source
     if (place->rotation % 2 == 1)
-      nib.height /= 2.0;
+      height /= 2.0;
     else
-      nib.width /= 2.0;
+      width /= 2.0;
   }
-
-  if (self->nib_cursor == NULL
-      || nib.width != self->nib.width
-      || nib.height != self->nib.height
-      || nib.round != self->nib.round
-      || !gdk_rgba_equal(&nib.color, &self->nib.color)) {
-    g_autoptr(GdkCursor) fallback = gdk_cursor_new_from_name("crosshair", NULL);
-
-    g_clear_object(&self->nib_cursor);
-    self->nib = nib;
-    self->nib_cursor = gdk_cursor_new_from_callback(waytator_video_annotate_draw_nib,
-                                                    g_memdup2(&nib, sizeof nib),
-                                                    g_free,
-                                                    fallback);
-  }
-  return self->nib_cursor;
+  waytator_video_view_set_nib(self->view,
+                              &GRAPHENE_RECT_INIT(self->pointer_x - width / 2.0,
+                                                  self->pointer_y - height / 2.0,
+                                                  width,
+                                                  height),
+                              self->style.tool != WAYTATOR_TOOL_MARKER,
+                              &color);
 }
 
 //--- what a press takes hold of
@@ -743,6 +658,7 @@ waytator_video_annotate_update_cursor(WaytatorVideoAnnotate *self)
   WaytatorVideoPlace place;
   WaytatorHandle handle;
 
+  waytator_video_view_set_nib(self->view, NULL, FALSE, NULL);
   //while cropping the cursor is the view's own business
   if (!self->active || waytator_video_view_get_cropping(self->view))
     return;
@@ -794,7 +710,9 @@ waytator_video_annotate_update_cursor(WaytatorVideoAnnotate *self)
       || !waytator_video_annotate_is_inside(&place, self->pointer_x, self->pointer_y)) {
     gtk_widget_set_cursor(view, NULL);
   } else if (waytator_video_annotate_is_freehand(self->style.tool)) {
-    gtk_widget_set_cursor(view, waytator_video_annotate_get_nib_cursor(self, state, &place));
+    waytator_video_annotate_show_nib(self, state, &place);
+    //the mouse keeps its arrow over it, a pen has a tip of its own
+    waytator_video_annotate_set_cursor_name(self, self->pointer_is_pen ? "none" : "default");
   } else if (self->pointer_is_pen
              && waytator_tool_behaviour(self->style.tool).pen.cursor != WAYTATOR_TOOL_CURSOR_CROSSHAIR) {
     //a pen's own cursor is hidden for a text, where an image shows the text's size in its place
@@ -1851,6 +1769,7 @@ waytator_video_annotate_pointer_left(GtkEventControllerMotion *controller,
   (void) controller;
 
   self->pointer_in = FALSE;
+  waytator_video_view_set_nib(self->view, NULL, FALSE, NULL);
 }
 
 //--- what happens around it
@@ -1931,7 +1850,6 @@ waytator_video_annotate_dispose(GObject *object)
   }
   g_clear_handle_id(&self->warm_up_id, g_source_remove);
   g_clear_object(&self->dot_cursor);
-  g_clear_object(&self->nib_cursor);
   g_clear_object(&self->view);
 
   G_OBJECT_CLASS(waytator_video_annotate_parent_class)->dispose(object);

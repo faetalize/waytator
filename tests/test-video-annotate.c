@@ -546,6 +546,8 @@ test_draw(TestVideo *test)
   GtkSnapshot *snapshot = gtk_snapshot_new();
   g_autoptr(GskRenderNode) node = NULL;
 
+  //what is on the video, and not what the pointer would add to it, which goes by where that happens to be
+  waytator_video_view_set_nib(test->view, NULL, FALSE, NULL);
   waytator_video_view_set_texture(test->view, frame, 0);
   GTK_WIDGET_GET_CLASS(test->view)->snapshot(GTK_WIDGET(test->view), snapshot);
   waytator_video_view_set_texture(test->view, NULL, 0);
@@ -3004,6 +3006,116 @@ test_area_follows_the_place(void)
   g_assert_cmpint(test->n_areas, ==, 1);
 }
 
+//how much color is on the view, in pixels it covers whole, and the box around it. alpha is the most there is of it anywhere
+static double
+test_get_ink(TestVideo       *test,
+             graphene_rect_t *box,
+             double          *alpha)
+{
+  const int width = gtk_widget_get_width(GTK_WIDGET(test->view));
+  const int height = gtk_widget_get_height(GTK_WIDGET(test->view));
+  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+  cairo_t *cr = cairo_create(surface);
+  GtkSnapshot *snapshot = gtk_snapshot_new();
+  g_autoptr(GskRenderNode) node = NULL;
+  int left = width;
+  int top = height;
+  int right = 0;
+  int bottom = 0;
+  double ink = 0;
+
+  GTK_WIDGET_GET_CLASS(test->view)->snapshot(GTK_WIDGET(test->view), snapshot);
+  node = gtk_snapshot_free_to_node(snapshot);
+  if (node != NULL)
+    gsk_render_node_draw(node, cr);
+  cairo_destroy(cr);
+  cairo_surface_flush(surface);
+  *alpha = 0;
+  for (int y = 0; y < height; y++) {
+    const guint32 *row = (const guint32 *) (cairo_image_surface_get_data(surface)
+                                            + y * cairo_image_surface_get_stride(surface));
+
+    for (int x = 0; x < width; x++) {
+      const double here = (row[x] >> 24) / 255.0;
+
+      *alpha = MAX(*alpha, here);
+      ink += here;
+      if (here > 0.02) {
+        left = MIN(left, x);
+        top = MIN(top, y);
+        right = MAX(right, x + 1);
+        bottom = MAX(bottom, y + 1);
+      }
+    }
+  }
+  cairo_surface_destroy(surface);
+  *box = GRAPHENE_RECT_INIT(left, top, right - left, bottom - top);
+  return ink;
+}
+
+//a pen and a highlighter show what they would put down where the pointer is, as big and in the color it comes out in, and
+//nothing beside the picture or while they draw
+static void
+test_the_nib_is_what_it_draws(void)
+{
+  for (int way = 0; way < 16; way += 5) {
+    for (int marker = 0; marker < 2; marker++) {
+      g_autoptr(TestVideo) test = test_video_new();
+      WaytatorVideoAnnotateStyle style = {
+        .tool = marker ? WAYTATOR_TOOL_MARKER : WAYTATOR_TOOL_BRUSH,
+        .size = 90.0,
+        .color = { 1.0f, 0.5f, 0.25f, 1.0f },
+      };
+      WaytatorVideoPlace place;
+      graphene_rect_t box;
+      double alpha;
+
+      test_lay(test, way);
+      place = test_place(test);
+      //both a big one and one much finer than anything that could be drawn around it
+      for (int fine = 0; fine < 2; fine++) {
+        double size;
+        double width;
+        double height;
+
+        style.size = fine ? 12.0 : 90.0;
+        size = style.size * waytator_annotate_get_size_scale(place.source_width, place.source_height)
+             * waytator_video_place_get_scale(&place);
+        width = marker && place.rotation % 2 == 0 ? size / 2.0 : size;
+        height = marker && place.rotation % 2 == 1 ? size / 2.0 : size;
+        waytator_video_annotate_set_style(test->annotate, &style);
+        test_move(test, 330, 200);
+        g_assert_cmpstr(test_cursor_name(test), ==, "default");
+        g_assert_cmpfloat_with_epsilon(test_get_ink(test, &box, &alpha),
+                                       marker ? 0.45 * width * height : size * size * G_PI / 4.0,
+                                       0.05 * size * size + 0.5);
+        g_assert_cmpfloat_with_epsilon(box.size.width, width, 2.0);
+        g_assert_cmpfloat_with_epsilon(box.size.height, height, 2.0);
+        g_assert_cmpfloat_with_epsilon(box.origin.x + box.size.width / 2.0, 330.0, 1.0);
+        g_assert_cmpfloat_with_epsilon(box.origin.y + box.size.height / 2.0, 200.0, 1.0);
+        if (!fine)
+          g_assert_cmpfloat_with_epsilon(alpha, marker ? 0.45 : 1.0, 0.01);
+      }
+
+      test_press(test, 330, 200);
+      g_assert_cmpfloat(test_get_ink(test, &box, &alpha), ==, 0);
+      test_release(test);
+      test_undo_all(test);
+      test_move(test, 330, 201);
+      g_assert_cmpfloat(test_get_ink(test, &box, &alpha), >, 0);
+      test_move(test, 2, 2);
+      g_assert_cmpfloat(test_get_ink(test, &box, &alpha), ==, 0);
+      test_move(test, 330, 200);
+      test_set_tool(test, WAYTATOR_TOOL_ARROW);
+      g_assert_cmpfloat(test_get_ink(test, &box, &alpha), ==, 0);
+      waytator_video_annotate_set_style(test->annotate, &style);
+      g_assert_cmpfloat(test_get_ink(test, &box, &alpha), >, 0);
+      waytator_video_annotate_set_active(test->annotate, FALSE);
+      g_assert_cmpfloat(test_get_ink(test, &box, &alpha), ==, 0);
+    }
+  }
+}
+
 static void
 test_cursors(void)
 {
@@ -3012,8 +3124,6 @@ test_cursors(void)
     WAYTATOR_TOOL_KEYS,
   };
   g_autoptr(TestVideo) test = test_video_new();
-  g_autoptr(GdkCursor) nib = NULL;
-  WaytatorVideoAnnotateStyle style = { .tool = WAYTATOR_TOOL_BRUSH, .size = 20.0 };
   double x;
   double y;
 
@@ -3029,17 +3139,16 @@ test_cursors(void)
   test_move(test, 400, 5);
   g_assert_cmpstr(test_cursor_name(test), ==, "default");
 
-  //a pen's own shows its size, so another size is another cursor and another place isn't
+  //a pen in hand has its nib to show under the mouse's arrow, and instead of anything else under a tablet's pen
   test_move(test, 400, 200);
-  waytator_video_annotate_set_style(test->annotate, &style);
-  g_set_object(&nib, test_cursor(test));
-  g_assert_nonnull(nib);
-  g_assert_null(gdk_cursor_get_name(nib));
+  test_set_tool(test, WAYTATOR_TOOL_BRUSH);
+  g_assert_cmpstr(test_cursor_name(test), ==, "default");
+  test_pen = 0.0;
   test_move(test, 410, 200);
-  g_assert_true(test_cursor(test) == nib);
-  style.size = 40.0;
-  waytator_video_annotate_set_style(test->annotate, &style);
-  g_assert_true(test_cursor(test) != nib);
+  g_assert_cmpstr(test_cursor_name(test), ==, "none");
+  test_pen = -1.0;
+  test_move(test, 411, 200);
+  g_assert_cmpstr(test_cursor_name(test), ==, "default");
 
   test_set_tool(test, WAYTATOR_TOOL_SELECT);
   g_assert_cmpstr(test_cursor_name(test), ==, "default");
@@ -3162,6 +3271,7 @@ test_add_all(void)
   g_test_add_func("/video-annotate/a-locked-edit-refuses", test_a_locked_edit_refuses);
   g_test_add_func("/video-annotate/area-changes", test_area_changes);
   g_test_add_func("/video-annotate/area-follows-the-place", test_area_follows_the_place);
+  g_test_add_func("/video-annotate/the-nib-is-what-it-draws", test_the_nib_is_what_it_draws);
   g_test_add_func("/video-annotate/cursors", test_cursors);
   g_test_add_func("/video-annotate/deaf-while-inactive", test_deaf_while_inactive);
 }
