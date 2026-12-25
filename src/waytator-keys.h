@@ -16,8 +16,9 @@ typedef struct {
 } WaytatorKey;
 
 //the keys in what someone typed or a stroke says, as an array of WaytatorKey that frees its names with itself. takes any
-//spelling: capitals, spaces around a +, "control", "esc", a + at the end for the key. empty when there are no keys in
-//it, and never NULL, so half a shortcut can be shown while it is typed
+//spelling: capitals, spaces around a +, "control", "esc". a + with no key before it to join is the key itself, so "Ctrl++"
+//is Ctrl and Plus, while "Ctrl+" is Ctrl alone, with the next key still to be typed. empty when there are no keys in it,
+//and never NULL, so half a shortcut can be shown while it is typed
 GArray *waytator_keys_parse(const char *text);
 //the one way to write those keys, which parses back to the same. NULL when there are none
 char *waytator_keys_print(const GArray *keys);
