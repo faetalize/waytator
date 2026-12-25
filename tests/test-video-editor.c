@@ -590,8 +590,10 @@ test_strip_fits(void)
 {
   static const int widths[] = { 1120, 1050, 1000, 900, 640, 400, 367 };
 
-  for (guint i = 0; i < G_N_ELEMENTS(widths); i++) {
-    g_autoptr(TestEditor) test = test_editor_new(NULL, widths[i], 760);
+  //once more in a short window, which folds it further
+  for (guint i = 0; i < 2 * G_N_ELEMENTS(widths); i++) {
+    const int window_width = widths[i % G_N_ELEMENTS(widths)];
+    g_autoptr(TestEditor) test = test_editor_new(NULL, window_width, i < G_N_ELEMENTS(widths) ? 760 : 480);
     GtkWidget *transport = test_child(test, "transport_group");
     GtkWidget *tools = test_child(test, "tools_group");
     GtkWidget *zoom = test_child(test, "zoom_group");
@@ -609,7 +611,7 @@ test_strip_fits(void)
       g_assert_true(gtk_widget_compute_bounds(tools, GTK_WIDGET(test->editor), &bounds[1]));
       g_assert_true(gtk_widget_compute_bounds(zoom, GTK_WIDGET(test->editor), &bounds[2]));
       g_assert_cmpfloat(bounds[0].origin.x, >=, 16);
-      g_assert_cmpfloat(bounds[0].origin.x + test_natural_width(transport), <=, widths[i] - 16);
+      g_assert_cmpfloat(bounds[0].origin.x + test_natural_width(transport), <=, window_width - 16);
       g_assert_cmpfloat(bounds[1].origin.x + test_natural_width(tools), <=, bounds[2].origin.x);
       for (int j = 1; j < 3; j++)
         g_assert_false(graphene_rect_intersection(&bounds[0], &bounds[j], NULL));
@@ -620,6 +622,61 @@ test_strip_fits(void)
         g_assert_cmpint(gtk_box_get_spacing(GTK_BOX(test->window->tool_group)), ==, gtk_box_get_spacing(GTK_BOX(tools)));
       waytator_video_editor_set_annotating(test->editor, round % 2 == 0);
     }
+  }
+}
+
+//a short window has room for a picture to draw on, and drawing on it never changes its size
+static void
+test_short_windows_leave_a_picture(void)
+{
+  //the last is as wide as the whole strip needs, and too low for the options to have a row of their own
+  static const int sizes[][2] = { { 700, 480 }, { 900, 500 }, { 1024, 400 } };
+
+  for (guint i = 0; i < G_N_ELEMENTS(sizes); i++) {
+    g_autoptr(TestEditor) test = test_editor_new(NULL, sizes[i][0], sizes[i][1]);
+    GtkWidget *view = test_child(test, "view");
+    GtkWidget *transport = test_child(test, "transport_group");
+    GtkWidget *tools = test_child(test, "tools_group");
+    GtkWidget *settings = test->window->settings_group;
+    WaytatorVideoPlace place;
+    WaytatorVideoPlace after;
+    graphene_rect_t bounds;
+    graphene_rect_t picture;
+    graphene_rect_t strip;
+
+    test_lay_out(test->window);
+    test_press_key(test, GDK_KEY_b, 0);
+    test_lay_out(test->window);
+    g_assert_cmpint(gtk_widget_get_height(GTK_WIDGET(test->window)), ==, sizes[i][1]);
+    g_assert_true(waytator_video_view_get_place(WAYTATOR_VIDEO_VIEW(view), &place));
+    g_test_message("%d by %d: a picture %.0f wide", sizes[i][0], sizes[i][1], place.width);
+    g_assert_cmpfloat(place.width, >=, 220);
+
+    //playback is in the strip, and the options are clear of the picture
+    g_assert_true(gtk_widget_compute_bounds(transport, GTK_WIDGET(test->editor), &bounds));
+    g_assert_true(gtk_widget_compute_bounds(tools, GTK_WIDGET(test->editor), &strip));
+    g_assert_cmpfloat(bounds.origin.y, >=, strip.origin.y - 1);
+    g_assert_cmpfloat(bounds.origin.x, >=, strip.origin.x + strip.size.width);
+    g_assert_true(gtk_widget_compute_bounds(settings, view, &bounds));
+    graphene_rect_init(&picture, (float) place.x, (float) place.y, (float) place.width, (float) place.height);
+    g_assert_false(graphene_rect_intersection(&bounds, &picture, NULL));
+    g_assert_cmpfloat(bounds.origin.x + bounds.size.width, <=, gtk_widget_get_width(view));
+    g_assert_cmpfloat(bounds.origin.y + bounds.size.height, <=, gtk_widget_get_height(view));
+
+    //what is selected is still told, without a row for it
+    g_assert_false(gtk_widget_get_mapped(test_child(test, "footer")));
+    g_assert_false(gtk_widget_get_mapped(test_child(test, "scope_pill")));
+    test_drag(test, 0.2, 0.2, 0.4, 0.4);
+    test_lay_out(test->window);
+    g_assert_true(gtk_widget_get_mapped(test_child(test, "scope_pill")));
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(test_child(test, "scope_pill"))), ==, test_scope(test));
+    g_assert_true(waytator_video_view_get_place(WAYTATOR_VIDEO_VIEW(view), &after));
+    g_assert_true(waytator_video_place_equal(&place, &after));
+
+    //cropping says its size there and has the way back to the whole picture
+    test_press_key(test, GDK_KEY_c, 0);
+    test_lay_out(test->window);
+    g_assert_true(gtk_widget_get_mapped(test_child(test, "crop_status")));
   }
 }
 
@@ -1667,6 +1724,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/a-tool-gives-the-keyboard-back", test_a_tool_gives_the_keyboard_back);
   g_test_add_func("/video-editor/selects-all", test_selects_all);
   g_test_add_func("/video-editor/strip-fits", test_strip_fits);
+  g_test_add_func("/video-editor/short-windows-leave-a-picture", test_short_windows_leave_a_picture);
   g_test_add_func("/video-editor/draws-and-undoes", test_draws_and_undoes);
   g_test_add_func("/video-editor/a-click-takes-up-an-object", test_a_click_takes_up_an_object);
   g_test_add_func("/video-editor/undo-calls-off-a-drag", test_undo_calls_off_a_drag);

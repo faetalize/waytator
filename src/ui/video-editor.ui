@@ -64,6 +64,23 @@
               </object>
             </child>
 
+            <!-- what the footer says, in a window too short to spare a row for it. a stroke can start under it -->
+            <child type="overlay">
+              <object class="GtkLabel" id="scope_pill">
+                <property name="halign">start</property>
+                <property name="valign">start</property>
+                <property name="margin-start">16</property>
+                <property name="can-target">False</property>
+                <property name="visible">False</property>
+                <property name="ellipsize">end</property>
+                <style>
+                  <class name="overlay-pill"/>
+                  <class name="video-optimize-label"/>
+                  <class name="numeric"/>
+                </style>
+              </object>
+            </child>
+
             <child type="overlay">
               <object class="GtkBox" id="export_bar">
                 <property name="halign">center</property>

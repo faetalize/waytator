@@ -37,6 +37,14 @@ static const double waytator_video_speed_steps[] = {
 //what is left free under the picture while annotating: the options are 42 high, with this above and below them
 #define WAYTATOR_VIDEO_OPTIONS_MARGIN 8
 #define WAYTATOR_VIDEO_OPTIONS_ROOM (42 + 2 * WAYTATOR_VIDEO_OPTIONS_MARGIN)
+//lower than this a picture is hard to draw on, and the options don't get that room
+#define WAYTATOR_VIDEO_LOW_PICTURE 120
+//the options at their widest, for whether they fit beside the picture. the same for every tool, or they would jump from
+//one place to another when another is picked
+#define WAYTATOR_VIDEO_OPTIONS_WIDTH 372
+//an editor lower than this keeps what it can for the picture: playback stays in the strip, what is selected is told on
+//the picture rather than in a footer, and the timeline is as low as it goes
+#define WAYTATOR_VIDEO_SHORT_HEIGHT 640
 //a size changed with the keys, the wheel or + and - is one step to undo until this long without another change, in
 //milliseconds
 #define WAYTATOR_VIDEO_RESTYLE_PAUSE 600
@@ -67,6 +75,8 @@ struct _WaytatorVideoPanel {
   gboolean apart;
   //the room kept for the tools, those showing or the wider ones that can take their place
   int tools_room;
+  //the most height it asks for beyond what it needs, below 0 for as much as the timeline likes
+  int most_height;
 };
 
 G_DEFINE_FINAL_TYPE(WaytatorVideoPanel, waytator_video_panel, GTK_TYPE_WIDGET)
@@ -176,6 +186,8 @@ waytator_video_panel_measure(GtkWidget      *widget,
     gtk_widget_measure(children.timeline, GTK_ORIENTATION_VERTICAL, -1, &timeline_minimum, &timeline_natural, NULL, NULL);
     *minimum = above + frame + timeline_minimum;
     *natural = above + frame + timeline_natural;
+    if (self->most_height >= 0)
+      *natural = CLAMP(self->most_height, *minimum, *natural);
   }
 }
 
@@ -251,7 +263,8 @@ waytator_video_panel_size_allocate(GtkWidget *widget,
   gtk_widget_size_allocate(children.timeline,
                            &(GtkAllocation) { padding, top, MAX(width - 2 * padding, 0), MAX(height - top - padding - footer, 0) },
                            -1);
-  gtk_widget_size_allocate(children.footer,
+  if (gtk_widget_get_visible(children.footer))
+    gtk_widget_size_allocate(children.footer,
                            &(GtkAllocation) { padding, height - padding - footer, MAX(width - 2 * padding, 0), footer },
                            -1);
 }
@@ -275,6 +288,17 @@ waytator_video_panel_set_apart(WaytatorVideoPanel *self,
     gtk_widget_add_css_class(transport, "overlay-pill");
   else
     gtk_widget_remove_css_class(transport, "overlay-pill");
+  gtk_widget_queue_resize(GTK_WIDGET(self));
+}
+
+static void
+waytator_video_panel_set_most_height(WaytatorVideoPanel *self,
+                                     int                 height)
+{
+  if (self->most_height == height)
+    return;
+
+  self->most_height = height;
   gtk_widget_queue_resize(GTK_WIDGET(self));
 }
 
@@ -303,6 +327,7 @@ waytator_video_panel_class_init(WaytatorVideoPanelClass *klass)
 static void
 waytator_video_panel_init(WaytatorVideoPanel *self)
 {
+  self->most_height = -1;
   gtk_widget_set_overflow(GTK_WIDGET(self), GTK_OVERFLOW_HIDDEN);
 }
 
@@ -332,7 +357,9 @@ struct _WaytatorVideoEditor {
   GtkWidget *annotate_separator;
   GtkWidget *footage_tools;
   GtkWidget *tools_separator;
+  GtkWidget *footer;
   GtkLabel *scope_label;
+  GtkLabel *scope_pill;
   GtkButton *delete_button;
   GtkWidget *speed_button;
   GtkPopover *speed_popover;
@@ -419,6 +446,11 @@ struct _WaytatorVideoEditor {
   //the slider being dragged, its changes undo as one until another control is used or its popover closes
   GtkWidget *adjusting;
   int fold_width;
+  int fold_height;
+  //see WAYTATOR_VIDEO_SHORT_HEIGHT
+  gboolean is_short;
+  //how much of the bottom of the view the options are in the way of, also when none is kept free for them
+  int options_room;
   guint fold_id;
 };
 
@@ -645,6 +677,15 @@ waytator_video_editor_describe_objects(WaytatorVideoEditor *self,
   return g_strdup_printf("%s, %s, %s to %s", what, length, from, to);
 }
 
+//in the footer, or in a short window on the picture. cropping needs the footer for its size and the way back
+static void
+waytator_video_editor_show_scope(WaytatorVideoEditor *self)
+{
+  gtk_widget_set_visible(self->footer, !self->is_short || self->cropping);
+  gtk_widget_set_visible(GTK_WIDGET(self->scope_pill),
+                         self->is_short && !self->cropping && *gtk_label_get_text(self->scope_label) != '\0');
+}
+
 static void
 waytator_video_editor_update_controls(WaytatorVideoEditor *self)
 {
@@ -716,6 +757,8 @@ waytator_video_editor_update_controls(WaytatorVideoEditor *self)
   } else {
     gtk_label_set_text(self->scope_label, "");
   }
+  gtk_label_set_text(self->scope_pill, gtk_label_get_text(self->scope_label));
+  waytator_video_editor_show_scope(self);
   gtk_widget_set_sensitive(GTK_WIDGET(self->delete_button), selection);
 
   //two pieces side by side turn splitting into joining them
@@ -1103,6 +1146,7 @@ waytator_video_editor_set_cropping(WaytatorVideoEditor *self,
   waytator_video_view_set_cropping(self->view, cropping);
   gtk_widget_set_visible(self->crop_status, cropping);
   gtk_toggle_button_set_active(self->transform_button, cropping);
+  waytator_video_editor_show_scope(self);
   g_object_notify_by_pspec(G_OBJECT(self), waytator_video_editor_props[PROP_CROPPING]);
 }
 
@@ -1204,7 +1248,7 @@ waytator_video_editor_place_overlay(GtkOverlay   *overlay,
 
   gtk_widget_get_preferred_size(widget, NULL, &size);
   free_area.right = gtk_widget_get_width(GTK_WIDGET(self->view));
-  free_area.bottom = gtk_widget_get_height(GTK_WIDGET(self->view)) - WAYTATOR_VIDEO_OPTIONS_ROOM;
+  free_area.bottom = gtk_widget_get_height(GTK_WIDGET(self->view)) - self->options_room;
   waytator_select_place_actions(&area, &free_area, size.width, size.height, WAYTATOR_ANNOTATE_ACTIONS_GAP, &x, &y);
   //neither under nor over it, which on the small picture of a short window is most of the time: then beside it, where a
   //wide window has room
@@ -1505,6 +1549,8 @@ waytator_video_editor_make_annotate(WaytatorVideoEditor *self)
   gtk_widget_set_halign(self->options_slot, GTK_ALIGN_CENTER);
   gtk_widget_set_valign(self->options_slot, GTK_ALIGN_END);
   gtk_widget_set_margin_bottom(self->options_slot, WAYTATOR_VIDEO_OPTIONS_MARGIN);
+  gtk_widget_set_margin_end(self->options_slot, WAYTATOR_VIDEO_OPTIONS_MARGIN);
+  gtk_widget_set_margin_start(self->options_slot, WAYTATOR_VIDEO_OPTIONS_MARGIN);
   gtk_overlay_add_overlay(GTK_OVERLAY(self->picture_overlay), self->options_slot);
   gtk_event_controller_set_propagation_phase(options, GTK_PHASE_CAPTURE);
   g_signal_connect(options, "event", G_CALLBACK(waytator_video_editor_options_event), self);
@@ -1561,12 +1607,9 @@ waytator_video_editor_set_annotating(WaytatorVideoEditor *self,
   self->over_object = FALSE;
   //options that are gone never hear of what is let go on them
   self->options_held = FALSE;
-  waytator_video_view_set_annotating(self->view, annotating, WAYTATOR_VIDEO_OPTIONS_ROOM);
   waytator_video_timeline_set_annotating(self->timeline, annotating);
   gtk_toggle_button_set_active(self->annotate_button, annotating);
   gtk_widget_set_visible(self->options_slot, annotating);
-  //sits where the options are in a narrow window
-  gtk_widget_set_margin_bottom(GTK_WIDGET(self->optimize_label), annotating ? 12 + WAYTATOR_VIDEO_OPTIONS_ROOM : 12);
   //the window lends the tools, and says which of them is picked
   g_object_notify_by_pspec(G_OBJECT(self), waytator_video_editor_props[PROP_ANNOTATING]);
   waytator_video_annotate_set_active(self->annotate, annotating);
@@ -2256,6 +2299,7 @@ waytator_video_editor_set_top_inset(WaytatorVideoEditor *self,
 
   //only the picture moves down, what floats over it keeps the whole of the editor
   gtk_widget_set_margin_top(GTK_WIDGET(self->view), MAX(inset, 0));
+  gtk_widget_set_margin_top(GTK_WIDGET(self->scope_pill), MAX(inset, 0));
 }
 
 void
@@ -3098,14 +3142,119 @@ waytator_video_editor_shrink_time(WaytatorVideoEditor *self,
   gtk_label_set_attributes(self->time_label, attributes);
 }
 
+//where the options go: under the picture, in room of their own there. a picture too low to give any up has them beside it
+//where the window is wide enough, or else over its bottom. it all goes by the size of the window, so the picture stays
+//put whatever is picked or selected
+static void
+waytator_video_editor_place_options(WaytatorVideoEditor *self)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_editor_state(self);
+  const int width = gtk_widget_get_width(GTK_WIDGET(self));
+  const int height = gtk_widget_get_height(GTK_WIDGET(self)) - gtk_widget_get_margin_top(GTK_WIDGET(self->view));
+  int reserved = WAYTATOR_VIDEO_OPTIONS_ROOM;
+  gboolean beside = FALSE;
+  int panel;
+
+  gtk_widget_measure(GTK_WIDGET(self->panel), GTK_ORIENTATION_VERTICAL, -1, &panel, NULL, NULL, NULL);
+  if (state != NULL && height > 0 && height - panel - reserved < WAYTATOR_VIDEO_LOW_PICTURE) {
+    int output_width;
+    int output_height;
+
+    waytator_video_state_get_output_size(state, &output_width, &output_height);
+    reserved = 0;
+    beside = (width - (double) (height - panel) * output_width / output_height) / 2.0
+          >= WAYTATOR_VIDEO_OPTIONS_WIDTH + 2 * WAYTATOR_VIDEO_OPTIONS_MARGIN;
+  }
+
+  self->options_room = beside ? 0 : WAYTATOR_VIDEO_OPTIONS_ROOM;
+  waytator_video_view_set_annotating(self->view, self->annotating, reserved);
+  //the view wants to be higher while annotating, also with no room kept free, which alone doesn't have it measured again
+  gtk_widget_queue_resize(GTK_WIDGET(self->view));
+  if (self->options_slot != NULL)
+    gtk_widget_set_halign(self->options_slot, beside ? GTK_ALIGN_END : GTK_ALIGN_CENTER);
+  //sits where the options are in a narrow window
+  gtk_widget_set_margin_bottom(GTK_WIDGET(self->optimize_label), 12 + (self->annotating ? self->options_room : 0));
+
+  //the box they are in shares out what is left over by what each asks for, so the timeline asks for no more than what
+  //the picture leaves
+  {
+    int picture;
+
+    gtk_widget_measure(GTK_WIDGET(self->view), GTK_ORIENTATION_VERTICAL, -1, NULL, &picture, NULL, NULL);
+    waytator_video_panel_set_most_height(self->panel,
+                                         self->annotating && self->is_short
+                                           ? MAX(height - (picture - gtk_widget_get_margin_top(GTK_WIDGET(self->view)))
+                                                   - gtk_widget_get_margin_top(GTK_WIDGET(self->panel))
+                                                   - gtk_widget_get_margin_bottom(GTK_WIDGET(self->panel)),
+                                                 0)
+                                           : -1);
+  }
+}
+
+//how wide the wider of the two sets of tools is, as they are spaced now
+static int
+waytator_video_editor_widest_tools(WaytatorVideoEditor *self)
+{
+  int width = 0;
+
+  for (int i = 0; i < 2; i++) {
+    //those that belong in the strip last, which leaves them there
+    const gboolean annotating = i == 0 ? !self->annotating : self->annotating;
+
+    gtk_widget_set_visible(self->footage_tools, !annotating);
+    if (self->tools != NULL)
+      gtk_widget_set_visible(self->tools, annotating);
+    width = MAX(width, waytator_video_editor_width_of(self->tools_group));
+  }
+  return width;
+}
+
+//folds everything in the strip a bit at a time until playback fits in with the rest, for a short window where a row of
+//its own would come off the picture. FALSE, and all of it as it was, when it doesn't
+static gboolean
+waytator_video_editor_fold_into_strip(WaytatorVideoEditor *self,
+                                      int                  strip,
+                                      int                  zoom_menu)
+{
+  gtk_widget_set_visible(self->zoom_buttons, FALSE);
+  gtk_widget_set_visible(self->zoom_menu_button, TRUE);
+  for (int step = 0; step < 5; step++) {
+    int tools;
+
+    //the ones Home and End are for, the size of the time, what stands between the tools, and their own width
+    if (step == 1) {
+      gtk_widget_set_visible(self->start_button, FALSE);
+      gtk_widget_set_visible(self->end_button, FALSE);
+    } else if (step == 2) {
+      waytator_video_editor_shrink_time(self, TRUE);
+    } else if (step > 2) {
+      waytator_video_editor_tighten_tools(self, FALSE, step == 4);
+    }
+
+    tools = waytator_video_editor_widest_tools(self);
+    if (tools + waytator_video_editor_width_of(self->transport_group) + zoom_menu + 2 * WAYTATOR_VIDEO_CONTROLS_GAP
+        <= strip) {
+      waytator_video_panel_set_apart(self->panel, self->transport_group, FALSE, tools);
+      return TRUE;
+    }
+  }
+
+  gtk_widget_set_visible(self->zoom_buttons, TRUE);
+  gtk_widget_set_visible(self->zoom_menu_button, FALSE);
+  gtk_widget_set_visible(self->start_button, TRUE);
+  gtk_widget_set_visible(self->end_button, TRUE);
+  waytator_video_editor_shrink_time(self, FALSE);
+  waytator_video_editor_tighten_tools(self, TRUE, FALSE);
+  return FALSE;
+}
+
 //folds the controls to the editor's width. playback stays in the middle of the strip until it would touch the
 //tools or the zoom, then moves to a row of its own above, where its time gets smaller before the buttons to
 //the start and the end go, which Home and End still do. the strip folds its zoom into one button, then closes
 //the tools up. everything is unfolded and measured first, then folded, before anything is drawn
-static gboolean
-waytator_video_editor_fold(gpointer user_data)
+static void
+waytator_video_editor_fold_controls(WaytatorVideoEditor *self)
 {
-  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
   const int available = gtk_widget_get_width(GTK_WIDGET(self)) - WAYTATOR_VIDEO_PANEL_MARGINS;
   const int strip = available - 2 * WAYTATOR_VIDEO_PANEL_PADDING;
   const int gap = WAYTATOR_VIDEO_CONTROLS_GAP;
@@ -3116,8 +3265,6 @@ waytator_video_editor_fold(gpointer user_data)
   int other;
   int zoom;
   int zoom_menu;
-
-  g_clear_handle_id(&self->fold_id, g_source_remove);
 
   waytator_video_editor_shrink_time(self, FALSE);
   gtk_widget_set_visible(self->start_button, TRUE);
@@ -3137,11 +3284,13 @@ waytator_video_editor_fold(gpointer user_data)
 
   //not laid out yet, the first size it gets brings this back
   if (available <= 0)
-    return G_SOURCE_REMOVE;
+    return;
 
   //in the middle of the strip, clear of whichever of the tools and the zoom is wider. off it by what the Annotate button
   //takes is still better than a row of its own, which costs a short window most of its picture
   apart = transport + 2 * (MAX(beside, zoom) + gap) > strip || tools + transport + zoom + 2 * gap > strip;
+  if (apart && self->is_short && waytator_video_editor_fold_into_strip(self, strip, zoom_menu))
+    return;
   waytator_video_panel_set_apart(self->panel, self->transport_group, apart, tools);
   if (apart && transport > available) {
     waytator_video_editor_shrink_time(self, TRUE);
@@ -3158,6 +3307,20 @@ waytator_video_editor_fold(gpointer user_data)
   if (waytator_video_editor_width_of(self->tools_group) + gap + zoom > strip
       && waytator_video_editor_tighten_tools(self, FALSE, FALSE) + gap + zoom > strip)
     waytator_video_editor_tighten_tools(self, FALSE, TRUE);
+}
+
+static gboolean
+waytator_video_editor_fold(gpointer user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+  const int height = gtk_widget_get_height(GTK_WIDGET(self));
+
+  g_clear_handle_id(&self->fold_id, g_source_remove);
+
+  self->is_short = height > 0 && height < WAYTATOR_VIDEO_SHORT_HEIGHT;
+  waytator_video_editor_show_scope(self);
+  waytator_video_editor_fold_controls(self);
+  waytator_video_editor_place_options(self);
   return G_SOURCE_REMOVE;
 }
 
@@ -3184,8 +3347,9 @@ waytator_video_editor_size_allocate(GtkWidget *widget,
   WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(widget);
 
   gtk_widget_allocate(self->root, width, height, baseline, NULL);
-  if (width != self->fold_width && self->fold_id == 0) {
+  if ((width != self->fold_width || height != self->fold_height) && self->fold_id == 0) {
     self->fold_width = width;
+    self->fold_height = height;
     self->fold_id = g_idle_add(waytator_video_editor_fold, self);
   }
 }
@@ -3317,7 +3481,9 @@ waytator_video_editor_class_init(WaytatorVideoEditorClass *klass)
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, annotate_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, annotate_separator);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, footage_tools);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, footer);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, scope_label);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, scope_pill);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, tools_separator);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, delete_button);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, speed_button);
