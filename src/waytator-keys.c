@@ -1,5 +1,63 @@
 #include "waytator-keys.h"
 
+#include <string.h>
+
+typedef struct {
+  //as it is written
+  const char *name;
+  //what goes on the cap, NULL for the name itself
+  const char *label;
+  //other ways people type it, in small letters with nothing between words, separated by spaces
+  const char *spellings;
+} WaytatorKeyName;
+
+//the keys that have more than one spelling or something else on their cap. any other word is a key too, as it is typed
+static const WaytatorKeyName key_names[] = {
+  { "Ctrl", NULL, "control ctl" },
+  { "Shift", NULL, "⇧" },
+  { "Alt", NULL, NULL },
+  { "AltGr", NULL, NULL },
+  { "Super", NULL, NULL },
+  { "Enter", NULL, "return ↵ ⏎" },
+  { "Tab", NULL, "⇥ ↹" },
+  { "Backspace", NULL, "bksp ⌫" },
+  { "Escape", "Esc", "esc" },
+  { "Delete", NULL, "del ⌦" },
+  { "Insert", NULL, "ins" },
+  { "Home", NULL, NULL },
+  { "End", NULL, NULL },
+  { "PageUp", "Page Up", "pgup" },
+  { "PageDown", "Page Down", "pgdn pgdown" },
+  { "Up", "↑", "↑ uparrow arrowup" },
+  { "Down", "↓", "↓ downarrow arrowdown" },
+  { "Left", "←", "← leftarrow arrowleft" },
+  { "Right", "→", "→ rightarrow arrowright" },
+  { "Space", NULL, "spacebar ␣" },
+  { "Plus", "+", NULL },
+  //a hyphen is too short a line for a cap
+  { "-", "−", "minus −" },
+  { "=", NULL, "equal equals" },
+  { ",", NULL, "comma" },
+  { ".", NULL, "period" },
+  { "/", NULL, "slash" },
+  { "\\", NULL, "backslash" },
+  { "CapsLock", "Caps Lock", NULL },
+  { "NumLock", "Num Lock", NULL },
+  { "ScrollLock", "Scroll Lock", NULL },
+  { "PrintScreen", "Print Screen", "prtsc prtscn prtscr" },
+  { "VolumeUp", "Volume Up", NULL },
+  { "VolumeDown", "Volume Down", NULL },
+  { "BrightnessUp", "Brightness Up", NULL },
+  { "BrightnessDown", "Brightness Down", NULL },
+  //the mouse, for things like Ctrl+Click
+  { "LeftClick", "Left Click", NULL },
+  { "RightClick", "Right Click", NULL },
+  { "MiddleClick", "Middle Click", NULL },
+  { "DoubleClick", "Double Click", NULL },
+  { "ScrollUp", "Scroll Up", NULL },
+  { "ScrollDown", "Scroll Down", NULL },
+};
+
 static void
 waytator_key_clear(gpointer data)
 {
@@ -8,29 +66,460 @@ waytator_key_clear(gpointer data)
   g_clear_pointer(&key->name, g_free);
 }
 
+//whether word is one of the ones in a list with spaces between them
+static gboolean
+waytator_words_have(const char *words,
+                    const char *word)
+{
+  const gsize length = strlen(word);
+
+  while (words != NULL && *words != '\0') {
+    const gsize next = strcspn(words, " ");
+
+    if (next == length && strncmp(words, word, length) == 0)
+      return TRUE;
+    words += next + strspn(words + next, " ");
+  }
+
+  return FALSE;
+}
+
+static const WaytatorKeyName *
+waytator_key_find_name(const char *word)
+{
+  g_autofree char *small = g_utf8_strdown(word, -1);
+
+  for (guint i = 0; i < G_N_ELEMENTS(key_names); i++) {
+    if (g_ascii_strcasecmp(key_names[i].name, word) == 0 || waytator_words_have(key_names[i].spellings, small))
+      return &key_names[i];
+  }
+
+  return NULL;
+}
+
+//the one way a word is written: its name, or else as it was typed with a capital first
+static char *
+waytator_key_spell(const char *word)
+{
+  const WaytatorKeyName *name = waytator_key_find_name(word);
+  char first[7] = "";
+
+  if (name != NULL)
+    return g_strdup(name->name);
+
+  g_unichar_to_utf8(g_unichar_toupper(g_utf8_get_char(word)), first);
+  return g_strconcat(first, g_utf8_next_char(word), NULL);
+}
+
+static void
+waytator_keys_add(GArray     *keys,
+                  const char *word,
+                  gboolean    joined)
+{
+  WaytatorKey key = { waytator_key_spell(word), joined && keys->len > 0 };
+
+  //a key of two words, "Page Up", is written as one. on its own the second would be a key pressed after the first
+  if (!key.joined && keys->len > 0) {
+    WaytatorKey *last = &g_array_index(keys, WaytatorKey, keys->len - 1);
+    g_autofree char *both = g_strconcat(last->name, key.name, NULL);
+    const WaytatorKeyName *name = waytator_key_find_name(both);
+
+    if (name != NULL) {
+      g_free(last->name);
+      last->name = g_strdup(name->name);
+      g_free(key.name);
+      return;
+    }
+  }
+
+  g_array_append_val(keys, key);
+}
+
 GArray *
 waytator_keys_parse(const char *text)
 {
   GArray *keys = g_array_new(FALSE, FALSE, sizeof(WaytatorKey));
-
-  (void) text;
+  g_autofree char *valid = g_utf8_make_valid(text != NULL ? text : "", -1);
+  const char *p = valid;
+  //a + was read that joins the next key to the one before
+  gboolean joined = FALSE;
 
   g_array_set_clear_func(keys, waytator_key_clear);
+
+  while (*p != '\0') {
+    g_autofree char *word = NULL;
+    const char *end = p;
+    gsize length;
+
+    if (g_unichar_isspace(g_utf8_get_char(p))) {
+      p = g_utf8_next_char(p);
+      continue;
+    }
+
+    if (*p == '+') {
+      //one with nothing before it to join is the key itself, as in Ctrl++. one left over at the end is a shortcut
+      //somebody is still typing
+      if (keys->len == 0 || joined) {
+        waytator_keys_add(keys, "Plus", joined);
+        joined = FALSE;
+      } else {
+        joined = TRUE;
+      }
+      p++;
+      continue;
+    }
+
+    while (*end != '\0' && *end != '+' && !g_unichar_isspace(g_utf8_get_char(end)))
+      end = g_utf8_next_char(end);
+    length = end - p;
+
+    //"Ctrl+K, Ctrl+S" is the same as without the comma
+    while (length > 1 && p[length - 1] == ',')
+      length--;
+
+    word = g_strndup(p, length);
+    waytator_keys_add(keys, word, joined);
+    joined = FALSE;
+    p = end;
+  }
+
   return keys;
 }
 
 char *
 waytator_keys_print(const GArray *keys)
 {
-  (void) keys;
+  GString *text;
 
-  return NULL;
+  if (keys == NULL || keys->len == 0)
+    return NULL;
+
+  text = g_string_new(NULL);
+  for (guint i = 0; i < keys->len; i++) {
+    const WaytatorKey *key = &g_array_index(keys, WaytatorKey, i);
+
+    if (i > 0)
+      g_string_append_c(text, key->joined ? '+' : ' ');
+    g_string_append(text, key->name);
+  }
+
+  return g_string_free_and_steal(text);
 }
 
 const char *
 waytator_key_get_label(const WaytatorKey *key)
 {
+  for (guint i = 0; i < G_N_ELEMENTS(key_names); i++) {
+    if (key_names[i].label != NULL && strcmp(key_names[i].name, key->name) == 0)
+      return key_names[i].label;
+  }
+
   return key->name;
+}
+
+//keys that type nothing, the keypad's among them, which are named after what they do
+static const struct {
+  guint keyval;
+  const char *name;
+} named_keyvals[] = {
+  { GDK_KEY_Return, "Enter" },
+  { GDK_KEY_KP_Enter, "Enter" },
+  { GDK_KEY_ISO_Enter, "Enter" },
+  { GDK_KEY_Tab, "Tab" },
+  { GDK_KEY_KP_Tab, "Tab" },
+  //what Shift makes of Tab
+  { GDK_KEY_ISO_Left_Tab, "Tab" },
+  { GDK_KEY_BackSpace, "Backspace" },
+  { GDK_KEY_Escape, "Escape" },
+  { GDK_KEY_Delete, "Delete" },
+  { GDK_KEY_KP_Delete, "Delete" },
+  { GDK_KEY_Insert, "Insert" },
+  { GDK_KEY_KP_Insert, "Insert" },
+  { GDK_KEY_Home, "Home" },
+  { GDK_KEY_KP_Home, "Home" },
+  { GDK_KEY_End, "End" },
+  { GDK_KEY_KP_End, "End" },
+  { GDK_KEY_Page_Up, "PageUp" },
+  { GDK_KEY_KP_Page_Up, "PageUp" },
+  { GDK_KEY_Page_Down, "PageDown" },
+  { GDK_KEY_KP_Page_Down, "PageDown" },
+  { GDK_KEY_Up, "Up" },
+  { GDK_KEY_KP_Up, "Up" },
+  { GDK_KEY_Down, "Down" },
+  { GDK_KEY_KP_Down, "Down" },
+  { GDK_KEY_Left, "Left" },
+  { GDK_KEY_KP_Left, "Left" },
+  { GDK_KEY_Right, "Right" },
+  { GDK_KEY_KP_Right, "Right" },
+  //the 5 of a keypad with Num Lock off
+  { GDK_KEY_KP_Begin, "5" },
+  { GDK_KEY_space, "Space" },
+  { GDK_KEY_KP_Space, "Space" },
+  { GDK_KEY_nobreakspace, "Space" },
+  { GDK_KEY_Caps_Lock, "CapsLock" },
+  { GDK_KEY_Num_Lock, "NumLock" },
+  { GDK_KEY_Scroll_Lock, "ScrollLock" },
+  { GDK_KEY_Print, "PrintScreen" },
+  { GDK_KEY_Pause, "Pause" },
+  { GDK_KEY_Multi_key, "Compose" },
+  { GDK_KEY_AudioRaiseVolume, "VolumeUp" },
+  { GDK_KEY_AudioLowerVolume, "VolumeDown" },
+  { GDK_KEY_AudioMute, "Mute" },
+  { GDK_KEY_AudioPlay, "Play" },
+  { GDK_KEY_AudioStop, "Stop" },
+  { GDK_KEY_AudioNext, "Next" },
+  { GDK_KEY_AudioPrev, "Previous" },
+  { GDK_KEY_MonBrightnessUp, "BrightnessUp" },
+  { GDK_KEY_MonBrightnessDown, "BrightnessDown" },
+};
+
+//dead keys, which wait for the letter their accent goes on, have the accent printed on them
+static const struct {
+  guint keyval;
+  gunichar accent;
+} dead_keyvals[] = {
+  { GDK_KEY_dead_grave, '`' },
+  { GDK_KEY_dead_acute, 0x00b4 },
+  { GDK_KEY_dead_circumflex, '^' },
+  { GDK_KEY_dead_tilde, '~' },
+  { GDK_KEY_dead_macron, 0x00af },
+  { GDK_KEY_dead_breve, 0x02d8 },
+  { GDK_KEY_dead_abovedot, 0x02d9 },
+  { GDK_KEY_dead_diaeresis, 0x00a8 },
+  { GDK_KEY_dead_abovering, 0x02da },
+  { GDK_KEY_dead_doubleacute, 0x02dd },
+  { GDK_KEY_dead_caron, 0x02c7 },
+  { GDK_KEY_dead_cedilla, 0x00b8 },
+  { GDK_KEY_dead_ogonek, 0x02db },
+};
+
+static const char *
+waytator_keyval_get_name(guint keyval)
+{
+  for (guint i = 0; i < G_N_ELEMENTS(named_keyvals); i++) {
+    if (named_keyvals[i].keyval == keyval)
+      return named_keyvals[i].name;
+  }
+
+  return NULL;
+}
+
+//held down with another key, and no shortcut by themselves
+static gboolean
+waytator_keyval_is_modifier(guint keyval)
+{
+  return (keyval >= GDK_KEY_Shift_L && keyval <= GDK_KEY_Hyper_R && keyval != GDK_KEY_Caps_Lock)
+      || (keyval >= GDK_KEY_ISO_Lock && keyval <= GDK_KEY_ISO_Level5_Lock)
+      || keyval == GDK_KEY_Mode_switch;
+}
+
+static gboolean
+waytator_keyval_is_keypad(guint keyval)
+{
+  return keyval >= GDK_KEY_KP_Space && keyval <= GDK_KEY_KP_Equal;
+}
+
+//0 for a key that types nothing
+static gunichar
+waytator_keyval_get_char(guint keyval)
+{
+  gunichar c;
+
+  for (guint i = 0; i < G_N_ELEMENTS(dead_keyvals); i++) {
+    if (dead_keyvals[i].keyval == keyval)
+      return dead_keyvals[i].accent;
+  }
+
+  c = gdk_keyval_to_unicode(keyval);
+  return g_unichar_isgraph(c) ? c : 0;
+}
+
+static gboolean
+waytator_char_is_latin_alnum(gunichar c)
+{
+  return c < 0x80 && g_ascii_isalnum((char) c);
+}
+
+//a letter that a shortcut isn't written with, Cyrillic or Greek for instance
+static gboolean
+waytator_char_is_foreign(gunichar c)
+{
+  const GUnicodeScript script = c != 0 ? g_unichar_get_script(c) : G_UNICODE_SCRIPT_COMMON;
+
+  return script != G_UNICODE_SCRIPT_LATIN
+      && script != G_UNICODE_SCRIPT_COMMON
+      && script != G_UNICODE_SCRIPT_INHERITED;
+}
+
+//what a key types with and without Shift, on each of the layouts
+typedef struct {
+  const GdkKeymapKey *keys;
+  const guint *keyvals;
+  int n_entries;
+} WaytatorKeyTable;
+
+static guint
+waytator_key_table_get(const WaytatorKeyTable *table,
+                       int                     layout,
+                       int                     level)
+{
+  for (int i = 0; i < table->n_entries; i++) {
+    if (table->keys[i].group == layout && table->keys[i].level == level)
+      return table->keyvals[i];
+  }
+
+  return 0;
+}
+
+static gunichar
+waytator_key_table_get_char(const WaytatorKeyTable *table,
+                            int                     layout,
+                            int                     level)
+{
+  return waytator_keyval_get_char(waytator_key_table_get(table, layout, level));
+}
+
+//the letter or digit of a key, 0 when it has none that shortcuts are written with
+static gunichar
+waytator_key_table_get_alnum(const WaytatorKeyTable *table,
+                             int                     layout)
+{
+  const gunichar plain = waytator_key_table_get_char(table, layout, 0);
+  const gunichar shifted = waytator_key_table_get_char(table, layout, 1);
+
+  //the capital is the layout's own: on a Turkish one the i has a dot on it, and the I next to it doesn't
+  if (waytator_char_is_latin_alnum(plain))
+    return g_unichar_isalpha(plain) && g_unichar_isalpha(shifted) ? shifted : g_unichar_toupper(plain);
+
+  //the digits of a French keyboard are typed with Shift, and so are the Latin letters of a Hebrew one
+  return waytator_char_is_latin_alnum(shifted) ? shifted : 0;
+}
+
+//a Greek keyboard has its question mark, which is a semicolon, where others have the Q, and nothing else tells it is Greek
+//but the raised dot on the same key
+static gboolean
+waytator_key_table_is_greek_q(const WaytatorKeyTable *table,
+                              int                     layout)
+{
+  return waytator_key_table_get(table, layout, 0) == GDK_KEY_semicolon
+      && waytator_key_table_get(table, layout, 1) == GDK_KEY_colon
+      && waytator_key_table_get(table, layout, 2) == GDK_KEY_periodcentered;
+}
+
+//what is printed on a key that types something, 0 when the table doesn't have it
+static gunichar
+waytator_key_table_get_cap(const WaytatorKeyTable *table,
+                           int                     layout,
+                           int                     n_layouts)
+{
+  const gunichar plain = waytator_key_table_get_char(table, layout, 0);
+  const gunichar alnum = waytator_key_table_get_alnum(table, layout);
+
+  if (alnum != 0)
+    return alnum;
+
+  if (waytator_char_is_foreign(plain) || waytator_key_table_is_greek_q(table, layout)) {
+    for (int other = 0; other < n_layouts; other++) {
+      const gunichar c = waytator_key_table_get_alnum(table, other);
+
+      if (c != 0)
+        return c;
+    }
+
+    //a Russian Ж is where a Latin layout has no letter either
+    for (int other = 0; other < n_layouts; other++) {
+      const gunichar c = waytator_key_table_get_char(table, other, 0);
+
+      if (c != 0 && !waytator_char_is_foreign(c))
+        return c;
+    }
+  }
+
+  return g_unichar_toupper(plain);
+}
+
+//a key without a name of ours, "XF86Calculator" or "F5"
+static char *
+waytator_keyval_spell(guint keyval)
+{
+  const char *name = gdk_keyval_name(keyval);
+  g_auto(GStrv) words = NULL;
+  g_autofree char *word = NULL;
+
+  if (keyval == 0 || keyval == GDK_KEY_VoidSymbol || name == NULL)
+    return NULL;
+
+  if (g_str_has_prefix(name, "XF86"))
+    name += strlen("XF86");
+  words = g_strsplit(name, "_", -1);
+  word = g_strjoinv(NULL, words);
+  return waytator_key_spell(word);
+}
+
+static char *
+waytator_char_spell(gunichar c)
+{
+  char text[7] = "";
+
+  if (c == '+')
+    return g_strdup("Plus");
+
+  g_unichar_to_utf8(c, text);
+  return waytator_key_spell(text);
+}
+
+//with_shift is left alone unless Shift was only there to type the character
+static char *
+waytator_press_get_name(guint                   keyval,
+                        const WaytatorKeyTable *table,
+                        int                     layout,
+                        gboolean               *with_shift)
+{
+  const char *name;
+  int n_layouts = 0;
+  guint plain;
+  gunichar c = waytator_keyval_get_char(keyval);
+  gunichar cap;
+
+  for (int i = 0; i < table->n_entries; i++)
+    n_layouts = MAX(n_layouts, table->keys[i].group + 1);
+  //a key can be the same on every layout and is in the table once then
+  layout = n_layouts > 0 ? MAX(layout, 0) % n_layouts : 0;
+  plain = waytator_key_table_get(table, layout, 0);
+
+  //the keypad is what Num Lock makes of it, whichever of the two that is
+  if (waytator_keyval_is_keypad(keyval)) {
+    name = waytator_keyval_get_name(keyval);
+    if (name != NULL)
+      return g_strdup(name);
+    return c != 0 ? waytator_char_spell(c) : waytator_keyval_spell(keyval);
+  }
+
+  //without the modifiers, Alt and Print Screen is one of its own otherwise, and so is Ctrl and Pause
+  name = waytator_keyval_get_name(plain);
+  if (name != NULL)
+    return g_strdup(name);
+  if (plain != 0 && waytator_keyval_get_char(plain) == 0 && !waytator_keyval_is_modifier(plain))
+    return waytator_keyval_spell(plain);
+
+  name = waytator_keyval_get_name(keyval);
+  if (name != NULL)
+    return g_strdup(name);
+  if (c == 0)
+    return waytator_keyval_spell(keyval);
+
+  //typed with AltGr, which isn't among the modifiers, so the character is all there is to go by
+  if (keyval != plain && keyval != waytator_key_table_get(table, layout, 1)) {
+    for (int level = 2; level < 8; level++) {
+      if (waytator_key_table_get(table, layout, level) == keyval) {
+        *with_shift = FALSE;
+        return waytator_char_spell(c);
+      }
+    }
+  }
+
+  cap = waytator_key_table_get_cap(table, layout, n_layouts);
+  return waytator_char_spell(cap != 0 ? cap : g_unichar_toupper(c));
 }
 
 char *
@@ -41,12 +530,33 @@ waytator_keys_from_press(guint               keyval,
                          const guint        *keyvals,
                          int                 n_entries)
 {
-  (void) keyval;
-  (void) state;
-  (void) layout;
-  (void) keys;
-  (void) keyvals;
-  (void) n_entries;
+  const WaytatorKeyTable table = { keys, keyvals, keys != NULL && keyvals != NULL ? n_entries : 0 };
+  gboolean with_shift = (state & GDK_SHIFT_MASK) != 0;
+  g_autofree char *name = NULL;
+  GString *text;
 
-  return NULL;
+  if (waytator_keyval_is_modifier(keyval))
+    return NULL;
+
+  name = waytator_press_get_name(keyval, &table, layout, &with_shift);
+  if (name == NULL)
+    return NULL;
+
+  text = g_string_new(NULL);
+  if (state & GDK_SUPER_MASK)
+    g_string_append(text, "Super+");
+  if (state & GDK_CONTROL_MASK)
+    g_string_append(text, "Ctrl+");
+  if (state & GDK_ALT_MASK)
+    g_string_append(text, "Alt+");
+  //most layouts have these two on the keys of Alt and Super as well, and set both
+  if ((state & GDK_META_MASK) && !(state & (GDK_ALT_MASK | GDK_SUPER_MASK)))
+    g_string_append(text, "Meta+");
+  if ((state & GDK_HYPER_MASK) && !(state & GDK_SUPER_MASK))
+    g_string_append(text, "Hyper+");
+  if (with_shift)
+    g_string_append(text, "Shift+");
+  g_string_append(text, name);
+
+  return g_string_free_and_steal(text);
 }
