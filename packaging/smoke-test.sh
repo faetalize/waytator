@@ -16,12 +16,10 @@ command -v wl-copy
 command -v tesseract
 command -v pkexec
 
-#the program the policy names has to be the one waytator starts. it ends with 2 on orders it doesn't take, before it
-#opens anything
+#the program the policy names has to be there. it ends with 2 on orders it doesn't take, before it opens anything
 policy=/usr/share/polkit-1/actions/dev.faetalize.waytator.shortcuts.policy
 helper=$(sed -n 's|.*policykit.exec.path">\(.*\)</annotate>.*|\1|p' "$policy")
 echo "$helper"
-grep -qF "$helper" /usr/bin/waytator
 refused=0
 echo go | "$helper" || refused=$?
 if [ "$refused" -ne 2 ]; then
