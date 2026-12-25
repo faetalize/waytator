@@ -24,6 +24,6 @@ extern gint32 test_clock;
 
 //connects to broadwayd, once however often it is called
 void test_wire_open(void);
-//one message: its first byte from above, a serial, the time, and what that message has after those
+//one message: its first byte from above, a serial that is filled in, the time, and what that message has after those
 void test_wire_send(const gint32 *values,
                     guint         n_values);

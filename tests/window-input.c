@@ -12,11 +12,14 @@
 static GSocketConnection *test_wire;
 //what came over it and isn't a whole message yet
 static GByteArray *test_wire_rest;
+//the serial of the last thing broadwayd sent, as far as it is known here
+static guint32 test_wire_serial;
 
 gint32 test_surface;
 gint32 test_clock = 1000;
 
-//one message, masked the way a browser has to
+//one message, masked the way a browser has to and with the last serial it was sent, which GTK 4.18 needs to know that the
+//grab of a popover that is gone is over. it takes the next press otherwise
 void
 test_wire_send(const gint32 *values,
                guint         n_values)
@@ -26,7 +29,7 @@ test_wire_send(const gint32 *values,
 
   g_assert_cmpuint(n_values * 4, <, 120);
   for (guint i = 0; i < n_values; i++) {
-    const guint32 value = GUINT32_TO_BE((guint32) values[i]);
+    const guint32 value = GUINT32_TO_BE(i == 1 ? test_wire_serial : (guint32) values[i]);
 
     memcpy(frame + 6 + i * 4, &value, 4);
   }
@@ -42,13 +45,24 @@ test_wire_message(const guint8 *data,
                   gsize         length)
 {
   const guint8 *op = data + length - TEST_WIRE_ROUNDTRIP_LENGTH;
+  guint32 serial;
   guint32 tag;
+  gint32 surface;
 
   if (length < TEST_WIRE_ROUNDTRIP_LENGTH || op[0] != TEST_WIRE_OP_ROUNDTRIP)
     return;
 
+  //a message without the question can have the same byte there, like the number of a surface that is going. what would be
+  //the serial is no small step on from the last one then, and 0 is the root's number and no window's
+  memcpy(&serial, op + 1, 4);
+  serial = GUINT32_FROM_LE(serial);
+  surface = op[5] | op[6] << 8;
+  if (surface == 0 || serial <= test_wire_serial || serial - test_wire_serial > 0xffff)
+    return;
+
+  test_wire_serial = serial;
+  test_surface = surface;
   memcpy(&tag, op + 7, 4);
-  test_surface = op[5] | op[6] << 8;
   test_wire_send((const gint32[]) { TEST_WIRE_ROUNDTRIP, 0, 0, test_surface, (gint32) GUINT32_FROM_LE(tag) }, 5);
 }
 
