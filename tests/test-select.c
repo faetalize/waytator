@@ -577,6 +577,110 @@ test_text_limits_go_by_the_video(void)
   waytator_stroke_free(original);
 }
 
+//on a video a blur stays an object of its own, so it moves and resizes like a rectangle. it doesn't turn, and its width is
+//how strong it is rather than an outline
+static void
+test_blur_moves_and_resizes(void)
+{
+  WaytatorStroke *blur = waytator_test_shape(WAYTATOR_TOOL_BLUR, 100.0, 50.0, 20.0, 10.0, 0.0);
+  WaytatorStroke *original;
+  WaytatorSelectBox box;
+  GPtrArray *strokes = g_ptr_array_new();
+  double x;
+  double y;
+
+  blur->width = 40.0;
+  original = waytator_stroke_copy(blur);
+
+  //the image editor merges it into the image, there is nothing to pick there
+  g_ptr_array_add(strokes, blur);
+  g_assert_false(waytator_select_can_select(blur));
+  g_assert_cmpint(waytator_select_pick(strokes, 60.0, 30.0, 2.0), ==, -1);
+
+  g_assert_true(waytator_select_has_handle(blur, WAYTATOR_HANDLE_MOVE));
+  g_assert_true(waytator_select_has_handle(blur, WAYTATOR_HANDLE_TOP_LEFT));
+  g_assert_false(waytator_select_has_handle(blur, WAYTATOR_HANDLE_ROTATE));
+  g_assert_false(waytator_select_has_handle(blur, WAYTATOR_HANDLE_START));
+
+  g_assert_true(waytator_select_get_frame(blur, &metrics, &box));
+  g_assert_cmpfloat_with_epsilon(box.half_width, 40.0 + metrics.padding, EPSILON);
+  g_assert_cmpfloat_with_epsilon(box.half_height, 20.0 + metrics.padding, EPSILON);
+
+  g_assert_cmpint(waytator_select_hit(blur, &metrics, 60.0, 30.0), ==, WAYTATOR_HANDLE_MOVE);
+  g_assert_cmpint(waytator_select_hit(blur, &metrics, 104.0, 54.0), ==, WAYTATOR_HANDLE_BOTTOM_RIGHT);
+  g_assert_cmpint(waytator_select_hit(blur, &metrics, 60.0, 70.0), ==, WAYTATOR_HANDLE_NONE);
+  //where another shape has its knob
+  g_assert_cmpint(waytator_select_hit(blur, &metrics, 60.0, 10.0 - metrics.padding - metrics.knob_distance),
+                  ==,
+                  WAYTATOR_HANDLE_NONE);
+
+  waytator_select_drag(blur, original, WAYTATOR_HANDLE_BOTTOM_RIGHT, 104.0, 54.0, 124.0, 64.0, FALSE, 1.0);
+  waytator_test_corner(blur, -1.0, -1.0, &x, &y);
+  g_assert_cmpfloat_with_epsilon(x, 20.0, EPSILON);
+  g_assert_cmpfloat_with_epsilon(y, 10.0, EPSILON);
+  waytator_test_corner(blur, 1.0, 1.0, &x, &y);
+  g_assert_cmpfloat_with_epsilon(x, 120.0, EPSILON);
+  g_assert_cmpfloat_with_epsilon(y, 60.0, EPSILON);
+  g_assert_cmpfloat(blur->width, ==, 40.0);
+
+  waytator_select_drag(blur, original, WAYTATOR_HANDLE_ROTATE, 60.0, 0.0, 90.0, 30.0, FALSE, 1.0);
+  g_assert_cmpfloat(blur->rotation, ==, 0.0);
+
+  g_ptr_array_unref(strokes);
+  waytator_stroke_free(original);
+  waytator_stroke_free(blur);
+}
+
+//key caps take a size like a text does, and the corner across stays put however they are turned
+static void
+test_keys_corner_scales_size(void)
+{
+  WaytatorStroke *keys = waytator_test_text("Ctrl+Shift+P", 300.0, 200.0);
+  WaytatorStroke *original;
+  WaytatorSelectBox before;
+  double grab_x;
+  double grab_y;
+  double fixed_x;
+  double fixed_y;
+  double x;
+  double y;
+
+  keys->tool = WAYTATOR_TOOL_KEYS;
+  keys->rotation = 0.5;
+  original = waytator_stroke_copy(keys);
+  if (!waytator_test_text_has_ink(keys)) {
+    waytator_stroke_free(original);
+    waytator_stroke_free(keys);
+    return;
+  }
+
+  g_assert_true(waytator_select_has_handle(keys, WAYTATOR_HANDLE_BOTTOM_RIGHT));
+  g_assert_true(waytator_select_has_handle(keys, WAYTATOR_HANDLE_ROTATE));
+  g_assert_true(waytator_select_get_box(keys, 0.0, &before));
+  g_assert_cmpfloat_with_epsilon(before.center_x, 300.0, EPSILON);
+  g_assert_cmpfloat_with_epsilon(before.center_y, 200.0, EPSILON);
+
+  //half as far again from the corner across
+  waytator_test_corner(keys, 1.0, 1.0, &grab_x, &grab_y);
+  waytator_test_corner(keys, -1.0, -1.0, &fixed_x, &fixed_y);
+  waytator_select_drag(keys,
+                       original,
+                       WAYTATOR_HANDLE_BOTTOM_RIGHT,
+                       grab_x,
+                       grab_y,
+                       grab_x + (grab_x - fixed_x) / 2.0,
+                       grab_y + (grab_y - fixed_y) / 2.0,
+                       FALSE,
+                       1.0);
+  g_assert_cmpfloat_with_epsilon(keys->width, 36.0, 1e-3);
+  waytator_test_corner(keys, -1.0, -1.0, &x, &y);
+  g_assert_cmpfloat_with_epsilon(x, fixed_x, 1e-3);
+  g_assert_cmpfloat_with_epsilon(y, fixed_y, 1e-3);
+
+  waytator_stroke_free(original);
+  waytator_stroke_free(keys);
+}
+
 static void
 test_actions_stay_in_view(void)
 {
@@ -632,6 +736,8 @@ main(int argc, char **argv)
   g_test_add_func("/select/text-turns-about-its-box", test_text_turns_about_its_box);
   g_test_add_func("/select/text-corner-scales-size", test_text_corner_scales_size);
   g_test_add_func("/select/text-limits-go-by-the-video", test_text_limits_go_by_the_video);
+  g_test_add_func("/select/blur-moves-and-resizes", test_blur_moves_and_resizes);
+  g_test_add_func("/select/keys-corner-scales-size", test_keys_corner_scales_size);
   g_test_add_func("/select/actions-stay-in-view", test_actions_stay_in_view);
 
   return g_test_run();
