@@ -76,10 +76,11 @@ waytator_test_brightness(guint32 pixel)
 static gboolean
 waytator_test_has_font(void)
 {
-  g_autoptr(PangoContext) context = pango_font_map_create_context(pango_cairo_font_map_get_default());
+  PangoContext *context = pango_font_map_create_context(pango_cairo_font_map_get_default());
   g_autoptr(PangoLayout) layout = pango_layout_new(context);
   PangoRectangle ink;
 
+  g_object_unref(context);
   pango_layout_set_text(layout, "CtrlShif", -1);
   pango_layout_get_extents(layout, &ink, NULL);
   if (pango_layout_get_unknown_glyphs_count(layout) == 0 && ink.width > 0)

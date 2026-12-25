@@ -239,7 +239,8 @@ waytator_keycap_row_init(WaytatorKeycapRow    *row,
 {
   g_autofree char *label = NULL;
   g_autoptr(GArray) keys = waytator_keys_parse_with_label(stroke->text, &label);
-  g_autoptr(PangoContext) context = NULL;
+  //the Pango of Debian 13 has no g_autoptr for it
+  PangoContext *context;
   g_autoptr(PangoLayout) capital = NULL;
   PangoRectangle ink;
 
@@ -267,6 +268,7 @@ waytator_keycap_row_init(WaytatorKeycapRow    *row,
 
   if (label != NULL)
     waytator_keycap_row_add_label(row, context, label);
+  g_object_unref(context);
 
   for (guint i = 0; i < row->caps->len; i++)
     g_array_index(row->caps, WaytatorKeycap, i).x -= row->width / 2.0;
