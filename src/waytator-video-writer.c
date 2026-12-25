@@ -219,6 +219,36 @@ waytator_video_writer_listen_released(GtkEventControllerKey *controller,
     waytator_video_writer_caught(self);
 }
 
+//the keyboard went to another window, by a key the compositor keeps for itself. whatever was down comes up over there, and
+//waiting for it here would go on taking every key
+static void
+waytator_video_writer_keyboard_left(GtkEventControllerFocus *controller,
+                                    gpointer                 user_data)
+{
+  WaytatorVideoWriter *self = user_data;
+
+  (void) controller;
+
+  if (!self->listening)
+    return;
+
+  g_array_set_size(self->held, 0);
+  if (self->caught == NULL)
+    waytator_video_writer_show_modifiers(self, 0);
+}
+
+static void
+waytator_video_writer_keyboard_came(GtkEventControllerFocus *controller,
+                                    gpointer                 user_data)
+{
+  WaytatorVideoWriter *self = user_data;
+
+  (void) controller;
+
+  if (self->listening && self->caught != NULL && self->held->len == 0)
+    waytator_video_writer_caught(self);
+}
+
 //after the entry had its turn, whose input method may have an Escape of its own
 static gboolean
 waytator_video_writer_key_pressed(GtkEventControllerKey *controller,
@@ -328,6 +358,7 @@ waytator_video_writer_build(WaytatorVideoWriter *self)
   GtkEventController *listen = gtk_event_controller_key_new();
   GtkEventController *keys = gtk_event_controller_key_new();
   GtkEventController *focus = gtk_event_controller_focus_new();
+  GtkEventController *keyboard = gtk_event_controller_focus_new();
 
   self->popover = gtk_popover_new();
   gtk_popover_set_has_arrow(GTK_POPOVER(self->popover), FALSE);
@@ -356,6 +387,9 @@ waytator_video_writer_build(WaytatorVideoWriter *self)
   gtk_widget_add_controller(self->popover, listen);
   g_signal_connect(keys, "key-pressed", G_CALLBACK(waytator_video_writer_key_pressed), self);
   gtk_widget_add_controller(self->popover, keys);
+  g_signal_connect(keyboard, "leave", G_CALLBACK(waytator_video_writer_keyboard_left), self);
+  g_signal_connect(keyboard, "enter", G_CALLBACK(waytator_video_writer_keyboard_came), self);
+  gtk_widget_add_controller(self->content, keyboard);
   g_signal_connect(focus, "enter", G_CALLBACK(waytator_video_writer_entry_focused), self);
   gtk_widget_add_controller(GTK_WIDGET(self->entry), focus);
   g_signal_connect(self->entry, "changed", G_CALLBACK(waytator_video_writer_changed), self);
@@ -441,6 +475,8 @@ waytator_video_writer_new(WaytatorVideoAnnotate *annotate,
 void
 waytator_video_writer_free(WaytatorVideoWriter *self)
 {
+  //the popover gives up the keyboard as it goes
+  self->listening = FALSE;
   g_signal_handlers_disconnect_by_data(self->annotate, self);
   if (self->popover != NULL) {
     g_signal_handlers_disconnect_by_data(self->popover, self);

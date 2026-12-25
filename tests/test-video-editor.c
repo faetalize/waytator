@@ -1059,6 +1059,46 @@ test_records_again_and_again(void)
   g_assert_cmpstr(test_stroke(test, 0)->text, ==, "C");
 }
 
+//a compositor can take the keyboard while a key is down, and that it came up is never heard. it listens on as if it had
+static void
+test_a_lost_key_is_let_go(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkWidget *entry;
+  GtkWidget *popover;
+
+  test_press_key(test, GDK_KEY_y, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  entry = test_find_entry(test);
+  popover = gtk_widget_get_ancestor(entry, GTK_TYPE_POPOVER);
+
+  for (int whole = 0; whole < 2; whole++) {
+    GtkWidget *other = gtk_window_new();
+
+    test_listen_key(popover, "key-pressed", GDK_KEY_Alt_L, 0);
+    if (whole)
+      test_listen_key(popover, "key-pressed", GDK_KEY_x, GDK_ALT_MASK);
+    g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, whole ? "Alt+X" : "Alt+");
+    gtk_window_present(GTK_WINDOW(other));
+    test_wait(!gtk_window_is_active(GTK_WINDOW(test->window)));
+    g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, whole ? "Alt+X" : "");
+    gtk_window_destroy(GTK_WINDOW(other));
+    gtk_window_present(GTK_WINDOW(test->window));
+    test_wait(gtk_window_is_active(GTK_WINDOW(test->window)));
+
+    if (!whole) {
+      g_assert_true(test_is_listening(entry));
+      test_listen_key(popover, "key-pressed", GDK_KEY_p, 0);
+      test_listen_key(popover, "key-released", GDK_KEY_p, 0);
+    }
+    g_assert_false(test_is_listening(entry));
+    g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, whole ? "Alt+X" : "P");
+    if (!whole)
+      test_click(gtk_widget_get_next_sibling(entry));
+  }
+}
+
 //--- shortcuts
 
 static void
@@ -1322,6 +1362,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/writes-a-text", test_writes_a_text);
   g_test_add_func("/video-editor/records-a-shortcut", test_records_a_shortcut);
   g_test_add_func("/video-editor/records-again-and-again", test_records_again_and_again);
+  g_test_add_func("/video-editor/a-lost-key-is-let-go", test_a_lost_key_is_let_go);
   g_test_add_func("/video-editor/badges-go-by-the-video", test_badges_go_by_the_video);
   g_test_add_func("/video-editor/preferences-say-where-keys-work", test_preferences_say_where_keys_work);
   g_test_add_func("/video-editor/an-image-gets-its-tools-back", test_an_image_gets_its_tools_back);
