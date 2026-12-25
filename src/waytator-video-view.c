@@ -45,6 +45,9 @@ struct _WaytatorVideoView {
   GtkGesture *crop_gesture;
   WaytatorVideoGrab grab;
   WaytatorVideoBox grab_box;
+  //where the drag started, on the view and on the turned picture
+  double press_x;
+  double press_y;
   double grab_x;
   double grab_y;
 };
@@ -507,6 +510,8 @@ waytator_video_view_crop_begin(GtkGestureDrag *gesture,
 
   gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
   self->grab = waytator_video_view_hit(self, x, y);
+  self->press_x = x;
+  self->press_y = y;
   self->grab_box = waytator_video_view_crop_box(self);
   waytator_video_view_turned_point(self, x, y, &self->grab_x, &self->grab_y);
   waytator_video_edit_begin_group(self->edit);
@@ -521,8 +526,6 @@ waytator_video_view_crop_update(GtkGestureDrag *gesture,
   WaytatorVideoView *self = WAYTATOR_VIDEO_VIEW(user_data);
   WaytatorVideoBox box = self->grab_box;
   WaytatorVideoCrop crop;
-  double start_x;
-  double start_y;
   double x;
   double y;
   double width;
@@ -532,11 +535,12 @@ waytator_video_view_crop_update(GtkGestureDrag *gesture,
   double x2;
   double y2;
 
+  (void) gesture;
+
   if (self->grab == WAYTATOR_VIDEO_GRAB_NONE)
     return;
 
-  gtk_gesture_drag_get_start_point(gesture, &start_x, &start_y);
-  waytator_video_view_turned_point(self, start_x + offset_x, start_y + offset_y, &x, &y);
+  waytator_video_view_turned_point(self, self->press_x + offset_x, self->press_y + offset_y, &x, &y);
   waytator_video_view_get_turned_size(self, &width, &height);
 
   if (self->grab == WAYTATOR_VIDEO_GRAB_NEW) {
@@ -578,23 +582,28 @@ waytator_video_view_crop_update(GtkGestureDrag *gesture,
   waytator_video_edit_set_crop(self->edit, &crop);
 }
 
+//lets go of the crop, for whatever way the drag ends. the gesture can go on after this and finds nothing held
+static void
+waytator_video_view_release_crop(WaytatorVideoView *self)
+{
+  if (self->grab == WAYTATOR_VIDEO_GRAB_NONE)
+    return;
+
+  self->grab = WAYTATOR_VIDEO_GRAB_NONE;
+  waytator_video_edit_end_group(self->edit);
+}
+
 static void
 waytator_video_view_crop_end(GtkGestureDrag *gesture,
                              double          offset_x,
                              double          offset_y,
                              gpointer        user_data)
 {
-  WaytatorVideoView *self = WAYTATOR_VIDEO_VIEW(user_data);
-
   (void) gesture;
   (void) offset_x;
   (void) offset_y;
 
-  if (self->grab == WAYTATOR_VIDEO_GRAB_NONE)
-    return;
-
-  self->grab = WAYTATOR_VIDEO_GRAB_NONE;
-  waytator_video_edit_end_group(self->edit);
+  waytator_video_view_release_crop(WAYTATOR_VIDEO_VIEW(user_data));
 }
 
 static void
@@ -614,6 +623,8 @@ waytator_video_view_set_edit(WaytatorVideoView *self,
 {
   g_return_if_fail(WAYTATOR_IS_VIDEO_VIEW(self));
 
+  //the gesture goes on until the pointer lets go, and by then this edit is gone or another one has taken its place
+  waytator_video_view_release_crop(self);
   if (self->edit != NULL) {
     g_clear_signal_handler(&self->edit_changed_id, self->edit);
     g_clear_object(&self->edit);
@@ -677,8 +688,11 @@ waytator_video_view_set_cropping(WaytatorVideoView *self,
     return;
 
   self->cropping = cropping;
-  if (!cropping)
+  if (!cropping) {
+    //a key can end cropping with the button still down
+    waytator_video_view_release_crop(self);
     gtk_widget_set_cursor(GTK_WIDGET(self), NULL);
+  }
   gtk_widget_queue_draw(GTK_WIDGET(self));
 }
 

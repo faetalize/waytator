@@ -16,14 +16,11 @@ typedef struct {
   GdkTexture *frame;
 } TestView;
 
-//ten seconds at 10 frames a second, shown in a window
-static TestView
-test_view_new(void)
+//ten seconds at 10 frames a second
+static WaytatorVideoFrames *
+test_frames_new(void)
 {
-  g_autoptr(WaytatorVideoFrames) frames = waytator_video_frames_new(100);
-  g_autoptr(GBytes) pixels = NULL;
-  guint32 *data = g_new(guint32, TEST_WIDTH * TEST_HEIGHT);
-  TestView test;
+  WaytatorVideoFrames *frames = waytator_video_frames_new(100);
 
   for (guint i = 0; i < 100; i++) {
     frames->pts[i] = i * WAYTATOR_VIDEO_SECOND / 10;
@@ -32,6 +29,17 @@ test_view_new(void)
   frames->duration = 10 * WAYTATOR_VIDEO_SECOND;
   frames->rate_num = 10;
   frames->rate_den = 1;
+  return frames;
+}
+
+//such a video, shown in a window
+static TestView
+test_view_new(void)
+{
+  g_autoptr(WaytatorVideoFrames) frames = test_frames_new();
+  g_autoptr(GBytes) pixels = NULL;
+  guint32 *data = g_new(guint32, TEST_WIDTH * TEST_HEIGHT);
+  TestView test;
 
   for (int i = 0; i < TEST_WIDTH * TEST_HEIGHT; i++)
     data[i] = i % TEST_WIDTH < TEST_WIDTH / 2 ? TEST_RED : TEST_BLUE;
@@ -180,6 +188,72 @@ test_annotating_leaves_room(void)
   g_assert_false(waytator_video_view_get_place(test.view, &place));
 }
 
+//the gesture that drags the crop, to have it go through a drag without a pointer
+static GtkGesture *
+test_crop_gesture(TestView *test)
+{
+  g_autoptr(GListModel) controllers = gtk_widget_observe_controllers(GTK_WIDGET(test->view));
+
+  for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+    g_autoptr(GtkEventController) controller = g_list_model_get_item(controllers, i);
+
+    if (GTK_IS_GESTURE_DRAG(controller))
+      return GTK_GESTURE(controller);
+  }
+  g_assert_not_reached();
+}
+
+//a drag from the corner of the view, clear of the picture, to its middle, which makes a new crop
+static void
+test_crop_drag_begin(TestView *test)
+{
+  g_signal_emit_by_name(test_crop_gesture(test), "drag-begin", 2.0, 2.0);
+}
+
+static void
+test_crop_drag_move_and_end(TestView *test)
+{
+  const double x = gtk_widget_get_width(GTK_WIDGET(test->view)) / 2.0 - 2.0;
+  const double y = gtk_widget_get_height(GTK_WIDGET(test->view)) / 2.0 - 2.0;
+
+  g_signal_emit_by_name(test_crop_gesture(test), "drag-update", x, y);
+  g_signal_emit_by_name(test_crop_gesture(test), "drag-end", x, y);
+}
+
+//the video can close while the crop is held: replacing the original opens it again once the export is done, whether or
+//not the button is still down. the drag is over with the video then, and doesn't go on in the next one
+static void
+test_crop_drag_ends_with_the_video(void)
+{
+  g_auto(TestView) test = test_view_new();
+  g_autoptr(WaytatorVideoFrames) frames = test_frames_new();
+  g_autoptr(WaytatorVideoEdit) next = waytator_video_edit_new(frames, TEST_WIDTH, TEST_HEIGHT, FALSE);
+
+  waytator_video_view_set_cropping(test.view, TRUE);
+  test_crop_drag_begin(&test);
+  waytator_video_view_set_edit(test.view, NULL);
+  test_crop_drag_move_and_end(&test);
+  g_assert_false(waytator_video_edit_can_undo(test.edit));
+
+  waytator_video_view_set_edit(test.view, test.edit);
+  test_crop_drag_begin(&test);
+  waytator_video_view_set_edit(test.view, next);
+  test_crop_drag_move_and_end(&test);
+  g_assert_false(waytator_video_edit_can_undo(next));
+
+  //with nothing in the way it crops, as one step
+  test_crop_drag_begin(&test);
+  test_crop_drag_move_and_end(&test);
+  g_assert_true(waytator_video_edit_undo(next));
+  g_assert_false(waytator_video_edit_can_undo(next));
+
+  //a key can turn cropping off with the button still down
+  test_crop_drag_begin(&test);
+  waytator_video_view_set_cropping(test.view, FALSE);
+  test_crop_drag_move_and_end(&test);
+  g_assert_false(waytator_video_edit_can_undo(next));
+}
+
 static void
 test_add_all(void)
 {
@@ -187,6 +261,7 @@ test_add_all(void)
   g_test_add_func("/video-view/frame-of-a-segment-that-is-gone", test_frame_of_a_segment_that_is_gone);
   g_test_add_func("/video-view/position-is-a-step", test_position_is_a_step);
   g_test_add_func("/video-view/annotating-leaves-room", test_annotating_leaves_room);
+  g_test_add_func("/video-view/crop-drag-ends-with-the-video", test_crop_drag_ends_with_the_video);
 }
 
 int
