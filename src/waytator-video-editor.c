@@ -9,6 +9,7 @@
 #include <gio/gunixoutputstream.h>
 
 #include "waytator-annotate.h"
+#include "waytator-recorded-objects.h"
 #include "waytator-video-audio.h"
 #include "waytator-video-cache.h"
 #include "waytator-video-copy.h"
@@ -1995,12 +1996,17 @@ waytator_video_editor_take_source(WaytatorVideoEditor *self,
                                   WaytatorVideoSource *source)
 {
   g_autoptr(WaytatorVideoState) state = NULL;
+  g_autoptr(GArray) recorded = waytator_recorded_objects_new(waytator_video_source_get_recorded_keys(source),
+                                                             waytator_video_source_get_frames(source),
+                                                             waytator_video_source_get_width(source),
+                                                             waytator_video_source_get_height(source));
 
   self->source = source;
-  self->edit = waytator_video_edit_new(waytator_video_source_get_frames(source),
-                                       waytator_video_source_get_width(source),
-                                       waytator_video_source_get_height(source),
-                                       waytator_video_source_has_audio(source));
+  self->edit = waytator_video_edit_new_with_objects(waytator_video_source_get_frames(source),
+                                                    waytator_video_source_get_width(source),
+                                                    waytator_video_source_get_height(source),
+                                                    waytator_video_source_has_audio(source),
+                                                    recorded);
   state = waytator_video_edit_get_state(self->edit);
   g_signal_connect(self->edit, "changed", G_CALLBACK(waytator_video_editor_edit_changed), self);
 

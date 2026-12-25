@@ -724,19 +724,6 @@ waytator_video_edit_new(WaytatorVideoFrames *frames,
   return self;
 }
 
-//leaves the objects out so far
-WaytatorVideoEdit *
-waytator_video_edit_new_with_objects(WaytatorVideoFrames *frames,
-                                     int                  width,
-                                     int                  height,
-                                     gboolean             has_audio,
-                                     const GArray        *objects)
-{
-  (void) objects;
-
-  return waytator_video_edit_new(frames, width, height, has_audio);
-}
-
 WaytatorVideoState *
 waytator_video_edit_get_state(WaytatorVideoEdit *self)
 {
@@ -1765,6 +1752,49 @@ waytator_video_state_keep_step(const WaytatorVideoState *state,
   }
 }
 
+static void
+waytator_video_state_place_ends(const WaytatorVideoState *state,
+                                const GArray             *edges,
+                                gint64                   *start,
+                                gint64                   *end)
+{
+  *start = waytator_video_state_place_end(state, edges, -1, *start);
+  *end = waytator_video_state_place_end(state, edges, -1, *end);
+  waytator_video_state_keep_step(state, edges, FALSE, start, end);
+}
+
+WaytatorVideoEdit *
+waytator_video_edit_new_with_objects(WaytatorVideoFrames *frames,
+                                     int                  width,
+                                     int                  height,
+                                     gboolean             has_audio,
+                                     const GArray        *objects)
+{
+  WaytatorVideoEdit *self = waytator_video_edit_new(frames, width, height, has_audio);
+  g_autoptr(GArray) edges = NULL;
+  GArray *placed;
+
+  if (self == NULL || objects == NULL || objects->len == 0)
+    return self;
+
+  edges = waytator_video_state_get_edges(self->state, NULL, 0);
+  placed = waytator_video_objects_new();
+  for (guint i = 0; i < objects->len; i++) {
+    const WaytatorVideoPlacedObject *object = waytator_video_objects_get(objects, i);
+    gint64 start = object->start;
+    gint64 end = object->end;
+
+    waytator_video_state_place_ends(self->state, edges, &start, &end);
+    waytator_video_objects_add(placed, self->next_id++, start, end, object->object);
+    g_array_append_val(edges, start);
+    g_array_append_val(edges, end);
+  }
+
+  //nobody else has the first state yet, which is also the saved one
+  waytator_video_state_take_objects(self->state, placed);
+  return self;
+}
+
 guint
 waytator_video_edit_add_object(WaytatorVideoEdit   *self,
                                WaytatorVideoObject *object,
@@ -1778,9 +1808,7 @@ waytator_video_edit_add_object(WaytatorVideoEdit   *self,
   g_return_val_if_fail(object != NULL, 0);
 
   edges = waytator_video_state_get_edges(self->state, NULL, 0);
-  start = waytator_video_state_place_end(self->state, edges, -1, start);
-  end = waytator_video_state_place_end(self->state, edges, -1, end);
-  waytator_video_state_keep_step(self->state, edges, FALSE, &start, &end);
+  waytator_video_state_place_ends(self->state, edges, &start, &end);
 
   id = self->next_id++;
   objects = waytator_video_objects_copy(self->state->objects);

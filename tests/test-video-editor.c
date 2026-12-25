@@ -9,6 +9,7 @@
 #include <math.h>
 
 #include "waytator-last-tool.h"
+#include "waytator-recorded-keys.h"
 #include "waytator-stroke.h"
 #include "waytator-video-editor.h"
 #include "waytator-video-timeline.h"
@@ -36,6 +37,9 @@ typedef struct {
 //how far the times of the events are from the ones they are sent with
 static gboolean test_clock_known;
 static guint32 test_clock_off;
+
+//what the video says was pressed while it was recorded, NULL for one that wasn't
+static const char *test_recorded;
 
 //ten seconds of gray, a little lighter in every frame
 static char *
@@ -65,6 +69,8 @@ test_write_video(void)
   stream = avformat_new_stream(output, NULL);
   stream->time_base = encoder->time_base;
   g_assert_cmpint(avcodec_parameters_from_context(stream->codecpar, encoder), >=, 0);
+  if (test_recorded != NULL)
+    av_dict_set(&output->metadata, WAYTATOR_RECORDED_KEYS_TAG, test_recorded, 0);
   g_assert_cmpint(avio_open(&output->pb, path, AVIO_FLAG_WRITE), >=, 0);
   g_assert_cmpint(avformat_write_header(output, NULL), >=, 0);
   g_assert_cmpint(av_frame_get_buffer(frame, 0), >=, 0);
@@ -1368,6 +1374,34 @@ test_records_a_shortcut(void)
   g_assert_cmpuint(test_n_objects(test), ==, 1);
 }
 
+//pressing another shortcut changes the keys and leaves what is said about them
+static void
+test_records_again_with_a_label(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkEditable *entry;
+  GtkWidget *popover;
+
+  test_press_key(test, GDK_KEY_y, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  entry = GTK_EDITABLE(test_find_entry(test));
+  popover = gtk_widget_get_ancestor(GTK_WIDGET(entry), GTK_TYPE_POPOVER);
+  gtk_widget_grab_focus(GTK_WIDGET(entry));
+  gtk_editable_set_text(entry, "Super+T: Open: terminal");
+
+  test_click(gtk_widget_get_next_sibling(GTK_WIDGET(entry)));
+  g_assert_cmpstr(gtk_editable_get_text(entry), ==, "");
+  test_listen_key(popover, "key-pressed", GDK_KEY_Control_L, 0);
+  g_assert_cmpstr(gtk_editable_get_text(entry), ==, "Ctrl: Open: terminal");
+  test_listen_key(popover, "key-pressed", GDK_KEY_colon, GDK_CONTROL_MASK);
+  test_listen_key(popover, "key-released", GDK_KEY_colon, GDK_CONTROL_MASK);
+  test_listen_key(popover, "key-released", GDK_KEY_Control_L, GDK_CONTROL_MASK);
+  g_assert_cmpstr(gtk_editable_get_text(entry), ==, "Ctrl+:: Open: terminal");
+  g_signal_emit_by_name(entry, "activate");
+  g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Ctrl+:: Open: terminal");
+}
+
 //the button takes a click at any time, also while it listens already. one that wasn't sensitive then would miss the next
 //click of a pointer that rests on it: GTK gives a button that was no clicks until the pointer moves
 static void
@@ -1720,6 +1754,107 @@ test_no_annotating_while_saving(void)
   waytator_video_edit_set_locked(edit, FALSE);
 }
 
+//--- a recording with shortcuts
+
+static void
+test_exported(GObject      *source,
+              GAsyncResult *result,
+              gpointer      user_data)
+{
+  g_autoptr(GError) error = NULL;
+
+  g_assert_true(waytator_video_editor_export_finish(WAYTATOR_VIDEO_EDITOR(source), result, &error));
+  g_assert_no_error(error);
+  *(gboolean *) user_data = TRUE;
+}
+
+//the brightest it gets low in the picture, where the shortcuts are
+static int
+test_low_brightness(WaytatorVideoSource *source,
+                    gint64               time)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(WaytatorVideoDecoder) decoder = waytator_video_decoder_new(source, WAYTATOR_VIDEO_DECODER_MEMORY, &error);
+  g_autoptr(WaytatorVideoFrame) frame = NULL;
+  const AVFrame *picture;
+  int brightest = 0;
+
+  g_assert_no_error(error);
+  frame = waytator_video_decoder_get(decoder,
+                                     waytator_video_frames_find(waytator_video_source_get_frames(source), time),
+                                     NULL,
+                                     &error);
+  g_assert_no_error(error);
+  picture = waytator_video_frame_get_av_frame(frame);
+  for (int y = TEST_HEIGHT * 3 / 4; y < TEST_HEIGHT; y++) {
+    for (int x = 0; x < TEST_WIDTH; x++)
+      brightest = MAX(brightest, picture->data[0][y * picture->linesize[0] + x]);
+  }
+  return brightest;
+}
+
+//what was pressed is on the video when it opens, as if it had always been: nothing to undo and nothing to lose. but the file
+//itself doesn't show it, so a copy of it has to be made, which does and doesn't bring it along a second time
+static void
+test_recording_with_shortcuts(void)
+{
+  g_autoptr(TestEditor) test = NULL;
+  g_autoptr(GKeyFile) settings = g_key_file_new();
+  g_autoptr(GPtrArray) profiles = waytator_video_profiles_load(settings);
+  WaytatorVideoProfile *profile = g_ptr_array_index(profiles, 0);
+  g_autofree char *path = g_build_filename(g_getenv("XDG_RUNTIME_DIR"), "copy.mp4", NULL);
+  g_autoptr(GFile) file = g_file_new_for_path(path);
+  g_autoptr(GFile) made = NULL;
+  g_autoptr(GFile) again = NULL;
+  g_autoptr(GError) error = NULL;
+  g_autoptr(WaytatorVideoSource) copy = NULL;
+  gboolean exported = FALSE;
+
+  av_log_set_level(AV_LOG_ERROR);
+  test_recorded = "1\n2000000 Super+T: Open terminal\n6000000 Escape";
+  test = test_editor_new(NULL, 1120, 760);
+  test_recorded = NULL;
+
+  g_assert_cmpuint(test_n_objects(test), ==, 2);
+  g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Super+T: Open terminal");
+  g_assert_cmpint(test_stroke(test, 0)->tool, ==, WAYTATOR_TOOL_KEYS);
+  g_assert_cmpstr(test_stroke(test, 1)->text, ==, "Escape");
+  g_assert_false(waytator_video_edit_can_undo(waytator_video_editor_get_edit(test->editor)));
+  g_assert_false(waytator_video_editor_has_unsaved_changes(test->editor));
+  g_assert_false(waytator_window_video_close_request(test->window));
+
+  profile->encoder = WAYTATOR_VIDEO_ENCODER_SOFTWARE;
+  g_assert_false(waytator_video_editor_copy_is_current(test->editor));
+  made = waytator_video_editor_reuse_copy(test->editor, profile);
+  g_assert_null(made);
+  waytator_video_editor_export_copy_async(test->editor, profile, file, test_exported, &exported);
+  test_wait(exported);
+  again = waytator_video_editor_reuse_copy(test->editor, profile);
+  g_assert_nonnull(again);
+  g_assert_false(waytator_video_editor_has_unsaved_changes(test->editor));
+
+  copy = waytator_video_source_open(path, NULL, &error);
+  g_assert_no_error(error);
+  g_assert_cmpuint(waytator_video_source_get_recorded_keys(copy)->len, ==, 0);
+  //nothing of the footage is brighter than 160
+  g_assert_cmpint(test_low_brightness(copy, 1900000), <, 175);
+  g_assert_cmpint(test_low_brightness(copy, 2100000), >, 215);
+  g_assert_cmpint(test_low_brightness(copy, 5000000), <, 175);
+  g_assert_cmpint(test_low_brightness(copy, 6500000), >, 215);
+  g_unlink(path);
+
+  //they are objects like any other
+  test_press_key(test, GDK_KEY_v, 0);
+  test_press_key(test, GDK_KEY_a, GDK_CONTROL_MASK);
+  g_assert_cmpuint(test_n_selected(test), ==, 2);
+  test_press_key(test, GDK_KEY_Delete, 0);
+  g_assert_cmpuint(test_n_objects(test), ==, 0);
+  g_assert_true(waytator_video_editor_has_unsaved_changes(test->editor));
+  gtk_widget_activate_action(GTK_WIDGET(test->window), "win.undo", NULL);
+  g_assert_cmpuint(test_n_objects(test), ==, 2);
+  g_assert_false(waytator_video_editor_has_unsaved_changes(test->editor));
+}
+
 static void
 test_add_all(void)
 {
@@ -1742,10 +1877,12 @@ test_add_all(void)
   g_test_add_func("/video-editor/nudges", test_nudges);
   g_test_add_func("/video-editor/writes-a-text", test_writes_a_text);
   g_test_add_func("/video-editor/records-a-shortcut", test_records_a_shortcut);
+  g_test_add_func("/video-editor/records-again-with-a-label", test_records_again_with_a_label);
   g_test_add_func("/video-editor/records-again-and-again", test_records_again_and_again);
   g_test_add_func("/video-editor/a-lost-key-is-let-go", test_a_lost_key_is_let_go);
   g_test_add_func("/video-editor/fields-have-names", test_fields_have_names);
   g_test_add_func("/video-editor/badges-go-by-the-video", test_badges_go_by_the_video);
+  g_test_add_func("/video-editor/recording-with-shortcuts", test_recording_with_shortcuts);
   g_test_add_func("/video-editor/preferences-say-where-keys-work", test_preferences_say_where_keys_work);
   g_test_add_func("/video-editor/an-image-gets-its-tools-back", test_an_image_gets_its_tools_back);
   g_test_add_func("/video-editor/an-image-is-left-alone", test_an_image_is_left_alone);
