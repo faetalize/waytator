@@ -344,6 +344,16 @@ waytator_video_annotate_is_busy(WaytatorVideoAnnotate *self)
   return self->press == WAYTATOR_VIDEO_PRESS_DRAW || (self->press == WAYTATOR_VIDEO_PRESS_DRAG && self->moved);
 }
 
+//whether what is selected is marked, and has its buttons beside it. not what a pen or highlighter just drew while that is
+//still in hand: the next stroke of a word may start right on any of them, and would be taken for a press on a button
+static gboolean
+waytator_video_annotate_shows_selection(WaytatorVideoAnnotate *self)
+{
+  return self->active
+      && self->writing == NULL
+      && !(self->just_drawn && waytator_video_annotate_is_freehand(self->style.tool));
+}
+
 gboolean
 waytator_video_annotate_get_selection_area(WaytatorVideoAnnotate *self,
                                            WaytatorSelectArea    *area)
@@ -355,10 +365,9 @@ waytator_video_annotate_get_selection_area(WaytatorVideoAnnotate *self,
 
   g_return_val_if_fail(WAYTATOR_IS_VIDEO_ANNOTATE(self), FALSE);
 
-  if (!self->active
+  if (!waytator_video_annotate_shows_selection(self)
       || self->edit == NULL
       || self->selected->len == 0
-      || self->writing != NULL
       || waytator_video_annotate_is_busy(self)
       || !waytator_video_view_get_place(self->view, &place))
     return FALSE;
@@ -747,7 +756,7 @@ static void
 waytator_video_annotate_refresh(WaytatorVideoAnnotate *self)
 {
   g_autoptr(WaytatorVideoAnnotate) alive = g_object_ref(self);
-  const gboolean marks = self->active && self->writing == NULL && self->press != WAYTATOR_VIDEO_PRESS_DRAW;
+  const gboolean marks = waytator_video_annotate_shows_selection(self) && self->press != WAYTATOR_VIDEO_PRESS_DRAW;
   const gboolean busy = waytator_video_annotate_is_busy(self);
   WaytatorSelectArea area = { 0 };
   gboolean has_area;
@@ -1905,6 +1914,7 @@ waytator_video_annotate_set_style(WaytatorVideoAnnotate            *self,
         waytator_video_annotate_call_off_press(self);
       waytator_video_annotate_select(self, NULL, 0);
     }
+    waytator_video_annotate_refresh(self);
   }
   waytator_video_annotate_update_cursor(self);
 }
@@ -1989,9 +1999,10 @@ waytator_video_annotate_set_selected(WaytatorVideoAnnotate *self,
     if (self->press == WAYTATOR_VIDEO_PRESS_DRAG)
       waytator_video_annotate_call_off_press(self);
     waytator_video_annotate_select(self, (const guint *) known->data, known->len);
-  } else {
+  } else if (self->just_drawn) {
     //chosen by hand by now. when it only comes back from someone who was just told of it, whoever told sets this after
     self->just_drawn = FALSE;
+    waytator_video_annotate_refresh(self);
   }
 }
 

@@ -96,7 +96,8 @@ gboolean waytator_video_annotate_restyle(WaytatorVideoAnnotate            *self,
                                          const WaytatorVideoAnnotateStyle *values,
                                          WaytatorVideoAnnotateField        fields);
 //where the selection is on the view, handles included, for the buttons beside it, see waytator_select_place_actions.
-//FALSE when they shouldn't show: nothing selected is showing, or it is being dragged, drawn over or written
+//FALSE when they shouldn't show: nothing selected is showing, it is being dragged, drawn over or written, or a pen or
+//highlighter just drew it and the next stroke may start where they would be
 gboolean waytator_video_annotate_get_selection_area(WaytatorVideoAnnotate *self,
                                                     WaytatorSelectArea    *area);
 

@@ -1227,6 +1227,39 @@ test_just_drawn_is_let_go_of(void)
   test_assert_selected(test, 1, id);
 }
 
+//the next stroke of a word may start anywhere, so nothing is put around the one before it. Select does show what it has
+static void
+test_handwriting_stays_clear(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+  static const WaytatorTool tools[] = { WAYTATOR_TOOL_BRUSH, WAYTATOR_TOOL_MARKER };
+
+  for (guint i = 0; i < G_N_ELEMENTS(tools); i++) {
+    WaytatorSelectArea area;
+    g_autoptr(GBytes) drawn = NULL;
+    g_autoptr(GBytes) chosen = NULL;
+    g_autoptr(GBytes) alone = NULL;
+
+    test_set_tool(test, tools[i]);
+    test_drag(test, 200, 150, 400, 300);
+    test_assert_selected(test, 1, test_object(test, 0)->id);
+    g_assert_false(waytator_video_annotate_get_selection_area(test->annotate, &area));
+    drawn = test_get_picture(test);
+
+    test->n_areas = 0;
+    test_set_tool(test, WAYTATOR_TOOL_SELECT);
+    test_assert_selected(test, 1, test_object(test, 0)->id);
+    g_assert_true(waytator_video_annotate_get_selection_area(test->annotate, &area));
+    g_assert_cmpint(test->n_areas, ==, 1);
+    chosen = test_get_picture(test);
+    waytator_video_annotate_set_selected(test->annotate, NULL, 0);
+    alone = test_get_picture(test);
+    g_assert_true(g_bytes_equal(drawn, alone));
+    g_assert_false(g_bytes_equal(chosen, alone));
+    test_undo_all(test);
+  }
+}
+
 //playback stops first, and what is there once it has stopped is what the press is on
 static void
 test_a_press_pauses(void)
@@ -2345,6 +2378,7 @@ test_add_all(void)
   g_test_add_func("/video-annotate/a-line-follows-the-pen", test_a_line_follows_the_pen);
   g_test_add_func("/video-annotate/selection-from-the-rail", test_selection_from_the_rail);
   g_test_add_func("/video-annotate/just-drawn-is-let-go-of", test_just_drawn_is_let_go_of);
+  g_test_add_func("/video-annotate/handwriting-stays-clear", test_handwriting_stays_clear);
   g_test_add_func("/video-annotate/a-press-pauses", test_a_press_pauses);
   g_test_add_func("/video-annotate/nudges", test_nudges);
   g_test_add_func("/video-annotate/nudges-settle-by-themselves", test_nudges_settle_by_themselves);
