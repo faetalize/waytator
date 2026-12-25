@@ -26,6 +26,16 @@ waytator_test_stroke(void)
   return stroke;
 }
 
+//each change on a copy of its own, or a second one would hide that the first isn't seen
+#define assert_seen(change) \
+  G_STMT_START { \
+    g_autoptr(WaytatorStroke) other = waytator_stroke_copy(stroke); \
+    g_test_message(#change); \
+    change; \
+    g_assert_false(waytator_stroke_equal(stroke, other)); \
+    g_assert_false(waytator_stroke_equal(other, stroke)); \
+  } G_STMT_END
+
 static void
 test_copy(void)
 {
@@ -47,16 +57,6 @@ test_equal(void)
   g_autoptr(WaytatorStroke) stroke = waytator_test_stroke();
   const WaytatorPoint third = { 1.0, 2.0, 1.0 };
 
-//each change on a copy of its own, or a second one would hide that the first isn't seen
-#define assert_seen(change) \
-  G_STMT_START { \
-    g_autoptr(WaytatorStroke) other = waytator_stroke_copy(stroke); \
-    g_test_message(#change); \
-    change; \
-    g_assert_false(waytator_stroke_equal(stroke, other)); \
-    g_assert_false(waytator_stroke_equal(other, stroke)); \
-  } G_STMT_END
-
   assert_seen(other->tool = WAYTATOR_TOOL_CIRCLE);
   assert_seen(other->width = 9.0);
   assert_seen(other->r = 0.0);
@@ -76,6 +76,18 @@ test_equal(void)
   g_assert_true(waytator_stroke_equal(stroke, stroke));
 }
 
+//restyling a shape can change nothing but its fill, which is still something to save and to undo
+static void
+test_equal_sees_the_fill(void)
+{
+  g_autoptr(WaytatorStroke) stroke = waytator_test_stroke();
+
+  assert_seen(other->fill_r = 0.0);
+  assert_seen(other->fill_g = 0.0);
+  assert_seen(other->fill_b = 0.0);
+  assert_seen(other->fill_a = 0.0);
+}
+
 int
 main(int    argc,
      char **argv)
@@ -84,6 +96,7 @@ main(int    argc,
 
   g_test_add_func("/stroke-types/copy", test_copy);
   g_test_add_func("/stroke-types/equal", test_equal);
+  g_test_add_func("/stroke-types/equal-sees-the-fill", test_equal_sees_the_fill);
 
   return g_test_run();
 }

@@ -54,6 +54,10 @@ waytator_stroke_equal(const WaytatorStroke *left,
       || left->g != right->g
       || left->b != right->b
       || left->a != right->a
+      || left->fill_r != right->fill_r
+      || left->fill_g != right->fill_g
+      || left->fill_b != right->fill_b
+      || left->fill_a != right->fill_a
       || left->blur_type != right->blur_type
       || left->pressure != right->pressure
       || left->rotation != right->rotation
