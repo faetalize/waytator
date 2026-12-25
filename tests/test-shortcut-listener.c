@@ -322,6 +322,8 @@ test_check(void)
 {
   static const char *const usable[] = {
     "Super+T", "Super+T: Open terminal", "Ctrl+Space", "Escape", "F5: Reload", "Alt+Shift+Tab", "Shift+Home", "PrintScreen",
+    //from the settings of compositors
+    "Mod+T", "$mod+question", "Mod4+Shift+slash", "Win+T", "Print", "XF86AudioRaiseVolume",
   };
   g_autofree char *label = g_strnfill(WAYTATOR_RECORDED_KEYS_MAX_TEXT, 'a');
   g_autofree char *longest = g_strdup_printf("Super+T: %s", label + strlen("Super+T: "));
@@ -342,6 +344,8 @@ test_check(void)
   check_unusable("Ctrl+Shift", "Add a key");
   check_unusable("Ctrl+Click", "mouse");
   check_unusable("Super+ScrollUp", "mouse");
+  check_unusable("Mod+WheelScrollLeft", "mouse");
+  check_unusable("Mod+MouseBack", "mouse");
   check_unusable("Ctrl+K Ctrl+S", "one after the other");
   check_unusable("Super+Q+T", "Only one key");
   check_unusable("AltGr+Q", "Only one key");

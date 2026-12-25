@@ -72,6 +72,79 @@ test_any_spelling(void)
   }
 }
 
+//the way compositors want them in their settings, for whoever copies a line from there
+static void
+test_compositor_names(void)
+{
+  const struct {
+    const char *typed;
+    const char *written;
+  } cases[] = {
+    //niri
+    { "Mod+T", "Super+T" },
+    { "Mod+Shift+Slash", "Super+Shift+/" },
+    { "Mod+Page_Down", "Super+PageDown" },
+    { "Mod+BracketLeft", "Super+[" },
+    { "Mod+Equal", "Super+=" },
+    { "Mod+Shift+WheelScrollDown", "Super+Shift+ScrollDown" },
+    { "Mod+TouchpadScrollUp", "Super+ScrollUp" },
+    { "Mod+MouseMiddle", "Super+MiddleClick" },
+    //sway and i3
+    { "$mod+Return", "Super+Enter" },
+    { "Mod4+Shift+minus", "Super+Shift+-" },
+    { "Mod1+Tab", "Alt+Tab" },
+    { "Mod4+question", "Super+?" },
+    { "Mod4+semicolon", "Super+;" },
+    { "Mod4+Prior", "Super+PageUp" },
+    { "Mod4+KP_Add", "Super+Plus" },
+    { "Mod4+KP_1", "Super+1" },
+    { "Mod4+Caps_Lock", "Super+CapsLock" },
+    { "Mod4+button4", "Super+ScrollUp" },
+    //the number row of a French keyboard
+    { "$mod+eacute", "Super+É" },
+    { "$mod+quotedbl", "Super+\"" },
+    { "$mod+dead_circumflex", "Super+^" },
+    { "Mod4+scaron", "Super+Š" },
+    //Hyprland
+    { "$mainMod+mouse_down", "Super+ScrollDown" },
+    { "SUPER+mouse:272", "Super+LeftClick" },
+    { "SUPER+grave", "Super+`" },
+    //these are what the key is called on some keyboards and desktops, and stay
+    { "Win+T", "Win+T" },
+    { "Meta+T", "Meta+T" },
+    //media keys, with xkb's names in front or not
+    { "XF86AudioRaiseVolume", "VolumeUp" },
+    { "xf86audiolowervolume", "VolumeDown" },
+    { "AudioMute", "Mute" },
+    { "XF86AudioMicMute", "MicMute" },
+    { "XF86AudioNext", "NextTrack" },
+    { "XF86MonBrightnessUp", "BrightnessUp" },
+    { "XF86KbdBrightnessDown", "KeyboardBrightnessDown" },
+    { "XF86Calculator", "Calculator" },
+    { "XF86ScreenSaver", "ScreenSaver" },
+    //one that isn't known here is still a key
+    { "XF86Assistant", "Assistant" },
+    //words that only look like a name
+    { "Space Bar", "Space" },
+    { "Volume Up", "VolumeUp" },
+    { "next track", "NextTrack" },
+    { "keyboard brightness up", "KeyboardBrightnessUp" },
+    { "_", "_" },
+    { "Ctrl+_", "Ctrl+_" },
+    { "Function+F5", "Function+F5" },
+    { "XF86", "XF86" },
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
+    g_autofree char *written = waytator_test_rewrite(cases[i].typed);
+    g_autofree char *again = waytator_test_rewrite(written);
+
+    g_test_message("%s", cases[i].typed);
+    g_assert_cmpstr(written, ==, cases[i].written);
+    g_assert_cmpstr(again, ==, written);
+  }
+}
+
 static void
 test_no_keys(void)
 {
@@ -105,7 +178,7 @@ test_writing_reads_back(void)
 {
   static const char *const parts[] = {
     "+", " ", ",", "a", "K", "ctrl", "Page", "up", "Left", "Arrow", "Click", "Scroll", "Lock", "Caps", "é", "ß", "Ж", "-", "←", "\xff",
-    "Print", "Screen", "Double", "plus", "esc",
+    "Print", "Screen", "Double", "plus", "esc", "bar", "Space", "_", "less", "XF86", "Audio", "Next", "Track", "Mute", "KP_", "colon",
   };
 
   for (int run = 0; run < 20000; run++) {
@@ -248,6 +321,16 @@ test_labels(void)
   } cases[] = {
     { "ctrl", "Ctrl" }, { "p", "P" },       { "Plus", "+" },        { "Left", "←" },      { "Up", "↑" },
     { "Escape", "Esc" }, { "-", "−" },      { "PageUp", "Page Up" }, { "Space", "Space" }, { "Click", "Click" },
+    //nobody knows the names xkb has for these
+    { "XF86AudioRaiseVolume", "Volume Up" },
+    { "XF86AudioLowerVolume", "Volume Down" },
+    { "XF86AudioMute", "Mute" },
+    { "XF86AudioMicMute", "Mic Mute" },
+    { "XF86AudioPlay", "Play" },
+    { "XF86AudioNext", "Next Track" },
+    { "XF86AudioPrev", "Previous Track" },
+    { "XF86MonBrightnessDown", "Brightness Down" },
+    { "XF86KbdBrightnessUp", "Keyboard Brightness Up" },
   };
 
   for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
@@ -549,8 +632,9 @@ waytator_test_has_keyval(const char *text,
 static void
 test_modifiers(void)
 {
-  g_autoptr(GArray) keys = waytator_keys_parse("control+SHIFT+alt+Super+AltGr+Meta+Caps Lock+C");
-  const GdkModifierType modifiers[] = { CTRL, SHIFT, ALT, SUPER, 0, 0, 0, 0 };
+  g_autoptr(GArray) keys = waytator_keys_parse("control+SHIFT+alt+Super+AltGr+Caps Lock+C+Mod+Win+Logo+Meta");
+  //the last ones are Super on the keys of some keyboards, and in the settings of some desktops
+  const GdkModifierType modifiers[] = { CTRL, SHIFT, ALT, SUPER, 0, 0, 0, SUPER, SUPER, SUPER, SUPER };
 
   g_assert_cmpuint(keys->len, ==, G_N_ELEMENTS(modifiers));
   for (guint i = 0; i < keys->len; i++)
@@ -586,11 +670,16 @@ test_keyvals(void)
     { "Print", { GDK_KEY_Print } },
     { "XF86AudioRaiseVolume", { GDK_KEY_AudioRaiseVolume } },
     { "xf86audiomicmute", { GDK_KEY_AudioMicMute } },
+    { "Page_Down", { GDK_KEY_Page_Down } },
+    { "Switch_VT_1", { GDK_KEY_Switch_VT_1 } },
+    { "bracketleft", { GDK_KEY_bracketleft } },
+    //X has this for the key below Page Up
+    { "Next", { GDK_KEY_Page_Down } },
     //the letters a Turkish keyboard has next to each other
     { "I", { GDK_KEY_i, GDK_KEY_idotless } },
     { "İ", { GDK_KEY_i } },
   };
-  const char *const nowhere[] = { "Click", "LeftClick", "AltGr", "Meta", "Ctr" };
+  const char *const nowhere[] = { "Click", "LeftClick", "AltGr", "Win", "Ctr" };
 
   for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
     for (guint j = 0; j < 3 && cases[i].keyvals[j] != 0; j++) {
@@ -659,6 +748,7 @@ main(int argc, char **argv)
 {
   g_test_init(&argc, &argv, NULL);
   g_test_add_func("/keys/any-spelling", test_any_spelling);
+  g_test_add_func("/keys/compositor-names", test_compositor_names);
   g_test_add_func("/keys/no-keys", test_no_keys);
   g_test_add_func("/keys/joined-and-after", test_joined_and_after);
   g_test_add_func("/keys/writing-reads-back", test_writing_reads_back);

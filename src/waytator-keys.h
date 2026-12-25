@@ -16,7 +16,8 @@ typedef struct {
 } WaytatorKey;
 
 //the keys in what someone typed or a stroke says, as an array of WaytatorKey that frees its names with itself. takes any
-//spelling: capitals, spaces around a +, "control", "esc". a + with no key before it to join is the key itself, so "Ctrl++"
+//spelling: capitals, spaces around a +, "control", "esc", and the names compositors have for keys in their settings, "Mod4",
+//"Page_Down", "bracketleft" and "XF86AudioRaiseVolume". a + with no key before it to join is the key itself, so "Ctrl++"
 //is Ctrl and Plus, while "Ctrl+" is Ctrl alone, with the next key still to be typed. empty when there are no keys in it,
 //and never NULL, so half a shortcut can be shown while it is typed
 GArray *waytator_keys_parse(const char *text);
@@ -52,13 +53,11 @@ char *waytator_keys_from_press(guint               keyval,
 
 //the other way round, for looking up which keys to press for what was written down
 
-//the modifier a key is, one of GDK_CONTROL_MASK, GDK_SHIFT_MASK, GDK_ALT_MASK and GDK_SUPER_MASK. 0 for every other key,
-//AltGr too, which only chooses what a key types
+//the modifier a key is, one of GDK_CONTROL_MASK, GDK_SHIFT_MASK, GDK_ALT_MASK and GDK_SUPER_MASK, which Win, Logo and Meta
+//are too. 0 for every other key, AltGr too, which only chooses what a key types
 GdkModifierType waytator_key_get_modifier(const WaytatorKey *key);
 //the key symbols waytator_keys_from_press calls by the name of this key, as an array of guint the caller's to free: the
-//keypad's own among them, small letters rather than capitals, and those of both keys for a modifier. the names key symbols
-//have themselves are known too, "Print" or "XF86AudioRaiseVolume", since that is how they are written in the settings of
-//compositors. never NULL, empty for what is on no keyboard, like a click
+//keypad's own among them, small letters rather than capitals, and those of both keys for a modifier. never NULL, empty for what is on no keyboard, like a click
 GArray *waytator_key_get_keyvals(const WaytatorKey *key);
 
 G_END_DECLS

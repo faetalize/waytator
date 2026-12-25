@@ -75,12 +75,13 @@ waytator_shortcut_unusable(GError    **error,
   return FALSE;
 }
 
-//"Click", "RightClick" and "ScrollUp", but not "ScrollLock"
+//"Click", "RightClick", "ScrollUp" and niri's "MouseBack" and "WheelScrollLeft", but not "ScrollLock"
 static gboolean
 waytator_shortcut_is_mouse(const char *name)
 {
   return g_str_has_suffix(name, "Click")
-      || (g_str_has_prefix(name, "Scroll") && !g_str_equal(name, "ScrollLock"));
+      || g_str_has_prefix(name, "Mouse")
+      || (strstr(name, "Scroll") != NULL && !g_str_equal(name, "ScrollLock"));
 }
 
 //the modifiers, all WaytatorShortcutModifier that apply, and the one other key of a shortcut, which stays in keys
