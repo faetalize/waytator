@@ -157,7 +157,8 @@ const GArray *waytator_video_state_get_objects(const WaytatorVideoState *state);
 //be a frame apart at the ends of an object. a list of the caller's own, empty when nothing shows
 GArray *waytator_video_state_objects_at(const WaytatorVideoState *state,
                                         gint64                    time);
-//the objects showing at any time from start up to end, in the same order, to have them drawn before they are due
+//the objects showing at any time from start up to end, in the same order, to have them drawn before they are due. the
+//segments in between can be flipped differently: ask for each one's stretch by itself and draw it for that one's place
 GArray *waytator_video_state_objects_between(const WaytatorVideoState *state,
                                              gint64                    start,
                                              gint64                    end);
@@ -179,8 +180,9 @@ G_DECLARE_FINAL_TYPE(WaytatorVideoEdit, waytator_video_edit, WAYTATOR, VIDEO_EDI
 
 //the edit of one video, from a single segment holding all of it. emits "changed" after anything changes,
 //including an undo. objects stay with the footage they lie over: a cut takes the part of an object over it along,
-//moved footage carries them, and pulling an edge back out inside the same group brings back what it had cut off.
-//what doesn't find its footage again is gone, and a blur whose footage is taken apart becomes one blur for each piece
+//moved footage carries them, and pulling an edge back out brings back what it had cut off, as long as no object was
+//changed, nothing undone and no group begun or ended in between. what doesn't find its footage again is gone, and a blur
+//whose footage is taken apart becomes one blur for each piece
 WaytatorVideoEdit *waytator_video_edit_new(WaytatorVideoFrames *frames,
                                            int                  width,
                                            int                  height,
@@ -258,7 +260,10 @@ typedef struct {
 } WaytatorVideoObjectTimes;
 
 //moves the ends of objects, putting them where waytator_video_edit_add_object would. one change however many there are,
-//and an end that is left as it was stays exactly there
+//and an end that is left as it was stays exactly there. when both ends move by the same amount the object keeps its
+//length: an end within a hair of an edge goes there, or else the start goes on a step, and the other end follows. one that
+//would reach out of the video stops at its end instead of getting shorter. several objects moved alike are held back
+//together
 gboolean waytator_video_edit_set_objects_times(WaytatorVideoEdit              *self,
                                                const WaytatorVideoObjectTimes *times,
                                                guint                           n_times);
@@ -270,6 +275,11 @@ gboolean waytator_video_edit_set_object_times(WaytatorVideoEdit *self,
 gboolean waytator_video_edit_set_object(WaytatorVideoEdit   *self,
                                         guint                id,
                                         WaytatorVideoObject *object);
+//the same for several, as one change: objects[i] takes the place of what ids[i] has
+gboolean waytator_video_edit_set_objects(WaytatorVideoEdit          *self,
+                                         const guint                *ids,
+                                         WaytatorVideoObject *const *objects,
+                                         guint                       n_ids);
 //puts a copy of the objects right after them in time, as far apart from each other as they are, or up against the end
 //of the video when there isn't room. each copy goes just above its original. new_ids has room for n_ids and gets the
 //copy of each, 0 for an id nothing has, or is NULL
@@ -283,12 +293,14 @@ gboolean waytator_video_edit_raise_objects(WaytatorVideoEdit *self,
                                            guint              n_ids);
 
 //changes made between these two undo as one, for drags that change the edit as they go. a group that ends as it began
-//leaves no step to undo, and what could be redone before it can be again
+//leaves no step to undo, and what could be redone before it can be again. "changed" is emitted for that too, after the
+//group has ended, since what can be undone is then different
 void waytator_video_edit_begin_group(WaytatorVideoEdit *self);
 void waytator_video_edit_end_group(WaytatorVideoEdit *self);
 //ends a group in place of waytator_video_edit_end_group and takes back what was done in it, for a drag that is called
-//off. TRUE when that changed something. only ends it when there is nothing of its own to take back: inside another
-//group, on a locked edit, or after an undo in the middle of it
+//off. TRUE when there was something to take back, and then "changed" is emitted once, after the history is back as it was. only
+//ends it when there is nothing of its own to take back: inside another group, on a locked edit, or after an undo in the
+//middle of it. whatever drags has to have let go before it calls either of these, since it hears that "changed" too
 gboolean waytator_video_edit_cancel_group(WaytatorVideoEdit *self);
 
 gboolean waytator_video_edit_can_undo(WaytatorVideoEdit *self);

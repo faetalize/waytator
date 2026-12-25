@@ -24,8 +24,9 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(WaytatorVideoComposer, waytator_video_composer_fre
 //the place too.
 //frame is written to where it is, so it has to be in memory and writable, see av_frame_make_writable: a filter can hand
 //out the decoder's own picture, and drawing on that would show in every later use of it. it is nv12, yuv420p, rgba or
-//rgb24, upside down in memory or not. decoded is the frame as it came out of the source, asked only for its colors,
-//which filters don't always pass on.
+//rgb24, upside down in memory or not. decoded is the frame as it came out of the source, before any crop: its tags say
+//which colors frame is in, and where it has none its size does, as in the preview. one in RGB says nothing about a frame
+//in YUV: the filters made that BT.601 in limited range. an rgba or rgb24 frame needs none of this.
 //FALSE with an error for a frame it can't draw on. with no objects the frame stays as it is
 gboolean waytator_video_composer_draw(WaytatorVideoComposer    *composer,
                                       AVFrame                  *frame,

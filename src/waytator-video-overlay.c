@@ -51,11 +51,13 @@ waytator_video_layer_new_part(const WaytatorStroke     *stroke,
 
 cairo_matrix_t
 waytator_video_layer_get_matrix(const WaytatorVideoLayer *layer,
+                                const WaytatorStroke     *drawn,
                                 const WaytatorStroke     *stroke,
                                 const WaytatorVideoPlace *place)
 {
   cairo_matrix_t matrix;
 
+  (void) drawn;
   (void) stroke;
   (void) place;
 

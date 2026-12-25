@@ -1167,9 +1167,19 @@ waytator_video_edit_set_object(WaytatorVideoEdit   *self,
                                guint                id,
                                WaytatorVideoObject *object)
 {
+  return waytator_video_edit_set_objects(self, &id, &object, 1);
+}
+
+gboolean
+waytator_video_edit_set_objects(WaytatorVideoEdit          *self,
+                                const guint                *ids,
+                                WaytatorVideoObject *const *objects,
+                                guint                       n_ids)
+{
   (void) self;
-  (void) id;
-  (void) object;
+  (void) ids;
+  (void) objects;
+  (void) n_ids;
 
   return FALSE;
 }

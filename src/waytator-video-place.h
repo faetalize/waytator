@@ -77,7 +77,8 @@ cairo_matrix_t waytator_video_place_get_stroke_matrix(const WaytatorVideoPlace *
 //the rotation that has a new text or keys stand upright on the target
 double waytator_video_place_get_upright_rotation(const WaytatorVideoPlace *place);
 //where a text starts on the target as it is drawn, mirrored picture or not, and the middle of the caps for keys. keep it
-//from before a text is retyped and put the new one there, since its middle and so the mirroring move with its length
+//from before a text is retyped or given another size and put the new one there, since its middle and so the mirroring
+//move with its box
 void waytator_video_place_get_anchor(const WaytatorVideoPlace *place,
                                      const WaytatorStroke     *stroke,
                                      double                   *x,

@@ -20,6 +20,8 @@ typedef struct {
   int y;
   //what the stroke was drawn with, see waytator_video_place_get_stroke_matrix
   cairo_matrix_t matrix;
+  //the edge of the picture cut some of the ink off, so once the object moves it has to be drawn afresh
+  gboolean clipped;
 } WaytatorVideoLayer;
 
 WaytatorVideoLayer *waytator_video_layer_ref(WaytatorVideoLayer *layer);
@@ -38,9 +40,11 @@ WaytatorVideoLayer *waytator_video_layer_new_part(const WaytatorStroke     *stro
                                                   guint                     first,
                                                   guint                     n_points,
                                                   const WaytatorVideoPlace *place);
-//what takes the pixels of a layer, counted from its own top left one, to where they belong on another place, for showing
-//it there until it is drawn afresh. the stroke is the object's, as it is now
+//what takes the pixels of a layer, counted from its own top left one, to where they belong now, for showing it until it
+//is drawn afresh. drawn is the stroke the layer was made from and stroke the object's as it is now: when that was only
+//moved the layer moves with it, any other change shows once it is drawn afresh
 cairo_matrix_t waytator_video_layer_get_matrix(const WaytatorVideoLayer *layer,
+                                               const WaytatorStroke     *drawn,
                                                const WaytatorStroke     *stroke,
                                                const WaytatorVideoPlace *place);
 
