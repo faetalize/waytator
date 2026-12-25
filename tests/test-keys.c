@@ -331,6 +331,12 @@ test_labels(void)
     { "XF86AudioPrev", "Previous Track" },
     { "XF86MonBrightnessDown", "Brightness Down" },
     { "XF86KbdBrightnessUp", "Keyboard Brightness Up" },
+    { "XF86ScreenSaver", "Screen Saver" },
+    { "xf86touchpadtoggle", "Touchpad Toggle" },
+    { "XF86WWW", "WWW" },
+    { "XF86Launch1", "Launch1" },
+    //nor is this one of them
+    { "GitHub", "GitHub" },
   };
 
   for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {

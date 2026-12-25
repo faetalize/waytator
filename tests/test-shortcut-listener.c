@@ -350,6 +350,7 @@ test_check(void)
   check_unusable("Super+Q+T", "Only one key");
   check_unusable("AltGr+Q", "Only one key");
   check_unusable("Super+F13", "no F13 key");
+  check_unusable("XF86ScreenSaver", "no Screen Saver key");
   //it takes AltGr
   check_unusable("Super+~", "no ~ key");
   check_unusable(too_long, "too long");

@@ -513,6 +513,25 @@ waytator_keys_print_with_label(const GArray *keys,
   return g_strconcat(shortcut, ": ", tidy, NULL);
 }
 
+//the words that are run together in the name of a key with a picture on it, "ScreenSaver", or name itself for any other key
+static const char *
+waytator_key_label_media(const char *name)
+{
+  g_autoptr(GString) words = g_string_new(NULL);
+
+  for (const char *p = name; *p != '\0'; p++) {
+    if (p > name && g_ascii_isupper(p[0]) && g_ascii_islower(p[-1]))
+      g_string_append_c(words, ' ');
+    g_string_append_c(words, *p);
+  }
+
+  if (words->len == strlen(name)
+      || waytator_keyval_find_called(WAYTATOR_KEYVAL_FIRST_MEDIA, WAYTATOR_KEYVAL_LAST_MEDIA, name) == 0)
+    return name;
+  //there are as many of these as there are such keys
+  return g_intern_string(words->str);
+}
+
 const char *
 waytator_key_get_label(const WaytatorKey *key)
 {
@@ -521,7 +540,7 @@ waytator_key_get_label(const WaytatorKey *key)
       return key_names[i].label;
   }
 
-  return key->name;
+  return waytator_key_label_media(key->name);
 }
 
 //held down with another key, and no shortcut by themselves
