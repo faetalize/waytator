@@ -30,10 +30,10 @@ typedef struct {
 void waytator_video_blur_cache_clear(WaytatorVideoBlurCache *cache);
 
 //covers the boxes of the blurs among objects and passes over the rest, so it takes what waytator_video_state_objects_at
-//gives. call it for every frame, also with no blur among objects: it lets go of the frame before. the snapshot has to be in pixels of the upright source picture, with the frame already drawn over all of its
-//width and height. frame is that same texture as it was decoded, of any size, and orientation the quarter turns
-//clockwise it needs to be upright. renderer is the window's, realized. a box is always covered whole, up to the edges of
-//the picture
+//gives. call it for every frame, also with no blur among objects: it lets go of the frame before. the snapshot has to be
+//in pixels of the upright source picture, with the frame already drawn over all of its width and height. frame is that
+//same texture as it was decoded, of any size, and orientation the quarter turns clockwise it needs to be upright.
+//renderer is the window's, realized. a box is always covered whole, up to the edges of the picture
 void waytator_video_blur_snapshot(GtkSnapshot            *snapshot,
                                   GskRenderer            *renderer,
                                   WaytatorVideoBlurCache *cache,
