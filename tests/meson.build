@@ -402,17 +402,30 @@ test('command-line', test_command_line)
 test_document = executable(
   'test-document',
   'test-document.c',
-  files('../src/waytator-document.c', '../src/waytator-stroke.c'),
+  files('../src/waytator-document.c'),
+  waytator_stroke_types_sources,
+  waytator_stroke_sources,
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep],
 )
 test('document', test_document)
 
+#copying and comparing strokes, which needs neither GTK nor a display
+test_stroke_types = executable(
+  'test-stroke-types',
+  'test-stroke-types.c',
+  waytator_stroke_types_sources,
+  include_directories: waytator_include,
+  dependencies: [gobject_dep],
+)
+test('stroke-types', test_stroke_types)
+
 #pen strokes with and without stylus pressure, rendered offscreen and measured
 test_stroke = executable(
   'test-stroke',
   'test-stroke.c',
-  files('../src/waytator-stroke.c'),
+  waytator_stroke_types_sources,
+  waytator_stroke_sources,
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep],
 )
@@ -422,7 +435,9 @@ test('stroke', test_stroke)
 test_select = executable(
   'test-select',
   'test-select.c',
-  files('../src/waytator-select.c', '../src/waytator-stroke.c'),
+  files('../src/waytator-select.c'),
+  waytator_stroke_types_sources,
+  waytator_stroke_sources,
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep],
 )
@@ -442,7 +457,9 @@ test('capture-area', test_capture_area)
 test_transform = executable(
   'test-transform',
   'test-transform.c',
-  files('../src/waytator-stroke.c', '../src/waytator-transform.c'),
+  files('../src/waytator-transform.c'),
+  waytator_stroke_types_sources,
+  waytator_stroke_sources,
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep],
 )
@@ -482,7 +499,9 @@ test('save', test_save)
 test_export = executable(
   'test-export',
   'test-export.c',
-  files('../src/waytator-export.c', '../src/waytator-render.c', '../src/waytator-stroke.c'),
+  files('../src/waytator-export.c', '../src/waytator-render.c'),
+  waytator_stroke_types_sources,
+  waytator_stroke_sources,
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep],
   #lets the test see whether a texture is freed, see copy_textures there

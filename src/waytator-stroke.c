@@ -92,42 +92,6 @@ waytator_stroke_new(WaytatorTool   tool,
   return stroke;
 }
 
-WaytatorStroke *
-waytator_stroke_copy(WaytatorStroke *stroke)
-{
-  WaytatorStroke *copy = g_new0(WaytatorStroke, 1);
-
-  copy->tool = stroke->tool;
-  copy->width = stroke->width;
-  copy->r = stroke->r;
-  copy->g = stroke->g;
-  copy->b = stroke->b;
-  copy->a = stroke->a;
-  copy->fill_r = stroke->fill_r;
-  copy->fill_g = stroke->fill_g;
-  copy->fill_b = stroke->fill_b;
-  copy->fill_a = stroke->fill_a;
-  copy->blur_type = stroke->blur_type;
-  copy->pressure = stroke->pressure;
-  copy->rotation = stroke->rotation;
-  copy->points = g_array_sized_new(FALSE, FALSE, sizeof(WaytatorPoint), stroke->points->len);
-  g_array_append_vals(copy->points, stroke->points->data, stroke->points->len);
-  if (stroke->text != NULL)
-    copy->text = g_strdup(stroke->text);
-  return copy;
-}
-
-void
-waytator_stroke_free(WaytatorStroke *stroke)
-{
-  if (stroke == NULL)
-    return;
-
-  g_clear_pointer(&stroke->points, g_array_unref);
-  g_free(stroke->text);
-  g_free(stroke);
-}
-
 static void
 waytator_stroke_append_point(WaytatorStroke *stroke,
                              double          x,

@@ -11,8 +11,6 @@ WaytatorStroke *waytator_stroke_new(WaytatorTool    tool,
                                     const GdkRGBA  *color,
                                     const GdkRGBA  *fill_color,
                                     int             blur_type);
-WaytatorStroke *waytator_stroke_copy(WaytatorStroke *stroke);
-void waytator_stroke_free(WaytatorStroke *stroke);
 void waytator_stroke_add_point(WaytatorStroke *stroke,
                                double          x,
                                double          y);

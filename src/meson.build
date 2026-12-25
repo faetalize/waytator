@@ -1,6 +1,11 @@
 waytator_conf = configuration_data()
 waytator_conf.set_quoted('WAYTATOR_VERSION', meson.project_version())
 
+#the lists below never name the same file twice between them, so a test can take any of them together
+waytator_stroke_types_sources = files('waytator-stroke-types.c')
+#drawing and measuring a stroke
+waytator_stroke_sources = files('waytator-stroke.c')
+
 #the edit model has no gtk in it, so the tests build it on its own
 waytator_video_edit_sources = files(
   'waytator-video-edit.c',
@@ -98,8 +103,8 @@ waytator_sources = files(
   'waytator-select.h',
   'waytator-settings.c',
   'waytator-settings.h',
-  'waytator-stroke.c',
   'waytator-stroke.h',
+  'waytator-stroke-types.h',
   'waytator-tool-behaviour.c',
   'waytator-tool-behaviour.h',
   'waytator-transform.c',
@@ -195,6 +200,8 @@ waytator_app = static_library(
   waytator_sources,
   waytator_commit,
   waytator_resources,
+  waytator_stroke_types_sources,
+  waytator_stroke_sources,
   waytator_video_edit_sources,
   wayland_protocol_sources,
   c_args: waytator_c_args,
