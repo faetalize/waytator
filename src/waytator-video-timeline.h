@@ -92,7 +92,8 @@ void waytator_video_timeline_set_selected_objects(WaytatorVideoTimeline *self,
                                                   guint                  n_ids);
 //selects every object of the edit, for a key like Ctrl+A. leaves everything as it is when there is none
 void waytator_video_timeline_select_all_objects(WaytatorVideoTimeline *self);
-//keeps the objects' rail as high as it is with objects on it, with a hint while it has none
+//keeps the objects' rail as high as it is with objects on it, with a hint while it has none. in a timeline that gets
+//less than the height it asks for, the sound then gives way first, until its rail is gone
 void waytator_video_timeline_set_annotating(WaytatorVideoTimeline *self,
                                             gboolean               annotating);
 //calls off a drag of objects, which puts them back. FALSE when there is none, for the key to do something else

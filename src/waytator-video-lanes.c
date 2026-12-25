@@ -4,6 +4,8 @@
 
 //between two lanes, less than between two rails so they read as one
 #define WAYTATOR_VIDEO_LANE_GAP 2
+//with the badge and the words of a chip at the size they are meant to be
+#define WAYTATOR_VIDEO_LANE_FULL_HEIGHT 16
 
 //whether a stroke goes on the chip of the one below it in the list. only a line drawn by hand comes in many pieces, and
 //a pen's and a highlighter's have an icon each
@@ -196,7 +198,9 @@ waytator_video_lanes_get_row(guint   n_lanes,
                              double *y,
                              double *height)
 {
-  const guint n_rows = MAX(n_lanes, 2);
+  const int fitting = (int) ((rail_height + WAYTATOR_VIDEO_LANE_GAP)
+                             / (WAYTATOR_VIDEO_LANE_FULL_HEIGHT + WAYTATOR_VIDEO_LANE_GAP));
+  const guint n_rows = MAX(n_lanes, (guint) CLAMP(fitting, 2, 3));
   const double each = (rail_height + WAYTATOR_VIDEO_LANE_GAP) / n_rows;
   //whole pixels, so every chip has sharp edges, with what doesn't divide spread over the lanes
   const double top = round(lane * each);

@@ -133,21 +133,21 @@ test_order_does_not_matter(void)
   }
 }
 
-//seven at once take the four lanes there are, and the rest share the last, the later ones on top
+//nine at once take the six lanes there are, and the rest share the last, the later ones on top
 static void
 test_too_many(void)
 {
   g_autoptr(GArray) objects = waytator_video_objects_new();
   g_autoptr(WaytatorVideoLanes) lanes = NULL;
 
-  for (guint id = 1; id <= 7; id++)
+  for (guint id = 1; id <= 9; id++)
     add(objects, id, WAYTATOR_TOOL_ARROW, MS(10 * id), MS(500));
   lanes = waytator_video_lanes_new(objects, NULL);
   check_layout(lanes, objects);
 
-  g_assert_cmpuint(lanes->n_lanes, ==, 4);
-  for (guint id = 1; id <= 7; id++) {
-    g_assert_cmpuint(lane_of(lanes, id), ==, MIN(id - 1, 3));
+  g_assert_cmpuint(lanes->n_lanes, ==, 6);
+  for (guint id = 1; id <= 9; id++) {
+    g_assert_cmpuint(lane_of(lanes, id), ==, MIN(id - 1, 5));
     g_assert_cmpuint(lanes->chips[id - 1].ids[0], ==, id);
   }
 }
@@ -309,16 +309,28 @@ test_rows(void)
   double first_y;
   double first_height;
 
-  //the second lane leaves the first as it is
-  waytator_video_lanes_get_row(1, 0, 42, &y, &height);
-  g_assert_cmpfloat(y, ==, 0);
+  //the second and the third lane leave the first as it is
+  waytator_video_lanes_get_row(1, 0, 64, &first_y, &first_height);
+  g_assert_cmpfloat(first_y, ==, 0);
+  g_assert_cmpfloat(first_height, ==, 20);
+  for (guint n = 2; n <= 3; n++) {
+    waytator_video_lanes_get_row(n, 0, 64, &y, &height);
+    g_assert_cmpfloat(y, ==, first_y);
+    g_assert_cmpfloat(height, ==, first_height);
+  }
+  waytator_video_lanes_get_row(3, 2, 64, &y, &height);
+  g_assert_cmpfloat(y, ==, 44);
   g_assert_cmpfloat(height, ==, 20);
-  waytator_video_lanes_get_row(2, 0, 42, &first_y, &first_height);
-  g_assert_cmpfloat(first_y, ==, y);
-  g_assert_cmpfloat(first_height, ==, height);
+  //on a lower rail one is as high as each of two, and never without the height for its words while there is room for it
+  waytator_video_lanes_get_row(1, 0, 42, &y, &height);
+  g_assert_cmpfloat(height, ==, 20);
+  for (int rail = 34; rail <= 64; rail++) {
+    waytator_video_lanes_get_row(2, 1, rail, &y, &height);
+    g_assert_cmpfloat(height, >=, 16);
+  }
 
   //every number of lanes fills the rail and nothing more, on whole pixels, at any height it can be squeezed to
-  for (int rail = 15; rail <= 42; rail++) {
+  for (int rail = 16; rail <= 64; rail++) {
     for (guint n = 1; n <= WAYTATOR_VIDEO_MAX_LANES; n++) {
       double bottom = -2;
 
@@ -326,15 +338,20 @@ test_rows(void)
         waytator_video_lanes_get_row(n, lane, rail, &y, &height);
         g_assert_cmpfloat(y, ==, bottom + 2);
         g_assert_cmpfloat(height, ==, (int) height);
-        g_assert_cmpfloat(height, >=, 2);
+        g_assert_cmpfloat(height, >=, 1);
         bottom = y + height;
       }
-      if (n > 1)
+      if (n >= 3)
         g_assert_cmpfloat(bottom, ==, rail);
+      else
+        g_assert_cmpfloat(bottom, <=, rail);
     }
   }
 
-  waytator_video_lanes_get_row(4, 3, 42, &y, &height);
+  //four still have the height for an icon each
+  waytator_video_lanes_get_row(4, 3, 64, &y, &height);
+  g_assert_cmpfloat(height, >=, 14);
+  waytator_video_lanes_get_row(6, 5, 64, &y, &height);
   g_assert_cmpfloat(height, >=, 8);
 }
 

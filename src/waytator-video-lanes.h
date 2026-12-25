@@ -8,7 +8,7 @@
 G_BEGIN_DECLS
 
 //more than this many at the same time, and the rest share the last lane
-#define WAYTATOR_VIDEO_MAX_LANES 4
+#define WAYTATOR_VIDEO_MAX_LANES 6
 
 //what the rail draws for one object, or for several pen or highlighter strokes that follow each other in the list with
 //the same times: a word written by hand is one thing to look at, to move and to delete
@@ -44,8 +44,8 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(WaytatorVideoLanes, waytator_video_lanes_free)
 //the chip an object is on, NULL when it is on none
 const WaytatorVideoChip *waytator_video_lanes_find(const WaytatorVideoLanes *lanes,
                                                    guint                     id);
-//where a lane lies on a rail of that height, from its top. one lane is as high as each of two, so the second one
-//doesn't change the first
+//where a lane lies on a rail of that height, from its top. one lane is as high as each of three, so the next two don't
+//change it, or as each of two on a rail that is too low for three that show what is on them
 void waytator_video_lanes_get_row(guint   n_lanes,
                                   guint   lane,
                                   double  rail_height,

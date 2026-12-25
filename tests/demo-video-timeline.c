@@ -831,16 +831,22 @@ demo_rail_height_at(Demo *demo,
   return demo->timeline->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS].size.height;
 }
 
-//at the height the timeline asks for. gtk goes by what it measured before unless the timeline said that it needs
-//another size
-static double
-demo_rail_height(Demo *demo)
+//gtk goes by what it measured before unless the timeline said that it needs another size
+static int
+demo_natural_height(Demo *demo)
 {
   GtkWidget *widget = GTK_WIDGET(demo->timeline);
   int height;
 
   gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, gtk_widget_get_width(widget), NULL, &height, NULL, NULL);
-  return demo_rail_height_at(demo, height);
+  return height;
+}
+
+//at the height the timeline asks for
+static double
+demo_rail_height(Demo *demo)
+{
+  return demo_rail_height_at(demo, demo_natural_height(demo));
 }
 
 //whether a chip says that much in as much room as this takes
@@ -915,7 +921,7 @@ demo_check_objects(Demo *demo)
   demo_draw(demo);
   peak_calls = demo->peak_calls;
   waytator_video_timeline_set_annotating(timeline, TRUE);
-  demo_expect(demo, demo_rail_height(demo) == 42, "annotating makes the rail higher");
+  demo_expect(demo, demo_rail_height(demo) == 64, "annotating makes the rail higher");
   demo_draw(demo);
   demo_expect(demo, demo->peak_calls == peak_calls, "and doesn't read the sound again");
 
@@ -930,6 +936,54 @@ demo_check_objects(Demo *demo)
   demo_expect(demo, !timeline->content_valid, "a rail that takes its height from the others has them drawn again");
   demo_wait(2 * WAYTATOR_TIMELINE_THUMBNAIL_DELAY);
   demo_expect(demo, demo->requests > requests, "with thumbnails for how high they are now");
+
+  //the pictures and the sound are lower by some of what the chips get, and more room goes to them alone
+  {
+    const graphene_rect_t *rails = timeline->rails;
+    const graphene_rect_t *video = &rails[WAYTATOR_VIDEO_RAIL_VIDEO];
+    const graphene_rect_t *audio = &rails[WAYTATOR_VIDEO_RAIL_AUDIO];
+    const graphene_rect_t *objects = &rails[WAYTATOR_TIMELINE_RAIL_OBJECTS];
+    gboolean fits = TRUE;
+    WaytatorTimelineHit hit;
+
+    demo_rail_height(demo);
+    demo_expect(demo, demo_natural_height(demo) == 184 && video->size.height == 46 && audio->size.height == 28,
+                "the pictures and the sound give some of theirs, so the timeline grows by less");
+    demo_rail_height_at(demo, 184 + 70);
+    demo_expect(demo, objects->size.height == 64 && video->size.height == 86 && audio->size.height == 58,
+                "in a taller one they get all there is more");
+
+    //shorter and shorter while annotating
+    demo_rail_height_at(demo, 170);
+    demo_expect(demo, objects->size.height == 64 && video->size.height == 46 && audio->size.height == 14,
+                "in a shorter one the sound gives way first while annotating");
+    demo_rail_height_at(demo, 152);
+    demo_expect(demo, objects->size.height == 64 && video->size.height == 46 && audio->size.height == 0
+                      && objects->origin.y == video->origin.y + video->size.height + WAYTATOR_TIMELINE_RAIL_GAP,
+                "until it is gone, gap and all");
+    demo_draw(demo);
+    waytator_video_timeline_hit(timeline, demo_x(demo, 50), objects->origin.y - 1, FALSE, &hit);
+    demo_expect(demo, hit.rail == WAYTATOR_TIMELINE_RAIL_OBJECTS, "with nothing left of it to press");
+    demo_rail_height_at(demo, 110);
+    demo_expect(demo, objects->size.height == 40 && video->size.height == 28 && audio->size.height == 0,
+                "then the other two give way alike");
+    for (int height = 110; height <= 300; height++) {
+      demo_rail_height_at(demo, height);
+      fits &= objects->origin.y + objects->size.height + WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT == height
+           && video->size.height >= 28 && (audio->size.height == 0 || audio->size.height >= 12);
+    }
+    demo_expect(demo, fits, "whatever the height, the rails fill it");
+
+    //with its height the same, the sound comes back once nobody annotates
+    demo_add_object(edit, WAYTATOR_TOOL_ARROW, 10, 13, 0xe01b24ff, NULL);
+    demo_rail_height_at(demo, 130);
+    waytator_video_timeline_set_annotating(timeline, FALSE);
+    demo_rail_height_at(demo, 130);
+    demo_expect(demo, audio->size.height > 12 && video->size.height > audio->size.height,
+                "the sound is there again after annotating, however short the timeline");
+    waytator_video_edit_undo(edit);
+    waytator_video_timeline_set_annotating(timeline, TRUE);
+  }
   demo_rail_height(demo);
 
   //an object changes the chips and nothing else that is drawn. the thumbnails for the new height come first
@@ -941,7 +995,7 @@ demo_check_objects(Demo *demo)
   requests = demo->requests;
   arrow = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 10, 13, 0xe01b24ff, NULL);
   waytator_video_timeline_set_annotating(timeline, FALSE);
-  demo_expect(demo, demo_rail_height(demo) == 42, "with an object on it the rail stays that high");
+  demo_expect(demo, demo_rail_height(demo) == 64, "with an object on it the rail stays that high");
   demo_draw(demo);
   demo_wait(2 * WAYTATOR_TIMELINE_THUMBNAIL_DELAY);
   demo_expect(demo, timeline->chips != chips && timeline->content == content && demo->peak_calls == peak_calls
@@ -1373,7 +1427,7 @@ demo_check_objects(Demo *demo)
   demo_add_object(edit, WAYTATOR_TOOL_ARROW, 10, 13, 0xe01b24ff, NULL);
   waytator_video_timeline_press(timeline, demo_x(demo, 50), timeline->ruler.origin.y + 5, 0, FALSE);
   waytator_video_edit_undo(edit);
-  demo_expect(demo, demo_rail_height(demo) == 42, "the rail keeps its height while something is held");
+  demo_expect(demo, demo_rail_height(demo) == 64, "the rail keeps its height while something is held");
   waytator_video_timeline_release(timeline, demo_x(demo, 50), timeline->ruler.origin.y + 5);
   demo_expect(demo, demo_rail_height(demo) == 18, "with the last object gone the rail is low again");
 

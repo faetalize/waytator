@@ -10,8 +10,14 @@
 #define WAYTATOR_TIMELINE_VIDEO_HEIGHT 56
 #define WAYTATOR_TIMELINE_AUDIO_HEIGHT 40
 #define WAYTATOR_TIMELINE_OBJECTS_HEIGHT 18
-//with chips on it or room kept for them. the same for any number of lanes, so drawing one more never moves the video
-#define WAYTATOR_TIMELINE_CHIPS_HEIGHT 42
+//with chips on it or room kept for them, three lanes at full height. the same for any number of lanes, so drawing one
+//more never moves the video
+#define WAYTATOR_TIMELINE_CHIPS_HEIGHT 64
+//what the other two are lower by then, so the timeline takes less from the video
+#define WAYTATOR_TIMELINE_VIDEO_GIVES 10
+#define WAYTATOR_TIMELINE_AUDIO_GIVES 12
+//lower than this the sound is only a line, and gone altogether it leaves its height and a gap to the others
+#define WAYTATOR_TIMELINE_AUDIO_MIN_HEIGHT 12
 #define WAYTATOR_TIMELINE_RAIL_GAP 4
 #define WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT 10
 //room either side of the video, so its first and last edges can be grabbed
@@ -237,6 +243,7 @@ static guint waytator_video_timeline_signals[N_SIGNALS];
 
 static void waytator_video_timeline_drag_apply(WaytatorVideoTimeline *self);
 static void waytator_video_timeline_cancel(WaytatorVideoTimeline *self);
+static void waytator_video_timeline_set_cursor(WaytatorVideoTimeline *self);
 
 static GdkRGBA
 waytator_video_timeline_alpha(const GdkRGBA *color,
@@ -406,10 +413,43 @@ waytator_video_timeline_invalidate(WaytatorVideoTimeline *self)
   waytator_video_timeline_invalidate_chips(self);
 }
 
-static double
-waytator_video_timeline_objects_height(WaytatorVideoTimeline *self)
+//how high each rail is when the timeline has the height it asks for
+static void
+waytator_video_timeline_natural_heights(WaytatorVideoTimeline *self,
+                                        double                 heights[WAYTATOR_TIMELINE_N_RAILS])
 {
-  return self->tall ? WAYTATOR_TIMELINE_CHIPS_HEIGHT : WAYTATOR_TIMELINE_OBJECTS_HEIGHT;
+  heights[WAYTATOR_VIDEO_RAIL_VIDEO] = WAYTATOR_TIMELINE_VIDEO_HEIGHT - (self->tall ? WAYTATOR_TIMELINE_VIDEO_GIVES : 0);
+  heights[WAYTATOR_VIDEO_RAIL_AUDIO] = WAYTATOR_TIMELINE_AUDIO_HEIGHT - (self->tall ? WAYTATOR_TIMELINE_AUDIO_GIVES : 0);
+  heights[WAYTATOR_TIMELINE_RAIL_OBJECTS] = self->tall ? WAYTATOR_TIMELINE_CHIPS_HEIGHT : WAYTATOR_TIMELINE_OBJECTS_HEIGHT;
+}
+
+//shares the height of the timeline between the rails. a taller one than it asks for gives the room to the pictures and
+//the sound, and a shorter one shrinks all three alike, but while annotating the sound goes first, which nobody draws by
+static void
+waytator_video_timeline_share_height(WaytatorVideoTimeline *self,
+                                     double                 height,
+                                     double                 heights[WAYTATOR_TIMELINE_N_RAILS])
+{
+  double *video = &heights[WAYTATOR_VIDEO_RAIL_VIDEO];
+  double *audio = &heights[WAYTATOR_VIDEO_RAIL_AUDIO];
+  double *objects = &heights[WAYTATOR_TIMELINE_RAIL_OBJECTS];
+  double room = MAX(0, height - WAYTATOR_TIMELINE_RULER_HEIGHT - 3 * WAYTATOR_TIMELINE_RAIL_GAP
+                       - WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT);
+  double natural;
+
+  waytator_video_timeline_natural_heights(self, heights);
+  natural = *video + *audio + *objects;
+  if (room >= natural) {
+    *video = round(*video + (room - natural) * 4 / 7);
+  } else if (!self->annotating) {
+    *objects = round(*objects * room / natural);
+    *video = round(*video * room / natural);
+  } else if (room < *video + *objects + WAYTATOR_TIMELINE_AUDIO_MIN_HEIGHT) {
+    room += WAYTATOR_TIMELINE_RAIL_GAP;
+    *objects = MIN(*objects, round(*objects * room / (*video + *objects)));
+    *video = room - *objects;
+  }
+  *audio = room - *objects - *video;
 }
 
 //the rail stays as it is until a drag is over, also when a trim takes the last object with it
@@ -1819,12 +1859,13 @@ waytator_video_timeline_draw_chips(WaytatorVideoTimeline         *self,
   gtk_snapshot_pop(snapshot);
 }
 
+//whether there is anything on a rail of the footage, and it is there to be seen
 static gboolean
 waytator_video_timeline_rail_shown(WaytatorVideoTimeline *self,
                                    int                    rail)
 {
-  return rail == WAYTATOR_VIDEO_RAIL_VIDEO
-      || (rail == WAYTATOR_VIDEO_RAIL_AUDIO && waytator_video_state_has_audio(self->state));
+  return self->rails[rail].size.height > 0
+      && (rail == WAYTATOR_VIDEO_RAIL_VIDEO || waytator_video_state_has_audio(self->state));
 }
 
 static void
@@ -2007,6 +2048,8 @@ waytator_video_timeline_draw_content(WaytatorVideoTimeline         *self,
                                                        i == WAYTATOR_TIMELINE_RAIL_OBJECTS ? 0.03f : 0.045f);
     const int size = row->size.height >= 16 ? 16 : 12;
 
+    if (row->size.height <= 0)
+      continue;
     waytator_video_timeline_append_rounded(snapshot, row, WAYTATOR_TIMELINE_RADIUS, &lane);
     if (self->gutter > 0)
       waytator_video_timeline_draw_icon(self,
@@ -2204,6 +2247,10 @@ waytator_video_timeline_draw_handle(GtkSnapshot              *snapshot,
 
   const gboolean at_start = mode == WAYTATOR_TIMELINE_DRAG_TRIM_START || mode == WAYTATOR_TIMELINE_DRAG_OBJECT_START;
 
+  //the sound's rail can go away while one of its edges is held
+  if (height <= 0)
+    return;
+
   if (mode == WAYTATOR_TIMELINE_DRAG_EDGE) {
     waytator_video_timeline_append_rounded(snapshot,
                                            &GRAPHENE_RECT_INIT(round(x) - 1, top + 2, 2, height - 4),
@@ -2389,6 +2436,13 @@ waytator_video_timeline_draw_overlay(WaytatorVideoTimeline         *self,
     if (x1 <= x0)
       continue;
 
+    //the same stretch marked along the ruler
+    gtk_snapshot_append_color(snapshot,
+                              &fill,
+                              &GRAPHENE_RECT_INIT(x0, self->ruler.origin.y + self->ruler.size.height - 4, x1 - x0, 4));
+    if (row->size.height <= 0)
+      continue;
+
     gsk_rounded_rect_init_from_rect(&outline,
                                     &GRAPHENE_RECT_INIT(x0, row->origin.y, MAX(x1 - x0, 2), row->size.height),
                                     MIN(WAYTATOR_TIMELINE_RADIUS, (x1 - x0) / 2));
@@ -2399,10 +2453,6 @@ waytator_video_timeline_draw_overlay(WaytatorVideoTimeline         *self,
                                &outline,
                                widths,
                                (GdkRGBA[4]) { palette->accent, palette->accent, palette->accent, palette->accent });
-    //the same stretch marked along the ruler
-    gtk_snapshot_append_color(snapshot,
-                              &fill,
-                              &GRAPHENE_RECT_INIT(x0, self->ruler.origin.y + self->ruler.size.height - 4, x1 - x0, 4));
   }
 
   //what is selected marked along the ruler too, like a stretch of footage
@@ -2524,13 +2574,13 @@ waytator_video_timeline_measure(GtkWidget      *widget,
     *minimum = 120;
     *natural = 480;
   } else {
+    double heights[WAYTATOR_TIMELINE_N_RAILS];
+
+    waytator_video_timeline_natural_heights(WAYTATOR_VIDEO_TIMELINE(widget), heights);
     *minimum = 110;
-    *natural = WAYTATOR_TIMELINE_RULER_HEIGHT
-             + 3 * WAYTATOR_TIMELINE_RAIL_GAP
-             + WAYTATOR_TIMELINE_VIDEO_HEIGHT
-             + WAYTATOR_TIMELINE_AUDIO_HEIGHT
-             + waytator_video_timeline_objects_height(WAYTATOR_VIDEO_TIMELINE(widget))
-             + WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT;
+    *natural = WAYTATOR_TIMELINE_RULER_HEIGHT + WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT;
+    for (int i = 0; i < WAYTATOR_TIMELINE_N_RAILS; i++)
+      *natural += WAYTATOR_TIMELINE_RAIL_GAP + heights[i];
   }
 }
 
@@ -2541,16 +2591,9 @@ waytator_video_timeline_size_allocate(GtkWidget *widget,
                                       int        baseline)
 {
   WaytatorVideoTimeline *self = WAYTATOR_VIDEO_TIMELINE(widget);
-  const double natural = WAYTATOR_TIMELINE_VIDEO_HEIGHT
-                       + WAYTATOR_TIMELINE_AUDIO_HEIGHT
-                       + waytator_video_timeline_objects_height(self);
-  const double room = MAX(0, height - WAYTATOR_TIMELINE_RULER_HEIGHT - 3 * WAYTATOR_TIMELINE_RAIL_GAP
-                                     - WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT);
   graphene_rect_t before[WAYTATOR_TIMELINE_N_RAILS];
+  double heights[WAYTATOR_TIMELINE_N_RAILS];
   gboolean same;
-  double objects;
-  double video;
-  double audio;
   double y;
 
   (void) baseline;
@@ -2558,27 +2601,18 @@ waytator_video_timeline_size_allocate(GtkWidget *widget,
   gtk_widget_measure(self->accent, GTK_ORIENTATION_HORIZONTAL, -1, NULL, NULL, NULL, NULL);
   gtk_widget_allocate(self->accent, 0, 0, -1, NULL);
 
-  //a taller timeline gives the room to the pictures and the sound, a shorter one shrinks all three alike
-  if (room >= natural) {
-    objects = waytator_video_timeline_objects_height(self);
-    video = round(WAYTATOR_TIMELINE_VIDEO_HEIGHT + (room - natural) * 4 / 7);
-  } else {
-    objects = round(waytator_video_timeline_objects_height(self) * room / natural);
-    video = round(WAYTATOR_TIMELINE_VIDEO_HEIGHT * room / natural);
-  }
-  audio = room - objects - video;
-
   memcpy(before, self->rails, sizeof before);
   self->gutter = width >= WAYTATOR_TIMELINE_GUTTER_MIN_WIDTH ? WAYTATOR_TIMELINE_GUTTER : 0;
   self->track_x = self->gutter + WAYTATOR_TIMELINE_PADDING;
   self->track_width = MAX(1, width - self->gutter - 2 * WAYTATOR_TIMELINE_PADDING);
   self->ruler = GRAPHENE_RECT_INIT(self->gutter, 0, width - self->gutter, WAYTATOR_TIMELINE_RULER_HEIGHT);
+  waytator_video_timeline_share_height(self, height, heights);
   y = WAYTATOR_TIMELINE_RULER_HEIGHT + WAYTATOR_TIMELINE_RAIL_GAP;
-  self->rails[WAYTATOR_VIDEO_RAIL_VIDEO] = GRAPHENE_RECT_INIT(self->gutter, y, width - self->gutter, video);
-  y += video + WAYTATOR_TIMELINE_RAIL_GAP;
-  self->rails[WAYTATOR_VIDEO_RAIL_AUDIO] = GRAPHENE_RECT_INIT(self->gutter, y, width - self->gutter, audio);
-  y += audio + WAYTATOR_TIMELINE_RAIL_GAP;
-  self->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS] = GRAPHENE_RECT_INIT(self->gutter, y, width - self->gutter, objects);
+  for (int i = 0; i < WAYTATOR_TIMELINE_N_RAILS; i++) {
+    self->rails[i] = GRAPHENE_RECT_INIT(self->gutter, y, width - self->gutter, heights[i]);
+    if (heights[i] > 0)
+      y += heights[i] + WAYTATOR_TIMELINE_RAIL_GAP;
+  }
   self->scrollbar = GRAPHENE_RECT_INIT(self->gutter, height - WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT,
                                        width - self->gutter, WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT);
 
@@ -2588,6 +2622,10 @@ waytator_video_timeline_size_allocate(GtkWidget *widget,
     same = graphene_rect_equal(&before[i], &self->rails[i]);
   if (same)
     return;
+
+  //whatever the pointer was on is somewhere else, or gone
+  self->hover = (WaytatorTimelineHit) { .kind = WAYTATOR_TIMELINE_HIT_NONE, .rail = -1 };
+  waytator_video_timeline_set_cursor(self);
 
   //the sound is read for the width alone, so the rail for objects can grow without reading it again
   if (width != self->allocated_width)
@@ -2689,7 +2727,8 @@ waytator_video_timeline_hit(WaytatorVideoTimeline *self,
   for (int i = 0; i < WAYTATOR_TIMELINE_N_RAILS; i++) {
     const graphene_rect_t *row = &self->rails[i];
 
-    if (y >= row->origin.y - WAYTATOR_TIMELINE_RAIL_GAP / 2.0
+    if (row->size.height > 0
+        && y >= row->origin.y - WAYTATOR_TIMELINE_RAIL_GAP / 2.0
         && y < row->origin.y + row->size.height + WAYTATOR_TIMELINE_RAIL_GAP / 2.0)
       hit->rail = i;
   }
@@ -4251,6 +4290,8 @@ waytator_video_timeline_set_annotating(WaytatorVideoTimeline *self,
 
   self->annotating = annotating;
   waytator_video_timeline_update_height(self);
+  //the sound gives way sooner while annotating, also where the rail was high already
+  gtk_widget_queue_allocate(GTK_WIDGET(self));
   waytator_video_timeline_invalidate_chips(self);
 }
 
