@@ -60,17 +60,20 @@ waytator_video_writer_set_listening(WaytatorVideoWriter *self,
   g_clear_pointer(&self->caught, g_free);
   g_array_set_size(self->held, 0);
   gtk_entry_set_placeholder_text(GTK_ENTRY(self->entry), listening ? "Press a shortcut" : NULL);
-  gtk_widget_set_sensitive(self->listen_button, !listening);
   gtk_stack_set_visible_child_name(self->hints, listening ? "listening" : "typing");
 }
 
 //every key press is taken from here on, whatever it would do otherwise. nothing in the popover but the popover itself has
-//the keyboard meanwhile, or the entry would type them too
+//the keyboard meanwhile, or the entry would type them too. again while it listens starts over, and the button for it is
+//never insensitive: GTK gives a button that was no clicks until the pointer moves
 static void
 waytator_video_writer_listen(WaytatorVideoWriter *self)
 {
-  g_free(self->before);
-  self->before = g_strdup(gtk_editable_get_text(self->entry));
+  //half a shortcut is nothing to come back to
+  if (!self->listening || self->caught != NULL) {
+    g_free(self->before);
+    self->before = g_strdup(gtk_editable_get_text(self->entry));
+  }
   waytator_video_writer_show(self, "");
   waytator_video_writer_set_listening(self, TRUE);
   gtk_widget_grab_focus(self->content);

@@ -969,6 +969,12 @@ test_listen_key(GtkWidget      *popover,
   g_assert_not_reached();
 }
 
+static gboolean
+test_is_listening(GtkWidget *entry)
+{
+  return g_strcmp0(gtk_entry_get_placeholder_text(GTK_ENTRY(entry)), "Press a shortcut") == 0;
+}
+
 //the popover for a shortcut listens until a whole one was pressed and let go of, and then gives the keyboard to its entry
 static void
 test_records_a_shortcut(void)
@@ -984,7 +990,7 @@ test_records_a_shortcut(void)
   entry = test_find_entry(test);
   popover = gtk_widget_get_ancestor(entry, GTK_TYPE_POPOVER);
   again = gtk_widget_get_next_sibling(entry);
-  g_assert_false(gtk_widget_get_sensitive(again));
+  g_assert_true(test_is_listening(entry));
 
   test_listen_key(popover, "key-pressed", GDK_KEY_Control_L, 0);
   g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, "Ctrl+");
@@ -995,9 +1001,9 @@ test_records_a_shortcut(void)
   test_listen_key(popover, "key-pressed", GDK_KEY_w, GDK_CONTROL_MASK);
   test_listen_key(popover, "key-released", GDK_KEY_w, GDK_CONTROL_MASK);
   test_listen_key(popover, "key-released", GDK_KEY_q, GDK_CONTROL_MASK);
-  g_assert_false(gtk_widget_get_sensitive(again));
+  g_assert_true(test_is_listening(entry));
   test_listen_key(popover, "key-released", GDK_KEY_Control_L, GDK_CONTROL_MASK);
-  g_assert_true(gtk_widget_get_sensitive(again));
+  g_assert_false(test_is_listening(entry));
   g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, "Ctrl+Q");
   g_assert_cmpuint(test_n_objects(test), ==, 0);
 
@@ -1016,6 +1022,41 @@ test_records_a_shortcut(void)
   test_listen_key(popover, "key-pressed", GDK_KEY_Shift_L, 0);
   gtk_popover_popdown(GTK_POPOVER(popover));
   g_assert_cmpuint(test_n_objects(test), ==, 1);
+}
+
+//the button takes a click at any time, also while it listens already. one that wasn't sensitive then would miss the next
+//click of a pointer that rests on it: GTK gives a button that was no clicks until the pointer moves
+static void
+test_records_again_and_again(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkEditable *entry;
+  GtkWidget *popover;
+  GtkWidget *again;
+
+  test_press_key(test, GDK_KEY_y, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  entry = GTK_EDITABLE(test_find_entry(test));
+  popover = gtk_widget_get_ancestor(GTK_WIDGET(entry), GTK_TYPE_POPOVER);
+  again = gtk_widget_get_next_sibling(GTK_WIDGET(entry));
+
+  test_listen_key(popover, "key-pressed", GDK_KEY_c, 0);
+  test_listen_key(popover, "key-released", GDK_KEY_c, 0);
+  g_assert_cmpstr(gtk_editable_get_text(entry), ==, "C");
+  test_click(again);
+  g_assert_true(test_is_listening(GTK_WIDGET(entry)));
+  g_assert_true(gtk_widget_is_sensitive(again));
+
+  //what is half pressed is forgotten
+  test_listen_key(popover, "key-pressed", GDK_KEY_Control_L, 0);
+  g_assert_cmpstr(gtk_editable_get_text(entry), ==, "Ctrl+");
+  test_click(again);
+  g_assert_cmpstr(gtk_editable_get_text(entry), ==, "");
+  g_assert_true(test_is_listening(GTK_WIDGET(entry)));
+  //and without another whole one, the last whole one is there again
+  gtk_popover_popdown(GTK_POPOVER(popover));
+  g_assert_cmpstr(test_stroke(test, 0)->text, ==, "C");
 }
 
 //--- shortcuts
@@ -1280,6 +1321,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/nudges", test_nudges);
   g_test_add_func("/video-editor/writes-a-text", test_writes_a_text);
   g_test_add_func("/video-editor/records-a-shortcut", test_records_a_shortcut);
+  g_test_add_func("/video-editor/records-again-and-again", test_records_again_and_again);
   g_test_add_func("/video-editor/badges-go-by-the-video", test_badges_go_by_the_video);
   g_test_add_func("/video-editor/preferences-say-where-keys-work", test_preferences_say_where_keys_work);
   g_test_add_func("/video-editor/an-image-gets-its-tools-back", test_an_image_gets_its_tools_back);
