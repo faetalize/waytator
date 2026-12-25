@@ -63,6 +63,73 @@ n_blocks(WaytatorVideoEdit *edit,
   return blocks->len;
 }
 
+//the timeline's grid only goes by the rate and the length, so one frame is enough where no frame is looked at
+static WaytatorVideoEdit *
+make_long_edit(int    rate,
+               gint64 length)
+{
+  g_autoptr(WaytatorVideoFrames) frames = waytator_video_frames_new(1);
+
+  frames->keyframe[0] = TRUE;
+  frames->duration = length;
+  frames->rate_num = rate;
+  return waytator_video_edit_new(frames, 640, 480, FALSE);
+}
+
+static void
+set_speed(WaytatorVideoEdit *edit,
+          gint64             start,
+          gint64             end,
+          double             speed)
+{
+  const WaytatorVideoSegment values = { .speed = speed };
+
+  g_assert_true(waytator_video_edit_set(edit, start, end, &values, WAYTATOR_VIDEO_FIELD_SPEED));
+}
+
+static WaytatorStroke *
+make_stroke(WaytatorTool tool,
+            double       width)
+{
+  WaytatorStroke *stroke = g_new0(WaytatorStroke, 1);
+
+  stroke->tool = tool;
+  stroke->width = width;
+  stroke->points = g_array_new(FALSE, FALSE, sizeof(WaytatorPoint));
+  return stroke;
+}
+
+static guint
+add_object(WaytatorVideoEdit *edit,
+           WaytatorTool       tool,
+           gint64             start,
+           gint64             end)
+{
+  g_autoptr(WaytatorVideoObject) object = waytator_video_object_new(make_stroke(tool, 5.0));
+
+  return waytator_video_edit_add_object(edit, object, start, end);
+}
+
+static guint
+n_objects(WaytatorVideoEdit *edit)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
+
+  return waytator_video_state_get_objects(state)->len;
+}
+
+#define assert_object(edit, id, expected_start, expected_end) \
+  G_STMT_START { \
+    const guint id_ = (id); \
+    g_autoptr(WaytatorVideoState) state_ = waytator_video_edit_get_state(edit); \
+    const WaytatorVideoPlacedObject *placed_ = waytator_video_objects_find(waytator_video_state_get_objects(state_), \
+                                                                           id_); \
+\
+    g_assert_nonnull(placed_); \
+    g_assert_cmpint(placed_->start, ==, (expected_start)); \
+    g_assert_cmpint(placed_->end, ==, (expected_end)); \
+  } G_STMT_END
+
 static void
 test_new(void)
 {
@@ -412,6 +479,8 @@ test_locked(void)
   g_autoptr(WaytatorVideoState) after = NULL;
   const WaytatorVideoCrop crop = { 100, 50, 800, 402 };
   const WaytatorVideoSegment values = { .speed = 2.0 };
+  const guint line = add_object(edit, WAYTATOR_TOOL_LINE, 0, MS(500));
+  g_autoptr(WaytatorVideoObject) blur = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_BLUR, 32.0));
   guint changes = 0;
 
   //something to undo and something to redo
@@ -434,6 +503,10 @@ test_locked(void)
   g_assert_false(waytator_video_edit_set(edit, 0, MS(500), &values, WAYTATOR_VIDEO_FIELD_SPEED));
   g_assert_false(waytator_video_edit_set_crop(edit, &crop));
   g_assert_false(waytator_video_edit_set_rotation(edit, 1));
+  g_assert_cmpuint(waytator_video_edit_add_object(edit, blur, 0, MS(500)), ==, 0);
+  g_assert_false(waytator_video_edit_remove_objects(edit, &line, 1));
+  g_assert_false(waytator_video_edit_set_object_times(edit, line, MS(100), MS(200)));
+  g_assert_false(waytator_video_edit_set_object(edit, line, blur));
   g_assert_false(waytator_video_edit_undo(edit));
   after = waytator_video_edit_get_state(edit);
   g_assert_true(after == before);
@@ -654,18 +727,6 @@ test_held_frame(void)
   }
 }
 
-static WaytatorStroke *
-make_stroke(WaytatorTool tool,
-            double       width)
-{
-  WaytatorStroke *stroke = g_new0(WaytatorStroke, 1);
-
-  stroke->tool = tool;
-  stroke->width = width;
-  stroke->points = g_array_new(FALSE, FALSE, sizeof(WaytatorPoint));
-  return stroke;
-}
-
 //a list keeps its objects whatever becomes of the list or the caller they came from, and a copy of it is another list
 static void
 test_object_lists(void)
@@ -721,6 +782,318 @@ test_object_lists_same(void)
 }
 
 static void
+test_object_add(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_edit();
+  guint line;
+  guint blur;
+
+  //off the grid they go on the nearest step, and at least a step is left
+  line = add_object(edit, WAYTATOR_TOOL_LINE, MS(130), MS(480));
+  g_assert_cmpuint(line, !=, 0);
+  assert_object(edit, line, MS(100), MS(500));
+  blur = add_object(edit, WAYTATOR_TOOL_BLUR, MS(600), MS(610));
+  g_assert_cmpuint(blur, !=, line);
+  assert_object(edit, blur, MS(600), MS(700));
+  assert_object(edit, add_object(edit, WAYTATOR_TOOL_LINE, -MS(500), MS(5000)), 0, MS(1000));
+  assert_object(edit, add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(1000)), MS(900), MS(1000));
+  g_assert_cmpuint(n_objects(edit), ==, 4);
+  g_assert_true(waytator_video_edit_has_unsaved_changes(edit));
+
+  g_assert_true(waytator_video_edit_undo(edit));
+  g_assert_cmpuint(n_objects(edit), ==, 3);
+  g_assert_true(waytator_video_edit_redo(edit));
+  g_assert_cmpuint(n_objects(edit), ==, 4);
+
+  g_assert_false(waytator_video_edit_remove_objects(edit, (guint[]) { 4000 }, 1));
+  g_assert_true(waytator_video_edit_remove_objects(edit, (guint[]) { line, 4000, blur }, 3));
+  g_assert_cmpuint(n_objects(edit), ==, 2);
+  g_assert_true(waytator_video_edit_undo(edit));
+  assert_object(edit, line, MS(100), MS(500));
+
+  while (waytator_video_edit_undo(edit));
+  g_assert_cmpuint(n_objects(edit), ==, 0);
+  g_assert_false(waytator_video_edit_has_unsaved_changes(edit));
+}
+
+//a cut after a stretch played at another speed can lie between two steps. an object ending or starting there does so
+//exactly, or it would show with a frame from the other side
+static void
+test_object_add_at_edge(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(30, MS(10000));
+  g_autoptr(WaytatorVideoState) state = NULL;
+  gint64 edge;
+  gint64 end;
+  guint first;
+
+  set_speed(edit, MS(3000), MS(5000), 0.7);
+  state = waytator_video_edit_get_state(edit);
+  edge = waytator_video_state_get_segment_start(state, 2);
+  g_assert_cmpint(edge, ==, 5857143);
+
+  first = add_object(edit, WAYTATOR_TOOL_LINE, MS(4000), edge - 40);
+  assert_object(edit, first, MS(4000), edge);
+  assert_object(edit, add_object(edit, WAYTATOR_TOOL_LINE, edge + 40, MS(7000)), edge, MS(7000));
+  //too far from it to be meant for it
+  assert_object(edit, add_object(edit, WAYTATOR_TOOL_LINE, edge + 60, MS(7000)), 5866667, MS(7000));
+
+  //the end of the video can lie between two steps as well
+  end = waytator_video_state_get_duration(state);
+  g_assert_cmpint(waytator_video_state_snap_time(state, end), !=, end);
+  assert_object(edit, add_object(edit, WAYTATOR_TOOL_LINE, MS(9000), MS(90000)), MS(9000), end);
+
+  //and so can another object, once moved up against that edge
+  g_assert_true(waytator_video_edit_set_object_times(edit, first, edge, edge + edge - MS(4000)));
+  assert_object(edit,
+                add_object(edit, WAYTATOR_TOOL_LINE, edge + edge - MS(4000) - 40, MS(9000)),
+                edge + edge - MS(4000),
+                MS(9000));
+}
+
+//an object shows with exactly the frames of the stretch it is given, and one up to the end with the last frame too. at
+//24 a second this video ends a microsecond after its last frame starts
+static void
+test_objects_at(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(24, MS(4000));
+  g_autoptr(WaytatorVideoState) state = NULL;
+  gint64 last;
+  gint64 edge;
+  guint line;
+  guint blur;
+  guint after;
+
+  set_speed(edit, 0, 166667, 0.25);
+  state = waytator_video_edit_get_state(edit);
+  last = waytator_video_state_step_time(state, waytator_video_state_get_n_steps(state) - 1);
+  edge = waytator_video_state_get_segment_start(state, 1);
+  g_assert_cmpint(waytator_video_state_get_duration(state), ==, last + 1);
+
+  line = add_object(edit, WAYTATOR_TOOL_LINE, MS(250), MS(90000));
+  blur = add_object(edit, WAYTATOR_TOOL_BLUR, MS(500), MS(1000));
+  after = add_object(edit, WAYTATOR_TOOL_LINE, edge, MS(1000));
+  g_clear_pointer(&state, waytator_video_state_unref);
+  state = waytator_video_edit_get_state(edit);
+
+  for (gint64 step = 0; step < waytator_video_state_get_n_steps(state); step++) {
+    const gint64 time = waytator_video_state_step_time(state, step);
+    g_autoptr(GArray) shown = waytator_video_state_objects_at(state, time);
+    guint segment;
+
+    g_assert_true(waytator_video_state_frame_at(state, time, &segment, NULL));
+    g_assert_cmpint(waytator_video_objects_find(shown, line) != NULL, ==, step >= 6);
+    g_assert_cmpint(waytator_video_objects_find(shown, blur) != NULL, ==, step >= 12 && step < 24);
+    //with the first frame of its segment, not with the one before
+    g_assert_cmpint(waytator_video_objects_find(shown, after) != NULL, ==, segment == 1 && step < 24);
+  }
+
+  //the very end shows the last frame, and what is on it. a time before the start is the start
+  {
+    g_autoptr(GArray) end = waytator_video_state_objects_at(state, last + 1);
+    g_autoptr(GArray) before = waytator_video_state_objects_at(state, -MS(400));
+
+    g_assert_cmpuint(end->len, ==, 1);
+    g_assert_cmpuint(before->len, ==, 0);
+  }
+
+  //the blur was drawn after the line and still lies beneath it
+  {
+    g_autoptr(GArray) shown = waytator_video_state_objects_at(state, MS(750));
+
+    g_assert_cmpuint(shown->len, ==, 3);
+    g_assert_cmpuint(waytator_video_objects_get(shown, 0)->id, ==, blur);
+    g_assert_cmpuint(waytator_video_objects_get(shown, 1)->id, ==, line);
+    g_assert_cmpuint(waytator_video_objects_get(shown, 2)->id, ==, after);
+    g_assert_cmpuint(waytator_video_objects_get(waytator_video_state_get_objects(state), 0)->id, ==, line);
+  }
+}
+
+static void
+test_objects_between(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_edit();
+  const guint first = add_object(edit, WAYTATOR_TOOL_LINE, MS(100), MS(300));
+  const guint second = add_object(edit, WAYTATOR_TOOL_BLUR, MS(500), MS(700));
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
+  const struct {
+    gint64 start;
+    gint64 end;
+    gboolean first;
+    gboolean second;
+  } stretches[] = {
+    { 0, MS(100), FALSE, FALSE },
+    { 0, MS(200), TRUE, FALSE },
+    { MS(200), MS(600), TRUE, TRUE },
+    { MS(300), MS(500), FALSE, FALSE },
+    { MS(300), MS(600), FALSE, TRUE },
+    { MS(700), MS(1000), FALSE, FALSE },
+    { MS(200), MS(200), FALSE, FALSE },
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS(stretches); i++) {
+    g_autoptr(GArray) shown = waytator_video_state_objects_between(state, stretches[i].start, stretches[i].end);
+
+    g_test_message("%u", i);
+    g_assert_cmpint(waytator_video_objects_find(shown, first) != NULL, ==, stretches[i].first);
+    g_assert_cmpint(waytator_video_objects_find(shown, second) != NULL, ==, stretches[i].second);
+    if (shown->len == 2)
+      g_assert_cmpuint(waytator_video_objects_get(shown, 0)->id, ==, second);
+  }
+}
+
+static void
+test_new_object_times(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(8000));
+  g_autoptr(WaytatorVideoEdit) brief = make_edit();
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
+  g_autoptr(WaytatorVideoState) brief_state = waytator_video_edit_get_state(brief);
+  gint64 start;
+  gint64 end;
+
+  waytator_video_state_get_new_object_times(state, WAYTATOR_TOOL_ARROW, MS(1230), &start, &end);
+  g_assert_cmpint(start, ==, MS(1200));
+  g_assert_cmpint(end, ==, MS(4200));
+  waytator_video_state_get_new_object_times(state, WAYTATOR_TOOL_ARROW, MS(7900), &start, &end);
+  g_assert_cmpint(start, ==, MS(5000));
+  g_assert_cmpint(end, ==, MS(8000));
+  waytator_video_state_get_new_object_times(state, WAYTATOR_TOOL_BLUR, MS(1200), &start, &end);
+  g_assert_cmpint(start, ==, MS(1200));
+  g_assert_cmpint(end, ==, MS(8000));
+  waytator_video_state_get_new_object_times(brief_state, WAYTATOR_TOOL_ARROW, MS(500), &start, &end);
+  g_assert_cmpint(start, ==, 0);
+  g_assert_cmpint(end, ==, MS(1000));
+}
+
+static void
+test_object_times(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(8000));
+  const guint id = add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(2000));
+
+  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(1000), MS(2570)));
+  assert_object(edit, id, MS(1000), MS(2600));
+  g_assert_false(waytator_video_edit_set_object_times(edit, id, MS(1000), MS(2600)));
+  g_assert_false(waytator_video_edit_set_object_times(edit, id + 100, MS(1000), MS(2700)));
+
+  //an end dragged past the other stops a step before it
+  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(4000), MS(2600)));
+  assert_object(edit, id, MS(2500), MS(2600));
+  g_assert_false(waytator_video_edit_set_object_times(edit, id, MS(2500), 0));
+  assert_object(edit, id, MS(2500), MS(2600));
+  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(1000), MS(2600)));
+
+  //moved whole it keeps its length, also against the ends of the video
+  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(1230), MS(2830)));
+  assert_object(edit, id, MS(1200), MS(2800));
+  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(7000), MS(8600)));
+  assert_object(edit, id, MS(6400), MS(8000));
+  g_assert_true(waytator_video_edit_set_object_times(edit, id, -MS(100), MS(1500)));
+  assert_object(edit, id, 0, MS(1600));
+}
+
+//an object as long as a stretch of footage that ends between two steps keeps that length wherever it is dragged
+static void
+test_object_times_off_grid(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(30, MS(10000));
+  g_autoptr(WaytatorVideoState) state = NULL;
+  gint64 edge;
+  gint64 length;
+  guint id;
+
+  set_speed(edit, MS(3000), MS(5000), 0.7);
+  state = waytator_video_edit_get_state(edit);
+  edge = waytator_video_state_get_segment_start(state, 2);
+  length = edge - MS(3000);
+  id = add_object(edit, WAYTATOR_TOOL_LINE, MS(3000), edge);
+  assert_object(edit, id, MS(3000), edge);
+
+  for (gint64 by = MS(10); by < MS(2000); by += MS(7)) {
+    g_autoptr(WaytatorVideoState) moved = NULL;
+    const WaytatorVideoPlacedObject *placed;
+
+    waytator_video_edit_set_object_times(edit, id, MS(3000) + by, edge + by);
+    moved = waytator_video_edit_get_state(edit);
+    placed = waytator_video_objects_find(waytator_video_state_get_objects(moved), id);
+    g_assert_cmpint(placed->end - placed->start, ==, length);
+    g_assert_cmpint(ABS(placed->start - MS(3000) - by), <=, 16667);
+    g_assert_cmpint(waytator_video_state_snap_time(moved, placed->start), ==, placed->start);
+  }
+
+  //its start against the edge, then its end
+  g_assert_true(waytator_video_edit_set_object_times(edit, id, edge, edge + length));
+  assert_object(edit, id, edge, edge + length);
+  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(3000) + 30, edge + 30));
+  assert_object(edit, id, MS(3000), edge);
+}
+
+//objects dragged together stay as far apart as they were, and are one step to undo
+static void
+test_objects_times_together(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(8000));
+  const guint first = add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(2000));
+  const guint second = add_object(edit, WAYTATOR_TOOL_LINE, MS(4000), MS(6000));
+  const guint other = add_object(edit, WAYTATOR_TOOL_LINE, MS(3000), MS(3500));
+  guint changes = 0;
+
+  g_signal_connect_swapped(edit, "changed", G_CALLBACK(g_atomic_int_inc), &changes);
+  g_assert_true(waytator_video_edit_set_objects_times(edit,
+                                                      (WaytatorVideoObjectTimes[]) {
+                                                        { first, MS(6000), MS(7000) },
+                                                        { 4000, MS(6000), MS(7000) },
+                                                        { other, MS(2500), MS(3500) },
+                                                        { second, MS(9000), MS(11000) },
+                                                      },
+                                                      4));
+  g_assert_cmpuint(changes, ==, 1);
+  assert_object(edit, first, MS(3000), MS(4000));
+  assert_object(edit, second, MS(6000), MS(8000));
+  assert_object(edit, other, MS(2500), MS(3500));
+  g_assert_true(waytator_video_edit_undo(edit));
+  assert_object(edit, first, MS(1000), MS(2000));
+  assert_object(edit, second, MS(4000), MS(6000));
+  assert_object(edit, other, MS(3000), MS(3500));
+}
+
+static void
+test_set_objects(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_edit();
+  const guint first = add_object(edit, WAYTATOR_TOOL_LINE, MS(100), MS(300));
+  const guint second = add_object(edit, WAYTATOR_TOOL_LINE, MS(200), MS(400));
+  g_autoptr(WaytatorVideoObject) same = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_LINE, 5.0));
+  g_autoptr(WaytatorVideoObject) thick = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_LINE, 9.0));
+  g_autoptr(WaytatorVideoState) before = waytator_video_edit_get_state(edit);
+  g_autoptr(WaytatorVideoState) after = NULL;
+  const GArray *was = waytator_video_state_get_objects(before);
+  const GArray *now;
+  guint changes = 0;
+
+  g_signal_connect_swapped(edit, "changed", G_CALLBACK(g_atomic_int_inc), &changes);
+  g_assert_false(waytator_video_edit_set_object(edit, first, same));
+  g_assert_false(waytator_video_edit_set_object(edit, 4000, thick));
+  g_assert_true(waytator_video_edit_set_objects(edit,
+                                                (guint[]) { second, 4000, first },
+                                                (WaytatorVideoObject *[]) { thick, thick, same },
+                                                3));
+  g_assert_cmpuint(changes, ==, 1);
+
+  after = waytator_video_edit_get_state(edit);
+  now = waytator_video_state_get_objects(after);
+  g_assert_cmpuint(waytator_video_objects_get(now, 0)->id, ==, first);
+  g_assert_true(waytator_video_objects_get(now, 0)->object == waytator_video_objects_get(was, 0)->object);
+  g_assert_true(waytator_video_objects_get(now, 1)->object == thick);
+  assert_object(edit, second, MS(200), MS(400));
+  //the version from before still has what it had
+  g_assert_cmpfloat(waytator_video_object_get_stroke(waytator_video_objects_get(was, 1)->object)->width, ==, 5.0);
+  g_assert_true(waytator_video_state_same_footage(before, after));
+  g_assert_false(waytator_video_state_equal(before, after));
+}
+
+static void
 test_blur_cells(void)
 {
   const struct {
@@ -771,6 +1144,15 @@ main(int   argc,
   g_test_add_func("/video-edit/object-lists", test_object_lists);
   g_test_add_func("/video-edit/object-lists-same", test_object_lists_same);
   g_test_add_func("/video-edit/blur-cells", test_blur_cells);
+  g_test_add_func("/video-edit/object-add", test_object_add);
+  g_test_add_func("/video-edit/object-add-at-edge", test_object_add_at_edge);
+  g_test_add_func("/video-edit/objects-at", test_objects_at);
+  g_test_add_func("/video-edit/objects-between", test_objects_between);
+  g_test_add_func("/video-edit/new-object-times", test_new_object_times);
+  g_test_add_func("/video-edit/object-times", test_object_times);
+  g_test_add_func("/video-edit/object-times-off-grid", test_object_times_off_grid);
+  g_test_add_func("/video-edit/objects-times-together", test_objects_times_together);
+  g_test_add_func("/video-edit/set-objects", test_set_objects);
 
   return g_test_run();
 }

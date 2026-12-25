@@ -6,6 +6,7 @@
 //edits put their edges on the timeline's grid, and rounding a source time back and forth at a speed leaves an
 //edge a few microseconds either side of its step. far less than any step, so an edge this close counts as on it
 #define WAYTATOR_VIDEO_EDGE_SLACK 50
+#define WAYTATOR_VIDEO_NEW_OBJECT_LENGTH (3 * WAYTATOR_VIDEO_SECOND)
 
 struct _WaytatorVideoState {
   WaytatorVideoFrames *frames;
@@ -15,6 +16,8 @@ struct _WaytatorVideoState {
   GArray *segments;
   //where each segment starts on the timeline, and one more for the end
   gint64 *starts;
+  //never changed once a state has it, so states with the same objects share one list
+  GArray *objects;
   WaytatorVideoCrop crop;
   int rotation;
 };
@@ -49,6 +52,7 @@ waytator_video_state_clear(gpointer data)
   g_clear_pointer(&state->frames, waytator_video_frames_unref);
   g_clear_pointer(&state->segments, g_array_unref);
   g_clear_pointer(&state->starts, g_free);
+  g_clear_pointer(&state->objects, g_array_unref);
 }
 
 WaytatorVideoState *
@@ -80,9 +84,19 @@ waytator_video_state_copy(const WaytatorVideoState *state)
   copy->source_height = state->source_height;
   copy->has_audio = state->has_audio;
   copy->segments = g_array_copy(state->segments);
+  copy->objects = g_array_ref(state->objects);
   copy->crop = state->crop;
   copy->rotation = state->rotation;
   return copy;
+}
+
+//gives an unfinished state other objects, and takes the list over
+static void
+waytator_video_state_take_objects(WaytatorVideoState *state,
+                                  GArray             *objects)
+{
+  g_array_unref(state->objects);
+  state->objects = objects;
 }
 
 static WaytatorVideoSegment *
@@ -166,13 +180,10 @@ waytator_video_state_finish(WaytatorVideoState *state)
   waytator_video_state_layout(state);
 }
 
-gboolean
-waytator_video_state_equal(const WaytatorVideoState *first,
-                           const WaytatorVideoState *second)
+static gboolean
+waytator_video_state_footage_equal(const WaytatorVideoState *first,
+                                   const WaytatorVideoState *second)
 {
-  if (first == second)
-    return TRUE;
-
   if (first->segments->len != second->segments->len
       || first->rotation != second->rotation
       || memcmp(&first->crop, &second->crop, sizeof first->crop) != 0)
@@ -191,11 +202,47 @@ waytator_video_state_equal(const WaytatorVideoState *first,
   return TRUE;
 }
 
+//whether two states have the same objects at the same times, give or take the slack
+static gboolean
+waytator_video_state_objects_equal(const WaytatorVideoState *first,
+                                   const WaytatorVideoState *second,
+                                   gint64                    slack)
+{
+  if (first->objects == second->objects)
+    return TRUE;
+  if (first->objects->len != second->objects->len)
+    return FALSE;
+
+  for (guint i = 0; i < first->objects->len; i++) {
+    const WaytatorVideoPlacedObject *left = waytator_video_objects_get(first->objects, i);
+    const WaytatorVideoPlacedObject *right = waytator_video_objects_get(second->objects, i);
+
+    if (ABS(left->start - right->start) > slack
+        || ABS(left->end - right->end) > slack
+        || !waytator_video_object_equal(left->object, right->object))
+      return FALSE;
+  }
+
+  return TRUE;
+}
+
+gboolean
+waytator_video_state_equal(const WaytatorVideoState *first,
+                           const WaytatorVideoState *second)
+{
+  if (first == second)
+    return TRUE;
+
+  //following footage there and back at a speed can move an object by a few microseconds, which shows nowhere
+  return waytator_video_state_footage_equal(first, second)
+      && waytator_video_state_objects_equal(first, second, WAYTATOR_VIDEO_EDGE_SLACK);
+}
+
 gboolean
 waytator_video_state_same_footage(const WaytatorVideoState *first,
                                   const WaytatorVideoState *second)
 {
-  if (!waytator_video_state_equal(first, second))
+  if (!waytator_video_state_footage_equal(first, second))
     return FALSE;
 
   for (guint i = 0; i < first->segments->len; i++) {
@@ -209,24 +256,66 @@ waytator_video_state_same_footage(const WaytatorVideoState *first,
   return TRUE;
 }
 
+//whether nothing at all differs, not even the ids
+static gboolean
+waytator_video_state_identical(const WaytatorVideoState *first,
+                               const WaytatorVideoState *second)
+{
+  if (!waytator_video_state_same_footage(first, second) || !waytator_video_state_objects_equal(first, second, 0))
+    return FALSE;
+
+  for (guint i = 0; i < first->objects->len; i++) {
+    if (waytator_video_objects_get(first->objects, i)->id != waytator_video_objects_get(second->objects, i)->id)
+      return FALSE;
+  }
+
+  return TRUE;
+}
+
+//the time whose segment and objects show at a time. an edge a hair after a step still counts as on it, and the very
+//end shows what the last frame does, the way a player stopped at the end does
+static gint64
+waytator_video_state_shown_time(const WaytatorVideoState *state,
+                                gint64                    time)
+{
+  return MIN(MAX(time, 0) + WAYTATOR_VIDEO_EDGE_SLACK, waytator_video_state_get_duration(state) - 1);
+}
+
 const GArray *
 waytator_video_state_get_objects(const WaytatorVideoState *state)
 {
-  static const GArray none = { NULL, 0 };
+  return state->objects;
+}
 
-  (void) state;
+//the objects over any of the timeline from first to last, blurs first
+static GArray *
+waytator_video_state_objects_shown(const WaytatorVideoState *state,
+                                   gint64                    first,
+                                   gint64                    last)
+{
+  GArray *shown = waytator_video_objects_new();
 
-  return &none;
+  for (int blurs = 1; blurs >= 0; blurs--) {
+    for (guint i = 0; i < state->objects->len; i++) {
+      const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(state->objects, i);
+
+      if (placed->start <= last
+          && first < placed->end
+          && waytator_video_object_is_blur(placed->object) == (blurs == 1))
+        waytator_video_objects_add(shown, placed->id, placed->start, placed->end, placed->object);
+    }
+  }
+
+  return shown;
 }
 
 GArray *
 waytator_video_state_objects_at(const WaytatorVideoState *state,
                                 gint64                    time)
 {
-  (void) state;
-  (void) time;
+  const gint64 shown = waytator_video_state_shown_time(state, time);
 
-  return waytator_video_objects_new();
+  return waytator_video_state_objects_shown(state, shown, shown);
 }
 
 GArray *
@@ -234,11 +323,11 @@ waytator_video_state_objects_between(const WaytatorVideoState *state,
                                      gint64                    start,
                                      gint64                    end)
 {
-  (void) state;
-  (void) start;
-  (void) end;
+  //without the slack, so what starts with the next segment isn't counted to the stretch of the one before
+  if (end <= start)
+    return waytator_video_objects_new();
 
-  return waytator_video_objects_new();
+  return waytator_video_state_objects_shown(state, start, end - 1);
 }
 
 void
@@ -248,10 +337,11 @@ waytator_video_state_get_new_object_times(const WaytatorVideoState *state,
                                           gint64                   *start,
                                           gint64                   *end)
 {
-  (void) tool;
+  const gint64 duration = waytator_video_state_get_duration(state);
+  const gint64 latest = MAX(duration - WAYTATOR_VIDEO_NEW_OBJECT_LENGTH, 0);
 
-  *start = time;
-  *end = waytator_video_state_get_duration(state);
+  *start = waytator_video_state_snap_time(state, MIN(time, latest));
+  *end = tool == WAYTATOR_TOOL_BLUR || time >= latest ? duration : *start + WAYTATOR_VIDEO_NEW_OBJECT_LENGTH;
 }
 
 const WaytatorVideoFrames *
@@ -421,10 +511,8 @@ waytator_video_state_frame_at(const WaytatorVideoState *state,
   if (state->segments->len == 0)
     return FALSE;
 
-  //the very end shows the last frame, the way a player stopped at the end does
+  index = waytator_video_state_segment_at(state, waytator_video_state_shown_time(state, time));
   time = CLAMP(time, 0, duration - 1);
-  //a segment starting a hair after the step still starts on it
-  index = waytator_video_state_segment_at(state, MIN(time + WAYTATOR_VIDEO_EDGE_SLACK, duration - 1));
   source_time = waytator_video_state_source_in_segment(state, index, time);
   if (segment_index != NULL)
     *segment_index = index;
@@ -600,6 +688,7 @@ waytator_video_edit_new(WaytatorVideoFrames *frames,
   state->source_height = height;
   state->has_audio = has_audio;
   state->segments = g_array_new(FALSE, FALSE, sizeof(WaytatorVideoSegment));
+  state->objects = waytator_video_objects_new();
   state->crop = (WaytatorVideoCrop) { 0, 0, MAX(2, width & ~1), MAX(2, height & ~1) };
   g_array_append_val(state->segments, ((WaytatorVideoSegment) {
     .id = self->next_id++,
@@ -626,7 +715,7 @@ waytator_video_edit_commit(WaytatorVideoEdit  *self,
                            WaytatorVideoState *state)
 {
   waytator_video_state_finish(state);
-  if (self->locked || waytator_video_state_same_footage(state, self->state)) {
+  if (self->locked || waytator_video_state_identical(state, self->state)) {
     waytator_video_state_unref(state);
     return FALSE;
   }
@@ -1115,18 +1204,161 @@ waytator_video_edit_set_rotation(WaytatorVideoEdit *self,
   return waytator_video_edit_commit(self, state);
 }
 
+static WaytatorVideoPlacedObject *
+waytator_video_objects_entry(GArray *objects,
+                             guint   index)
+{
+  return &g_array_index(objects, WaytatorVideoPlacedObject, index);
+}
+
+//-1 when no object has that id
+static int
+waytator_video_objects_index(const GArray *objects,
+                             guint         id)
+{
+  const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(objects, id);
+
+  return placed != NULL ? (int) (placed - waytator_video_objects_get(objects, 0)) : -1;
+}
+
+static gboolean
+waytator_video_ids_have(const guint *ids,
+                        guint        n_ids,
+                        guint        id)
+{
+  for (guint i = 0; i < n_ids; i++) {
+    if (ids[i] == id)
+      return TRUE;
+  }
+
+  return FALSE;
+}
+
+static gboolean
+waytator_video_edit_commit_objects(WaytatorVideoEdit *self,
+                                   GArray            *objects)
+{
+  WaytatorVideoState *state = waytator_video_state_copy(self->state);
+
+  waytator_video_state_take_objects(state, objects);
+  return waytator_video_edit_commit(self, state);
+}
+
+//the times an object's end goes to exactly when it comes within a hair of them: the edges of the segments and the ends
+//of every object but the ones being moved
+static GArray *
+waytator_video_state_get_edges(const WaytatorVideoState       *state,
+                               const WaytatorVideoObjectTimes *moved,
+                               guint                           n_moved)
+{
+  GArray *edges = g_array_new(FALSE, FALSE, sizeof(gint64));
+
+  g_array_append_vals(edges, state->starts, state->segments->len + 1);
+  for (guint i = 0; i < state->objects->len; i++) {
+    const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(state->objects, i);
+    gboolean moves = FALSE;
+
+    for (guint j = 0; j < n_moved && !moves; j++)
+      moves = moved[j].id == placed->id;
+    if (!moves) {
+      g_array_append_val(edges, placed->start);
+      g_array_append_val(edges, placed->end);
+    }
+  }
+
+  return edges;
+}
+
+//moves a time to the edge nearest it, FALSE when there is none within a hair
+static gboolean
+waytator_video_edges_catch(const GArray *edges,
+                           gint64       *time)
+{
+  gint64 nearest = *time;
+  gint64 distance = WAYTATOR_VIDEO_EDGE_SLACK + 1;
+
+  for (guint i = 0; i < edges->len; i++) {
+    const gint64 edge = g_array_index(edges, gint64, i);
+
+    if (ABS(edge - *time) < distance) {
+      nearest = edge;
+      distance = ABS(edge - *time);
+    }
+  }
+
+  *time = nearest;
+  return distance <= WAYTATOR_VIDEO_EDGE_SLACK;
+}
+
+//where an end of an object asked to be at a time goes
+static gint64
+waytator_video_state_place_end(const WaytatorVideoState *state,
+                               const GArray             *edges,
+                               gint64                    time)
+{
+  const gint64 duration = waytator_video_state_get_duration(state);
+
+  time = CLAMP(time, 0, duration);
+  if (waytator_video_edges_catch(edges, &time))
+    return time;
+
+  time = MIN(waytator_video_state_grid_time(state, waytator_video_state_nearest_step(state, time)), duration);
+  waytator_video_edges_catch(edges, &time);
+  return time;
+}
+
+//keeps the ends of an object a step apart, by moving its start or else its end. where the video ends too soon for that
+//the other one gives way
+static void
+waytator_video_state_keep_step(const WaytatorVideoState *state,
+                               const GArray             *edges,
+                               gboolean                  move_start,
+                               gint64                   *start,
+                               gint64                   *end)
+{
+  const gint64 shortest = waytator_video_frames_grid_time(state->frames, 1) - WAYTATOR_VIDEO_EDGE_SLACK;
+
+  for (int attempt = 0; attempt < 2 && *end - *start < shortest; attempt++) {
+    if (move_start) {
+      //the last step to start early enough
+      *start = waytator_video_frames_grid_time(state->frames,
+                                               waytator_video_frames_grid_step(state->frames, *end - shortest));
+      waytator_video_edges_catch(edges, start);
+    } else {
+      const gint64 step = waytator_video_frames_grid_step(state->frames, *start + shortest);
+
+      //the first step to start late enough
+      *end = waytator_video_frames_grid_time(state->frames, step);
+      if (*end < *start + shortest)
+        *end = waytator_video_frames_grid_time(state->frames, step + 1);
+      *end = MIN(*end, waytator_video_state_get_duration(state));
+      waytator_video_edges_catch(edges, end);
+    }
+    move_start = !move_start;
+  }
+}
+
 guint
 waytator_video_edit_add_object(WaytatorVideoEdit   *self,
                                WaytatorVideoObject *object,
                                gint64               start,
                                gint64               end)
 {
-  (void) self;
-  (void) object;
-  (void) start;
-  (void) end;
+  g_autoptr(GArray) edges = NULL;
+  GArray *objects;
+  guint id;
 
-  return 0;
+  g_return_val_if_fail(object != NULL, 0);
+
+  edges = waytator_video_state_get_edges(self->state, NULL, 0);
+  start = waytator_video_state_place_end(self->state, edges, start);
+  end = waytator_video_state_place_end(self->state, edges, end);
+  waytator_video_state_keep_step(self->state, edges, FALSE, &start, &end);
+
+  id = self->next_id++;
+  objects = waytator_video_objects_copy(self->state->objects);
+  waytator_video_objects_add(objects, id, start, end, object);
+  return waytator_video_edit_commit_objects(self, objects) ? id : 0;
 }
 
 gboolean
@@ -1134,11 +1366,83 @@ waytator_video_edit_remove_objects(WaytatorVideoEdit *self,
                                    const guint       *ids,
                                    guint              n_ids)
 {
-  (void) self;
-  (void) ids;
-  (void) n_ids;
+  GArray *objects = waytator_video_objects_new();
 
-  return FALSE;
+  for (guint i = 0; i < self->state->objects->len; i++) {
+    const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(self->state->objects, i);
+
+    if (!waytator_video_ids_have(ids, n_ids, placed->id))
+      waytator_video_objects_add(objects, placed->id, placed->start, placed->end, placed->object);
+  }
+
+  return waytator_video_edit_commit_objects(self, objects);
+}
+
+//how far the object has to move to get to its times, or 0 when it isn't just moved
+static gint64
+waytator_video_object_times_get_shift(const WaytatorVideoObjectTimes  *times,
+                                      const WaytatorVideoPlacedObject *placed)
+{
+  return times->end - times->start == placed->end - placed->start ? times->start - placed->start : 0;
+}
+
+//how far the objects asked to move as far as the one at first really do. they all move by the same, or what was drawn
+//together would come apart by a step here and there
+static gint64
+waytator_video_state_place_shift(const WaytatorVideoState       *state,
+                                 const GArray                   *edges,
+                                 const WaytatorVideoObjectTimes *times,
+                                 const int                      *indexes,
+                                 guint                           n_times,
+                                 guint                           first)
+{
+  const WaytatorVideoPlacedObject *leading = waytator_video_objects_get(state->objects, (guint) indexes[first]);
+  const gint64 asked = waytator_video_object_times_get_shift(&times[first], leading);
+  gint64 lowest = -leading->start;
+  gint64 highest = waytator_video_state_get_duration(state) - leading->end;
+  gint64 shift;
+
+  for (guint i = first + 1; i < n_times; i++) {
+    if (indexes[i] >= 0) {
+      const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(state->objects, (guint) indexes[i]);
+
+      if (waytator_video_object_times_get_shift(&times[i], placed) == asked) {
+        lowest = MAX(lowest, -placed->start);
+        highest = MIN(highest, waytator_video_state_get_duration(state) - placed->end);
+      }
+    }
+  }
+
+  shift = CLAMP(asked, lowest, highest);
+  if (shift != asked)
+    return shift;
+
+  for (int attempt = 0; attempt < 2; attempt++) {
+    for (guint i = first; i < n_times; i++) {
+      const WaytatorVideoPlacedObject *placed = indexes[i] >= 0
+                                              ? waytator_video_objects_get(state->objects, (guint) indexes[i])
+                                              : NULL;
+      gint64 start;
+      gint64 end;
+
+      if (placed == NULL || waytator_video_object_times_get_shift(&times[i], placed) != asked)
+        continue;
+
+      start = placed->start + shift;
+      if (waytator_video_edges_catch(edges, &start))
+        return CLAMP(start - placed->start, lowest, highest);
+      end = placed->end + shift;
+      if (waytator_video_edges_catch(edges, &end))
+        return CLAMP(end - placed->end, lowest, highest);
+    }
+
+    //on a step an end can come close to an edge, which is what the second look is for
+    shift = waytator_video_state_grid_time(state, waytator_video_state_nearest_step(state, leading->start + shift))
+          - leading->start;
+    shift = CLAMP(shift, lowest, highest);
+  }
+
+  return shift;
 }
 
 gboolean
@@ -1146,11 +1450,59 @@ waytator_video_edit_set_objects_times(WaytatorVideoEdit              *self,
                                       const WaytatorVideoObjectTimes *times,
                                       guint                           n_times)
 {
-  (void) self;
-  (void) times;
-  (void) n_times;
+  const WaytatorVideoState *state = self->state;
+  g_autoptr(GArray) edges = waytator_video_state_get_edges(state, times, n_times);
+  g_autofree int *indexes = g_new(int, n_times);
+  GArray *objects = waytator_video_objects_copy(state->objects);
 
-  return FALSE;
+  for (guint i = 0; i < n_times; i++)
+    indexes[i] = waytator_video_objects_index(state->objects, times[i].id);
+
+  for (guint i = 0; i < n_times; i++) {
+    const WaytatorVideoPlacedObject *was;
+    WaytatorVideoPlacedObject *placed;
+    gint64 asked;
+
+    if (indexes[i] < 0)
+      continue;
+
+    was = waytator_video_objects_get(state->objects, (guint) indexes[i]);
+    placed = waytator_video_objects_entry(objects, (guint) indexes[i]);
+    asked = waytator_video_object_times_get_shift(&times[i], was);
+    if (asked != 0) {
+      gboolean seen = FALSE;
+      gint64 shift;
+
+      //the first of the objects that move alike takes the others along
+      for (guint j = 0; j < i && !seen; j++)
+        seen = indexes[j] >= 0
+            && waytator_video_object_times_get_shift(&times[j],
+                                                     waytator_video_objects_get(state->objects, (guint) indexes[j]))
+               == asked;
+      if (seen)
+        continue;
+
+      shift = waytator_video_state_place_shift(state, edges, times, indexes, n_times, i);
+      for (guint j = i; j < n_times; j++) {
+        if (indexes[j] >= 0) {
+          was = waytator_video_objects_get(state->objects, (guint) indexes[j]);
+          if (waytator_video_object_times_get_shift(&times[j], was) == asked) {
+            placed = waytator_video_objects_entry(objects, (guint) indexes[j]);
+            placed->start = was->start + shift;
+            placed->end = was->end + shift;
+          }
+        }
+      }
+    } else if (times[i].start != was->start || times[i].end != was->end) {
+      if (times[i].start != was->start)
+        placed->start = waytator_video_state_place_end(state, edges, times[i].start);
+      if (times[i].end != was->end)
+        placed->end = waytator_video_state_place_end(state, edges, times[i].end);
+      waytator_video_state_keep_step(state, edges, times[i].end == was->end, &placed->start, &placed->end);
+    }
+  }
+
+  return waytator_video_edit_commit_objects(self, objects);
 }
 
 gboolean
@@ -1176,12 +1528,24 @@ waytator_video_edit_set_objects(WaytatorVideoEdit          *self,
                                 WaytatorVideoObject *const *objects,
                                 guint                       n_ids)
 {
-  (void) self;
-  (void) ids;
-  (void) objects;
-  (void) n_ids;
+  GArray *changed = waytator_video_objects_copy(self->state->objects);
 
-  return FALSE;
+  for (guint i = 0; i < n_ids; i++) {
+    const int index = waytator_video_objects_index(changed, ids[i]);
+    WaytatorVideoPlacedObject *placed;
+
+    if (index < 0)
+      continue;
+
+    placed = waytator_video_objects_entry(changed, (guint) index);
+    //one drawn the same stays the very same object, what was drawn of it is still good
+    if (!waytator_video_object_equal(placed->object, objects[i])) {
+      waytator_video_object_unref(placed->object);
+      placed->object = waytator_video_object_ref(objects[i]);
+    }
+  }
+
+  return waytator_video_edit_commit_objects(self, changed);
 }
 
 gboolean
