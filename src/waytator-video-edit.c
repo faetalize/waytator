@@ -37,7 +37,8 @@ struct _WaytatorVideoEdit {
   GQueue *group_redo;
   gboolean locked;
   //the state before the first of a run of changes to the footage, which objects are worked out from after each of them.
-  //so nothing is lost for good while an edge is dragged back and forth. NULL when no run is going
+  //so nothing is lost for good while an edge is dragged back and forth. NULL when no run is going. a run also ends when
+  //the segments change after it took footage in, see waytator_video_edit_commit
   WaytatorVideoState *ripple_base;
 };
 
@@ -244,11 +245,12 @@ waytator_video_state_equal(const WaytatorVideoState *first,
       && waytator_video_state_objects_equal(first, second, WAYTATOR_VIDEO_EDGE_SLACK);
 }
 
-gboolean
-waytator_video_state_same_footage(const WaytatorVideoState *first,
-                                  const WaytatorVideoState *second)
+//whether two states have the same segments in the same order, wherever their edges are
+static gboolean
+waytator_video_state_same_segments(const WaytatorVideoState *first,
+                                   const WaytatorVideoState *second)
 {
-  if (!waytator_video_state_footage_equal(first, second))
+  if (first->segments->len != second->segments->len)
     return FALSE;
 
   for (guint i = 0; i < first->segments->len; i++) {
@@ -260,6 +262,13 @@ waytator_video_state_same_footage(const WaytatorVideoState *first,
   }
 
   return TRUE;
+}
+
+gboolean
+waytator_video_state_same_footage(const WaytatorVideoState *first,
+                                  const WaytatorVideoState *second)
+{
+  return waytator_video_state_footage_equal(first, second) && waytator_video_state_same_segments(first, second);
 }
 
 //whether nothing at all differs, not even the ids
@@ -778,6 +787,28 @@ waytator_video_state_plays_alike(const WaytatorVideoState *first,
   return TRUE;
 }
 
+//whether a state shows footage that another doesn't
+static gboolean
+waytator_video_state_shows_more(const WaytatorVideoState *state,
+                                const WaytatorVideoState *other)
+{
+  for (guint i = 0; i < state->segments->len; i++) {
+    const WaytatorVideoSegment *segment = &g_array_index(state->segments, WaytatorVideoSegment, i);
+    gint64 missing = segment->source_end - segment->source_start;
+
+    //no two segments of a state show the same footage, so none is counted twice
+    for (guint j = 0; j < other->segments->len; j++) {
+      const WaytatorVideoSegment *shown = &g_array_index(other->segments, WaytatorVideoSegment, j);
+
+      missing -= MAX(0, MIN(segment->source_end, shown->source_end) - MAX(segment->source_start, shown->source_start));
+    }
+    if (missing > 0)
+      return TRUE;
+  }
+
+  return FALSE;
+}
+
 //objects follow the footage they lie over. each is cut up into the footage it covered before an edit, and that is
 //looked for in what the edit left. no two segments show the same footage, so every bit of it is in one place or gone
 
@@ -1076,15 +1107,20 @@ waytator_video_edit_commit(WaytatorVideoEdit  *self,
                            WaytatorVideoState *state)
 {
   const gboolean other_objects = state->objects != self->state->objects;
+  gboolean new_run;
   gboolean ripples;
 
   waytator_video_state_finish(state);
+  //footage a run has taken in belongs to the objects at the edge it came in at, which the segments only tell for as long
+  //as they are the same ones. a cut through it, or a joint with what comes after it, would leave it with none or with
+  //the wrong ones, so from there on objects follow from where they are now
+  new_run = self->ripple_base == NULL
+         || (!waytator_video_state_same_segments(state, self->state)
+             && waytator_video_state_shows_more(self->state, self->ripple_base));
   ripples = !other_objects && !waytator_video_state_plays_alike(state, self->state);
   if (ripples)
     waytator_video_state_take_objects(state,
-                                      waytator_video_state_ripple(self->ripple_base != NULL
-                                                                    ? self->ripple_base
-                                                                    : self->state,
+                                      waytator_video_state_ripple(new_run ? self->state : self->ripple_base,
                                                                   state,
                                                                   self->state->objects,
                                                                   &self->next_id));
@@ -1093,9 +1129,9 @@ waytator_video_edit_commit(WaytatorVideoEdit  *self,
     return FALSE;
   }
 
-  if (other_objects)
+  if (other_objects || new_run)
     g_clear_pointer(&self->ripple_base, waytator_video_state_unref);
-  else if (ripples && self->ripple_base == NULL)
+  if (ripples && new_run)
     self->ripple_base = waytator_video_state_ref(self->state);
 
   //a group keeps only the state from before its first change
