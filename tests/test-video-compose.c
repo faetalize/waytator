@@ -398,6 +398,8 @@ static const ColorCase color_cases[] = {
     { 235, 128, 128 }, { 81, 90, 240 } },
   { "untagged-hd", AV_PIX_FMT_YUV420P, 1280, 534, AVCOL_SPC_UNSPECIFIED, AVCOL_RANGE_UNSPECIFIED,
     { 235, 128, 128 }, { 63, 102, 240 } },
+  { "untagged-tall", AV_PIX_FMT_YUV420P, 608, 1080, AVCOL_SPC_UNSPECIFIED, AVCOL_RANGE_UNSPECIFIED,
+    { 235, 128, 128 }, { 63, 102, 240 } },
   { "sd-tagged-709", AV_PIX_FMT_NV12, 320, 240, AVCOL_SPC_BT709, AVCOL_RANGE_MPEG,
     { 235, 128, 128 }, { 63, 102, 240 } },
   { "hd-tagged-601", AV_PIX_FMT_NV12, 1920, 1080, AVCOL_SPC_SMPTE170M, AVCOL_RANGE_MPEG,
@@ -439,6 +441,38 @@ test_colors(gconstpointer data)
     }
   }
   av_frame_free(&decoded);
+}
+
+//a video can say its colors are others from some frame on. the same red is then something else on the frame
+static void
+test_colors_change(void)
+{
+  g_autoptr(WaytatorVideoComposer) composer = waytator_video_composer_new();
+  g_autoptr(GArray) objects = waytator_video_objects_new();
+  const WaytatorVideoPlace place = make_place(0, 0, NULL, SOURCE_WIDTH, SOURCE_HEIGHT);
+  static const struct {
+    enum AVColorSpace space;
+    enum AVColorRange range;
+    guint8 red[3];
+  } parts[] = {
+    { AVCOL_SPC_BT709, AVCOL_RANGE_MPEG, { 63, 102, 240 } },
+    { AVCOL_SPC_SMPTE170M, AVCOL_RANGE_MPEG, { 81, 90, 240 } },
+    { AVCOL_SPC_SMPTE170M, AVCOL_RANGE_JPEG, { 76, 85, 255 } },
+  };
+
+  add_fill(objects, (GdkRGBA) { 1, 0, 0, 1 }, 50, 50, 150, 150);
+  for (guint i = 0; i < G_N_ELEMENTS(parts); i++) {
+    AVFrame *decoded = make_decoded(AV_PIX_FMT_YUV420P, SOURCE_WIDTH, SOURCE_HEIGHT, parts[i].space, parts[i].range);
+    AVFrame *frame = make_frame(AV_PIX_FMT_YUV420P, SOURCE_WIDTH, SOURCE_HEIGHT, FALSE);
+    Plane planes[4];
+
+    draw(composer, frame, decoded, &place, objects);
+    get_planes(frame, planes);
+    for (int c = 0; c < 3; c++)
+      g_assert_cmpint(abs(*pixel_at(&planes[c], 100 / planes[c].sub, 100 / planes[c].sub) - parts[i].red[c]), <=, 1);
+    av_frame_free(&frame);
+    av_frame_free(&decoded);
+  }
 }
 
 //a GIF is see-through in places. what is drawn there is as solid as it is anywhere, and its color stays its own
@@ -833,6 +867,7 @@ main(int   argc,
 
     g_test_add_data_func(path, &color_cases[i], test_colors);
   }
+  g_test_add_func("/video-compose/colors/change", test_colors_change);
   g_test_add_func("/video-compose/see-through", test_see_through);
   g_test_add_func("/video-compose/changes", test_changes);
   g_test_add_data_func("/video-compose/blur/smooth", GINT_TO_POINTER(FALSE), test_blur);

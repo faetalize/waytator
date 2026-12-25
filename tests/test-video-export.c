@@ -1121,6 +1121,51 @@ test_annotated(gconstpointer data)
   g_unlink(input);
 }
 
+//in slow motion one frame of the source is shown several times, and it can be mirrored from the middle of them on
+static void
+test_flipped_while_held(void)
+{
+  g_autofree char *input = make_video_with(&(TestVideo) { .counted = TRUE });
+  g_autoptr(GError) error = NULL;
+  g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(input, NULL, &error);
+  //every frame shows for four steps, so the second one from step 4 to 7, and this is where step 6 begins
+  const gint64 flip = 200000;
+  const WaytatorVideoSegment slow = { .speed = 0.25 };
+  const WaytatorVideoSegment mirrored = { .flip_horizontal = TRUE };
+
+  g_assert_no_error(error);
+  for (int with_box = 0; with_box < 2; with_box++) {
+    g_autoptr(WaytatorVideoEdit) edit = NULL;
+    g_autoptr(WaytatorVideoState) state = NULL;
+    g_autoptr(WaytatorVideoProfile) profile = test_profile();
+    g_autoptr(GPtrArray) frames = NULL;
+    g_autofree char *output = NULL;
+    guint seen[3] = { 0 };
+    guint segments[2];
+    guint shown[2];
+
+    edit = waytator_video_edit_new(waytator_video_source_get_frames(source), WIDTH, HEIGHT, FALSE);
+    waytator_video_edit_set(edit, 0, 5000000, &slow, WAYTATOR_VIDEO_FIELD_SPEED);
+    waytator_video_edit_set(edit, flip, 5000000, &mirrored, WAYTATOR_VIDEO_FIELD_FLIP_HORIZONTAL);
+    if (with_box)
+      add_box(edit, WAYTATOR_TOOL_RECTANGLE, (GdkRGBA) { 1, 1, 1, 1 }, white_box, 0, 5000000);
+    state = waytator_video_edit_get_state(edit);
+    waytator_video_state_frame_at(state, flip - 10000, &segments[0], &shown[0]);
+    waytator_video_state_frame_at(state, flip + 10000, &segments[1], &shown[1]);
+    g_assert_cmpuint(shown[0], ==, shown[1]);
+    g_assert_cmpuint(segments[0], !=, segments[1]);
+
+    profile->encoder = WAYTATOR_VIDEO_ENCODER_SOFTWARE;
+    profile->quality = 95;
+    g_assert_true(export_to(source, state, profile, "mp4", &output));
+    frames = read_frames(output);
+    for (guint i = 0; i < 12; i++)
+      check_annotated(g_ptr_array_index(frames, i), state, llround(i * 1e6 / 30), FALSE, seen);
+    g_unlink(output);
+  }
+  g_unlink(input);
+}
+
 //white is as bright as the video's own range has it, and red as its matrix has it, whatever encodes them
 static void
 test_annotated_colours(gconstpointer data)
@@ -1420,6 +1465,7 @@ main(int   argc,
   g_test_add_func("/video-export/gif", test_gif);
   g_test_add_data_func("/video-export/gif/colours/plain", GINT_TO_POINTER(FALSE), test_gif_colours);
   g_test_add_data_func("/video-export/gif/colours/mirrored", GINT_TO_POINTER(TRUE), test_gif_colours);
+  g_test_add_func("/video-export/flipped-while-held", test_flipped_while_held);
   g_test_add_func("/video-export/permissions", test_permissions);
   for (guint i = 0; i < G_N_ELEMENTS(annotated_cases); i++) {
     g_autofree char *path = g_strconcat("/video-export/annotated/", annotated_cases[i].name, NULL);

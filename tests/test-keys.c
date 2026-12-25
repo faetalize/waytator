@@ -336,6 +336,19 @@ test_press_other_layouts(void)
   assert_press(&slash, 0, GDK_KEY_slash, CTRL, "Ctrl+Q");
 }
 
+//a layout past the ones a key has counts on from the first again
+static void
+test_press_past_the_layouts(void)
+{
+  const WaytatorTestKey same = { { { GDK_KEY_p, GDK_KEY_P } } };
+  const WaytatorTestKey german = { { { GDK_KEY_y, GDK_KEY_Y }, { GDK_KEY_slash, GDK_KEY_1 } } };
+
+  assert_press(&same, 1, GDK_KEY_P, CTRL | SHIFT, "Ctrl+Shift+P");
+  assert_press(&german, 1, GDK_KEY_slash, CTRL, "Ctrl+1");
+  assert_press(&german, 3, GDK_KEY_slash, CTRL, "Ctrl+1");
+  assert_press(&german, 2, GDK_KEY_y, CTRL, "Ctrl+Y");
+}
+
 static void
 test_press_modifiers_alone(void)
 {
@@ -412,6 +425,7 @@ main(int argc, char **argv)
   g_test_add_func("/keys/press-russian", test_press_russian);
   g_test_add_func("/keys/press-greek", test_press_greek);
   g_test_add_func("/keys/press-other-layouts", test_press_other_layouts);
+  g_test_add_func("/keys/press-past-the-layouts", test_press_past_the_layouts);
   g_test_add_func("/keys/press-modifiers-alone", test_press_modifiers_alone);
   g_test_add_func("/keys/press-modifiers-on-one-key", test_press_modifiers_on_one_key);
   g_test_add_func("/keys/press-without-table", test_press_without_table);
