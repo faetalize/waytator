@@ -93,7 +93,11 @@ waytator_test_has_font(void)
 static void
 test_box_holds_the_ink(void)
 {
-  const char *const texts[] = { "Ctrl+Shift+P", "Ctrl+K S", "Escape", "Left", "Super+Enter", "Ctrl+Plus" };
+  const char *const texts[] = {
+    "Ctrl+Shift+P", "Ctrl+K S", "Escape", "Left", "Super+Enter", "Ctrl+Plus", "Ctrl+K: Save", "Left Right: jgy",
+    //marks that would go on past the plate
+    "K: a\xcc\x81\xcc\x81\xcc\x81\xcc\x81\xcc\x81\xcc\x81\xcc\x81\xcc\x81\xcc\x81\xcc\x81",
+  };
 
   for (guint i = 0; i < G_N_ELEMENTS(texts); i++) {
     WaytatorStroke *stroke = waytator_test_keys(texts[i], SIZE, 0xffffff, 1.0);
@@ -276,6 +280,102 @@ out:
   waytator_stroke_free(stroke);
 }
 
+//the white ink to the right of a cap that ends at from
+static WaytatorTestBox
+waytator_test_what_it_does(cairo_surface_t *surface,
+                           int              from)
+{
+  WaytatorTestBox ink = { CANVAS_WIDTH, CANVAS_HEIGHT, 0.0, 0.0 };
+
+  for (int y = 0; y < CANVAS_HEIGHT; y++) {
+    for (int x = from; x < CANVAS_WIDTH; x++) {
+      if (waytator_test_brightness(waytator_test_pixel(surface, x, y)) < 160)
+        continue;
+      ink.left = MIN(ink.left, x);
+      ink.top = MIN(ink.top, y);
+      ink.right = MAX(ink.right, x + 1);
+      ink.bottom = MAX(ink.bottom, y + 1);
+    }
+  }
+
+  return ink;
+}
+
+//what a shortcut does is written beside it on the same plate, on the line its letters stand on, in white whatever the
+//color, with room on both sides
+static void
+test_what_it_does(void)
+{
+  const guint32 colors[] = { 0xffffff, 0x241f31, 0xe01b24 };
+  WaytatorStroke *plain = waytator_test_keys("H", SIZE, 0xffffff, 1.0);
+  const WaytatorTestBox plain_box = waytator_test_box(plain);
+
+  if (!waytator_test_has_font())
+    goto out;
+
+  for (guint i = 0; i < G_N_ELEMENTS(colors); i++) {
+    WaytatorStroke *stroke = waytator_test_keys("H: HOH", SIZE, colors[i], 1.0);
+    const WaytatorTestBox box = waytator_test_box(stroke);
+    cairo_surface_t *surface = waytator_test_render(stroke);
+    //the cap is as far from its end of the plate as without a label
+    const int cap_end = box.left + (plain_box.right - plain_box.left) - SIZE * 0.34 + 1;
+    const WaytatorTestBox ink = waytator_test_what_it_does(surface, cap_end + 1);
+
+    g_test_message("%06x: plate %g to %g, cap to %d, words %g to %g and %g to %g",
+                   colors[i], box.left, box.right, cap_end, ink.left, ink.right, ink.top, ink.bottom);
+    g_assert_cmpfloat_with_epsilon(box.bottom - box.top, plain_box.bottom - plain_box.top, 1e-6);
+    //three capitals next to each other
+    g_assert_cmpfloat(ink.right - ink.left, >, SIZE * 1.8);
+    g_assert_cmpfloat(ink.left - cap_end, >, SIZE * 0.5);
+    g_assert_cmpfloat(box.right - ink.right, >, SIZE * 0.5);
+    g_assert_cmpfloat(box.right - ink.right, <, SIZE * 1.1);
+    //in the middle of the H's bar
+    g_assert_cmphex(waytator_test_pixel(surface, ink.left + 4, (ink.top + ink.bottom) / 2), ==, 0xffffffff);
+
+    if (colors[i] == 0xffffff) {
+      const WaytatorTestBox letter = waytator_test_label(surface, box.left + SIZE * 0.34, cap_end);
+
+      g_assert_cmpfloat_with_epsilon(ink.bottom, letter.bottom, 1.5);
+      g_assert_cmpfloat_with_epsilon(ink.top, letter.top, 1.5);
+    }
+
+    cairo_surface_destroy(surface);
+    waytator_stroke_free(stroke);
+  }
+
+  //none leaves the plate as it is
+  {
+    WaytatorStroke *stroke = waytator_test_keys("H: ", SIZE, 0xffffff, 1.0);
+    const WaytatorTestBox box = waytator_test_box(stroke);
+
+    g_assert_cmpfloat(box.left, ==, plain_box.left);
+    g_assert_cmpfloat(box.right, ==, plain_box.right);
+    waytator_stroke_free(stroke);
+  }
+
+out:
+  waytator_stroke_free(plain);
+}
+
+//it is about all of the shortcuts pressed one after the other, so it is no nearer to the last than they are to each other
+static void
+test_what_a_sequence_does(void)
+{
+  WaytatorStroke *stroke = waytator_test_keys("H H: H", SIZE, 0xffffff, 1.0);
+  cairo_surface_t *surface = waytator_test_render(stroke);
+  int starts[8];
+  int ends[8];
+
+  if (waytator_test_has_font()) {
+    //through the bar of the H, over the edge of the caps
+    g_assert_cmpint(waytator_test_find_caps(surface, waytator_test_upper_row(stroke), starts, ends), ==, 2);
+    g_assert_cmpfloat(waytator_test_what_it_does(surface, ends[1] + 2).left - ends[1], >=, starts[1] - ends[0] - 1.0);
+  }
+
+  cairo_surface_destroy(surface);
+  waytator_stroke_free(stroke);
+}
+
 //the caps have the stroke's color and letters that can be read on it
 static void
 test_letters_stand_out(void)
@@ -318,8 +418,8 @@ test_letters_stand_out(void)
 static void
 test_see_through_evenly(void)
 {
-  WaytatorStroke *solid = waytator_test_keys("Ctrl+P", SIZE, 0x3584e4, 1.0);
-  WaytatorStroke *faint = waytator_test_keys("Ctrl+P", SIZE, 0x3584e4, 0.5);
+  WaytatorStroke *solid = waytator_test_keys("Ctrl+P: Print", SIZE, 0x3584e4, 1.0);
+  WaytatorStroke *faint = waytator_test_keys("Ctrl+P: Print", SIZE, 0x3584e4, 0.5);
   cairo_surface_t *solid_surface = waytator_test_render(solid);
   cairo_surface_t *faint_surface = waytator_test_render(faint);
 
@@ -342,7 +442,7 @@ test_see_through_evenly(void)
 static void
 test_nothing_without_keys(void)
 {
-  const char *const texts[] = { NULL, "", "  " };
+  const char *const texts[] = { NULL, "", "  ", "\n" };
 
   for (guint i = 0; i < G_N_ELEMENTS(texts); i++) {
     WaytatorStroke *stroke = waytator_test_keys(texts[i], SIZE, 0xffffff, 1.0);
@@ -360,7 +460,7 @@ test_nothing_without_keys(void)
   }
 }
 
-static const char *const thread_texts[] = { "Ctrl+Shift+P", "Super+Enter", "Up", "Ctrl+K Ctrl+S", "é+Й" };
+static const char *const thread_texts[] = { "Ctrl+Shift+P", "Super+Enter", "Up", "Ctrl+K Ctrl+S", "é+Й", "Up: Ж é" };
 
 static gpointer
 waytator_test_draw_many(gpointer data)
@@ -414,6 +514,8 @@ main(int argc, char **argv)
   g_test_add_func("/keycaps/size-scales-everything", test_size_scales_everything);
   g_test_add_func("/keycaps/caps-and-gaps", test_caps_and_gaps);
   g_test_add_func("/keycaps/labels-in-the-middle", test_labels_in_the_middle);
+  g_test_add_func("/keycaps/what-it-does", test_what_it_does);
+  g_test_add_func("/keycaps/what-a-sequence-does", test_what_a_sequence_does);
   g_test_add_func("/keycaps/letters-stand-out", test_letters_stand_out);
   g_test_add_func("/keycaps/see-through-evenly", test_see_through_evenly);
   g_test_add_func("/keycaps/nothing-without-keys", test_nothing_without_keys);

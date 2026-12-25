@@ -30,6 +30,11 @@
 //between a shortcut and the one pressed after it
 #define SEQUENCE_GAP 1.0
 
+//between the caps and the label, and between the label and the end of the plate. letters need more room than a cap, which
+//follows the corners of the plate
+#define LABEL_GAP 0.76
+#define LABEL_END 0.8
+
 #define ICON_WIDTH 0.125
 //between a word and the symbol after it
 #define ICON_GAP 0.3
@@ -91,6 +96,12 @@ typedef struct {
 typedef struct {
   //WaytatorKeycap
   GArray *caps;
+  //what the shortcut does, NULL when it doesn't say
+  PangoLayout *label;
+  //where its ink starts, from the middle like the caps, and how far that is into the layout
+  double label_x;
+  double label_left;
+  //of the caps and the label, without the padding a plate has either side of its caps
   double width;
   //how tall a capital letter is
   double capital;
@@ -108,6 +119,7 @@ static void
 waytator_keycap_row_clear(WaytatorKeycapRow *row)
 {
   g_clear_pointer(&row->caps, g_array_unref);
+  g_clear_object(&row->label);
 }
 
 G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC(WaytatorKeycapRow, waytator_keycap_row_clear)
@@ -189,11 +201,44 @@ waytator_keycap_init(WaytatorKeycap    *cap,
   cap->width = MAX(CAP_MIN_WIDTH, inside + 2.0 * CAP_PADDING);
 }
 
+static void
+waytator_keycap_row_add_label(WaytatorKeycapRow *row,
+                              PangoContext      *context,
+                              const char        *text)
+{
+  g_autoptr(PangoLayout) label = waytator_keycaps_letters_new(context, text);
+  PangoFontDescription *font = pango_font_description_copy(pango_context_get_font_description(context));
+  PangoRectangle ink;
+  double gap = LABEL_GAP;
+
+  //as bold as a caption
+  pango_font_description_set_weight(font, PANGO_WEIGHT_BOLD);
+  pango_layout_set_font_description(label, font);
+  pango_font_description_free(font);
+
+  pango_layout_get_extents(label, &ink, NULL);
+  //nothing to see, like a joiner on its own
+  if (ink.width <= 0)
+    return;
+
+  //any nearer to the last one pressed than that is to the others, and it would only seem to be about that one
+  for (guint i = 1; i < row->caps->len; i++) {
+    if (!g_array_index(row->caps, WaytatorKeycap, i).joined)
+      gap = SEQUENCE_GAP;
+  }
+
+  row->label_x = row->width + gap;
+  row->label_left = ink.x / FONT_SIZE / PANGO_SCALE;
+  row->width = row->label_x + ink.width / FONT_SIZE / PANGO_SCALE + LABEL_END - PLATE_PADDING;
+  row->label = g_steal_pointer(&label);
+}
+
 static gboolean
 waytator_keycap_row_init(WaytatorKeycapRow    *row,
                          const WaytatorStroke *stroke)
 {
-  g_autoptr(GArray) keys = waytator_keys_parse(stroke->text);
+  g_autofree char *label = NULL;
+  g_autoptr(GArray) keys = waytator_keys_parse_with_label(stroke->text, &label);
   g_autoptr(PangoContext) context = NULL;
   g_autoptr(PangoLayout) capital = NULL;
   PangoRectangle ink;
@@ -220,8 +265,12 @@ waytator_keycap_row_init(WaytatorKeycapRow    *row,
     g_array_append_val(row->caps, cap);
   }
 
+  if (label != NULL)
+    waytator_keycap_row_add_label(row, context, label);
+
   for (guint i = 0; i < row->caps->len; i++)
     g_array_index(row->caps, WaytatorKeycap, i).x -= row->width / 2.0;
+  row->label_x -= row->width / 2.0;
   return TRUE;
 }
 
@@ -523,6 +572,19 @@ waytator_keycaps_render(cairo_t              *cr,
     }
 
     waytator_keycaps_draw_cap(cr, cap, top, row.capital, color);
+  }
+
+  if (row.label != NULL) {
+    cairo_save(cr);
+    //a script can stack its marks higher than the plate is, and nothing may be drawn outside of the box
+    cairo_rectangle(cr, -plate_width / 2.0, top - PLATE_PADDING, plate_width, CAP_HEIGHT + 2.0 * PLATE_PADDING);
+    cairo_clip(cr);
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+    waytator_keycaps_draw_letters(cr,
+                                  row.label,
+                                  row.label_x - row.label_left,
+                                  top + FACE_HEIGHT / 2.0 + row.capital / 2.0);
+    cairo_restore(cr);
   }
 
   if (stroke->a < 1.0) {
