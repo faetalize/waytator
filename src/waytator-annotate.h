@@ -25,6 +25,10 @@ gboolean waytator_annotate_has_size_presets(WaytatorTool tool);
 //index from 0 to WAYTATOR_N_SIZE_PRESETS - 1, in pixels of an image
 double waytator_annotate_get_size_preset(WaytatorTool tool,
                                          guint        index);
+//the smallest and the biggest size the tool's controls go to
+void waytator_annotate_get_size_limits(WaytatorTool tool,
+                                       double      *min,
+                                       double      *max);
 //a size the tool can have, whole and within its limits
 double waytator_annotate_clamp_size(WaytatorTool tool,
                                     double       size);
