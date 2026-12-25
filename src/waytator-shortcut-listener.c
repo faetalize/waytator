@@ -882,6 +882,12 @@ waytator_shortcut_listener_start_finish(GAsyncResult *result,
   return g_task_propagate_pointer(G_TASK(result), error);
 }
 
+gboolean
+waytator_shortcut_listener_was_prompted(const WaytatorShortcutListener *listener)
+{
+  return listener->as_root;
+}
+
 GArray *
 waytator_shortcut_listener_stop(WaytatorShortcutListener *listener)
 {

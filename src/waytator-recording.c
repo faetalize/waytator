@@ -560,6 +560,19 @@ waytator_recording_count(WaytatorRecording *rec)
                                            rec);
 }
 
+static gboolean
+waytator_recording_prompt_settled(gpointer user_data)
+{
+  WaytatorRecording *rec = user_data;
+
+  rec->settle_id = 0;
+  if (g_cancellable_is_cancelled(rec->cancellable))
+    waytator_recording_free(rec);
+  else
+    waytator_recording_count(rec);
+  return G_SOURCE_REMOVE;
+}
+
 static void
 waytator_recording_listening(GObject      *source_object,
                              GAsyncResult *result,
@@ -572,7 +585,11 @@ waytator_recording_listening(GObject      *source_object,
 
   rec->listener = waytator_shortcut_listener_start_finish(result, &error);
   if (rec->listener != NULL) {
-    waytator_recording_count(rec);
+    //the prompt gets the same moment to leave the screen as waytator's own windows do, or it is in the first pictures
+    if (waytator_shortcut_listener_was_prompted(rec->listener))
+      rec->settle_id = g_timeout_add(WAYTATOR_CAPTURE_SETTLE_MS, waytator_recording_prompt_settled, rec);
+    else
+      waytator_recording_count(rec);
     return;
   }
 

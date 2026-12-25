@@ -50,6 +50,10 @@ void waytator_shortcut_listener_start_async(const char *const  *shortcuts,
 WaytatorShortcutListener *waytator_shortcut_listener_start_finish(GAsyncResult *result,
                                                                   GError      **error);
 
+//whether the password was asked for. the prompt is told that it is over at the same moment as the helper is started, so it
+//can still be on its way off the screen when this one is ready
+gboolean waytator_shortcut_listener_was_prompted(const WaytatorShortcutListener *listener);
+
 //stops listening and gives what was pressed since it began, as a list of waytator-recorded-keys.h of the caller's own, never
 //NULL: each with the time of its press in g_get_monotonic_time()'s microseconds and the text of its shortcut. it doesn't wait
 //for anything, and what was pressed up to this moment is in it. so is what came before the helper ended by itself, if it did,

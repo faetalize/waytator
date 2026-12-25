@@ -189,7 +189,21 @@ __wrap_waytator_recorder_open_finish(GAsyncResult *result,
   return g_task_propagate_pointer(G_TASK(result), error);
 }
 
-//a screen that changes all the time. it always looks the same, which nothing here can tell
+//how long the password prompt takes to fade off the screen once pkexec has let the helper start, as long as a compositor's
+//animation of a window closing. a polkit agent is told that it is over at the same moment as pkexec
+#define PROMPT_FADES (150 * G_TIME_SPAN_MILLISECOND)
+
+static gboolean
+is_prompt_on_screen(void)
+{
+  g_autofree char *allowed = g_build_filename(g_getenv("WAYTATOR_TEST_FOLDER"), "allowed", NULL);
+  GStatBuf info;
+
+  return g_stat(allowed, &info) == 0
+      && g_get_real_time() < info.st_mtim.tv_sec * G_USEC_PER_SEC + info.st_mtim.tv_nsec / 1000 + PROMPT_FADES;
+}
+
+//a screen that changes all the time. it always looks the same, which nothing here can tell, but for the password prompt
 static gboolean
 add_picture(gpointer user_data)
 {
@@ -200,7 +214,7 @@ add_picture(gpointer user_data)
   frame->width = WIDTH;
   frame->height = HEIGHT;
   g_assert_cmpint(av_frame_get_buffer(frame, 0), >=, 0);
-  memset(frame->data[0], GREY, (gsize) frame->linesize[0] * HEIGHT);
+  memset(frame->data[0], is_prompt_on_screen() ? 255 : GREY, (gsize) frame->linesize[0] * HEIGHT);
   waytator_record_writer_add_picture(recorder->writer, frame, g_get_monotonic_time());
   return G_SOURCE_CONTINUE;
 }
@@ -301,6 +315,7 @@ typedef struct {
   char *copied;
   char *pid;
   char *asked;
+  char *allowed;
 } Fixture;
 
 //what the end of the recording led to
@@ -365,6 +380,7 @@ set_up(Fixture      *fixture,
   fixture->copied = in_folder("copied.mp4");
   fixture->pid = in_folder("pid");
   fixture->asked = in_folder("asked");
+  fixture->allowed = in_folder("allowed");
   memset(&recorder_did, 0, sizeof recorder_did);
   memset(&ended, 0, sizeof ended);
   g_string_truncate(said, 0);
@@ -386,11 +402,13 @@ tear_down(Fixture      *fixture,
   g_unlink(fixture->copied);
   g_unlink(fixture->pid);
   g_unlink(fixture->asked);
+  g_unlink(fixture->allowed);
   g_free(fixture->folder);
   g_free(fixture->path);
   g_free(fixture->copied);
   g_free(fixture->pid);
   g_free(fixture->asked);
+  g_free(fixture->allowed);
 }
 
 static void
@@ -571,6 +589,7 @@ assert_caps(const char *path,
   const Look then = look_at(path, AT_THE_PRESS);
 
   g_assert_cmpfloat(before.low, ==, 0.0);
+  g_assert_cmpfloat(before.high, ==, 0.0);
   g_assert_cmpfloat(then.high, ==, 0.0);
   if (caps)
     g_assert_cmpfloat(then.low, >, 0.02);
@@ -1076,6 +1095,51 @@ test_called_off(Fixture      *fixture,
   g_assert_cmpstr(said->str, ==, "");
 }
 
+static gboolean
+is_allowed(void)
+{
+  g_autofree char *allowed = in_folder("allowed");
+
+  return g_file_test(allowed, G_FILE_TEST_EXISTS);
+}
+
+//the prompt is still on its way off the screen when the helper listens, and without a countdown nothing else gives it the time
+static void
+test_prompt_stays_out(Fixture      *fixture,
+                      gconstpointer data)
+{
+  (void) data;
+
+  g_setenv("WAYTATOR_TEST_HELPER", "locked", TRUE);
+  g_setenv("WAYTATOR_TEST_PKEXEC", "allow", TRUE);
+  g_setenv("WAYTATOR_TEST_PRESSES", "", TRUE);
+  write_settings(TRUE, "Super+T;", TRUE);
+  record(fixture, edit, FALSE);
+  g_assert_true(is_allowed());
+  assert_caps(fixture->path, FALSE);
+}
+
+//the record key again just after the password calls it off too
+static void
+test_called_off_late(Fixture      *fixture,
+                     gconstpointer data)
+{
+  (void) data;
+
+  g_setenv("WAYTATOR_TEST_HELPER", "locked", TRUE);
+  g_setenv("WAYTATOR_TEST_PKEXEC", "allow", TRUE);
+  write_settings(TRUE, "Super+T;", TRUE);
+  start(fixture, edit, 0);
+  wait_until(is_allowed);
+  run_for(100);
+  g_assert_true(waytator_recording_is_starting());
+  waytator_recording_end();
+  wait_until(is_over);
+  g_assert_cmpuint(recorder_did.begun, ==, 0);
+  g_assert_cmpuint(ended.edits, ==, 0);
+  g_assert_cmpstr(said->str, ==, "");
+}
+
 //a recording is never lost over them: it is saved and copied as it was, with the shortcuts in it, and that is said
 static void
 test_export_fails(Fixture      *fixture,
@@ -1351,6 +1415,7 @@ static const char pkexec[] =
   "echo $$ > \"$WAYTATOR_TEST_PID\"\n"
   "echo > \"$WAYTATOR_TEST_FOLDER/asked\"\n"
   "case \"$WAYTATOR_TEST_PKEXEC\" in\n"
+  "  allow) shift; echo > \"$WAYTATOR_TEST_FOLDER/allowed\"; WAYTATOR_TEST_ROOT=1 exec \"$@\";;\n"
   "  dismiss) exit 126;;\n"
   "  wait) exec sleep 60;;\n"
   "  *) exit 127;;\n"
@@ -1402,6 +1467,8 @@ add_tests(void)
   ADD("dismissed", test_dismissed);
   ADD("denied", test_denied);
   ADD("called-off", test_called_off);
+  ADD("called-off-late", test_called_off_late);
+  ADD("prompt-stays-out", test_prompt_stays_out);
   ADD("export-fails", test_export_fails);
   ADD("overlay", test_overlay);
   ADD("preferences", test_preferences);
