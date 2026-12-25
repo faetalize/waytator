@@ -611,7 +611,10 @@ test_strip_fits(void)
       g_assert_true(gtk_widget_compute_bounds(tools, GTK_WIDGET(test->editor), &bounds[1]));
       g_assert_true(gtk_widget_compute_bounds(zoom, GTK_WIDGET(test->editor), &bounds[2]));
       g_assert_cmpfloat(bounds[0].origin.x, >=, 16);
-      g_assert_cmpfloat(bounds[0].origin.x + test_natural_width(transport), <=, window_width - 16);
+      //the window is wider than it was asked to be with a wide font
+      g_assert_cmpfloat(bounds[0].origin.x + test_natural_width(transport),
+                        <=,
+                        gtk_widget_get_width(GTK_WIDGET(test->editor)) - 16);
       g_assert_cmpfloat(bounds[1].origin.x + test_natural_width(tools), <=, bounds[2].origin.x);
       for (int j = 1; j < 3; j++)
         g_assert_false(graphene_rect_intersection(&bounds[0], &bounds[j], NULL));

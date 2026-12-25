@@ -135,7 +135,8 @@ make_strokes(void)
   stroke->rotation = 0.5;
   g_ptr_array_add(strokes, stroke);
 
-  stroke = make_stroke(WAYTATOR_TOOL_KEYS, 24.0, 200.0, 150.0, 0.0, 0.0);
+  //a little beside whole pixels, where rounding could put a letter either way
+  stroke = make_stroke(WAYTATOR_TOOL_KEYS, 24.0, 200.1, 150.1, 0.0, 0.0);
   stroke->text = g_strdup("Ctrl+P");
   g_ptr_array_add(strokes, stroke);
   return strokes;
