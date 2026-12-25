@@ -7,10 +7,14 @@ waytator_stroke_types_sources = files('waytator-stroke-types.c')
 waytator_stroke_sources = files('waytator-stroke.c')
 
 #the edit model has no gtk in it, so the tests build it on its own
-waytator_video_edit_sources = files(
-  'waytator-video-edit.c',
-  'waytator-video-frames.c',
-)
+waytator_video_edit_sources = [
+  waytator_stroke_types_sources,
+  files(
+    'waytator-video-edit.c',
+    'waytator-video-frames.c',
+    'waytator-video-object.c',
+  ),
+]
 waytator_include = include_directories('.')
 
 #everything but main.c, so the tests can open a real window
@@ -125,6 +129,7 @@ waytator_sources = files(
   'waytator-video-export.c',
   'waytator-video-export.h',
   'waytator-video-frames.h',
+  'waytator-video-object.h',
   'waytator-video-player.c',
   'waytator-video-player.h',
   'waytator-video-profile.c',
@@ -200,7 +205,6 @@ waytator_app = static_library(
   waytator_sources,
   waytator_commit,
   waytator_resources,
-  waytator_stroke_types_sources,
   waytator_stroke_sources,
   waytator_video_edit_sources,
   wayland_protocol_sources,

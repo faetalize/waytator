@@ -191,10 +191,9 @@ waytator_video_state_equal(const WaytatorVideoState *first,
   return TRUE;
 }
 
-//the same segments down to their ids and where settings split them
-static gboolean
-waytator_video_state_identical(const WaytatorVideoState *first,
-                               const WaytatorVideoState *second)
+gboolean
+waytator_video_state_same_footage(const WaytatorVideoState *first,
+                                  const WaytatorVideoState *second)
 {
   if (!waytator_video_state_equal(first, second))
     return FALSE;
@@ -208,6 +207,51 @@ waytator_video_state_identical(const WaytatorVideoState *first,
   }
 
   return TRUE;
+}
+
+const GArray *
+waytator_video_state_get_objects(const WaytatorVideoState *state)
+{
+  static const GArray none = { NULL, 0 };
+
+  (void) state;
+
+  return &none;
+}
+
+GArray *
+waytator_video_state_objects_at(const WaytatorVideoState *state,
+                                gint64                    time)
+{
+  (void) state;
+  (void) time;
+
+  return waytator_video_objects_new();
+}
+
+GArray *
+waytator_video_state_objects_between(const WaytatorVideoState *state,
+                                     gint64                    start,
+                                     gint64                    end)
+{
+  (void) state;
+  (void) start;
+  (void) end;
+
+  return waytator_video_objects_new();
+}
+
+void
+waytator_video_state_get_new_object_times(const WaytatorVideoState *state,
+                                          WaytatorTool              tool,
+                                          gint64                    time,
+                                          gint64                   *start,
+                                          gint64                   *end)
+{
+  (void) tool;
+
+  *start = time;
+  *end = waytator_video_state_get_duration(state);
 }
 
 const WaytatorVideoFrames *
@@ -582,7 +626,7 @@ waytator_video_edit_commit(WaytatorVideoEdit  *self,
                            WaytatorVideoState *state)
 {
   waytator_video_state_finish(state);
-  if (self->locked || waytator_video_state_identical(state, self->state)) {
+  if (self->locked || waytator_video_state_same_footage(state, self->state)) {
     waytator_video_state_unref(state);
     return FALSE;
   }
@@ -1071,6 +1115,91 @@ waytator_video_edit_set_rotation(WaytatorVideoEdit *self,
   return waytator_video_edit_commit(self, state);
 }
 
+guint
+waytator_video_edit_add_object(WaytatorVideoEdit   *self,
+                               WaytatorVideoObject *object,
+                               gint64               start,
+                               gint64               end)
+{
+  (void) self;
+  (void) object;
+  (void) start;
+  (void) end;
+
+  return 0;
+}
+
+gboolean
+waytator_video_edit_remove_objects(WaytatorVideoEdit *self,
+                                   const guint       *ids,
+                                   guint              n_ids)
+{
+  (void) self;
+  (void) ids;
+  (void) n_ids;
+
+  return FALSE;
+}
+
+gboolean
+waytator_video_edit_set_objects_times(WaytatorVideoEdit              *self,
+                                      const WaytatorVideoObjectTimes *times,
+                                      guint                           n_times)
+{
+  (void) self;
+  (void) times;
+  (void) n_times;
+
+  return FALSE;
+}
+
+gboolean
+waytator_video_edit_set_object_times(WaytatorVideoEdit *self,
+                                     guint              id,
+                                     gint64             start,
+                                     gint64             end)
+{
+  return waytator_video_edit_set_objects_times(self, &(WaytatorVideoObjectTimes) { id, start, end }, 1);
+}
+
+gboolean
+waytator_video_edit_set_object(WaytatorVideoEdit   *self,
+                               guint                id,
+                               WaytatorVideoObject *object)
+{
+  (void) self;
+  (void) id;
+  (void) object;
+
+  return FALSE;
+}
+
+gboolean
+waytator_video_edit_duplicate_objects(WaytatorVideoEdit *self,
+                                      const guint       *ids,
+                                      guint              n_ids,
+                                      guint             *new_ids)
+{
+  (void) self;
+  (void) ids;
+
+  for (guint i = 0; new_ids != NULL && i < n_ids; i++)
+    new_ids[i] = 0;
+  return FALSE;
+}
+
+gboolean
+waytator_video_edit_raise_objects(WaytatorVideoEdit *self,
+                                  const guint       *ids,
+                                  guint              n_ids)
+{
+  (void) self;
+  (void) ids;
+  (void) n_ids;
+
+  return FALSE;
+}
+
 void
 waytator_video_edit_begin_group(WaytatorVideoEdit *self)
 {
@@ -1084,6 +1213,13 @@ waytator_video_edit_end_group(WaytatorVideoEdit *self)
   g_return_if_fail(self->group_depth > 0);
 
   self->group_depth--;
+}
+
+gboolean
+waytator_video_edit_cancel_group(WaytatorVideoEdit *self)
+{
+  waytator_video_edit_end_group(self);
+  return FALSE;
 }
 
 gboolean

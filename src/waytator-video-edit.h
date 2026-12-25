@@ -3,6 +3,7 @@
 #include <glib-object.h>
 
 #include "waytator-video-frames.h"
+#include "waytator-video-object.h"
 
 G_BEGIN_DECLS
 
@@ -109,6 +110,11 @@ gboolean waytator_video_state_has_audio(const WaytatorVideoState *state);
 gboolean waytator_video_state_equal(const WaytatorVideoState *first,
                                     const WaytatorVideoState *second);
 
+//whether two versions of an edit differ in nothing but their objects. the segments have to be the very same ones down to
+//their ids, so whatever goes by them carries on: playback, the frames being decoded, the footage on the rails
+gboolean waytator_video_state_same_footage(const WaytatorVideoState *first,
+                                           const WaytatorVideoState *second);
+
 gint64 waytator_video_state_get_duration(const WaytatorVideoState *state);
 gint64 waytator_video_state_get_segment_start(const WaytatorVideoState *state,
                                               guint                     index);
@@ -142,6 +148,27 @@ gint64 waytator_video_state_time_step(const WaytatorVideoState *state,
 gint64 waytator_video_state_snap_time(const WaytatorVideoState *state,
                                       gint64                    time);
 
+//every object, bottom first, which is not the order they are drawn in: see waytator_video_state_objects_at. never NULL,
+//and stays valid as long as the state does
+const GArray *waytator_video_state_get_objects(const WaytatorVideoState *state);
+//the objects showing with the frame waytator_video_state_frame_at gives for the same time, in the order they are drawn:
+//the blurs, then everything else, each bottom first. so the topmost one under a pointer is the last that it hits. the
+//time has to be that of a step or of a frame of the export, not somewhere in between, or the preview and the file can
+//be a frame apart at the ends of an object. a list of the caller's own, empty when nothing shows
+GArray *waytator_video_state_objects_at(const WaytatorVideoState *state,
+                                        gint64                    time);
+//the objects showing at any time from start up to end, in the same order, to have them drawn before they are due
+GArray *waytator_video_state_objects_between(const WaytatorVideoState *state,
+                                             gint64                    start,
+                                             gint64                    end);
+//when an object drawn with the playhead at a time shows: for 3 seconds from there, or for the last 3 when fewer are
+//left. a blur lasts to the end of the video, since ending sooner would uncover what it hides
+void waytator_video_state_get_new_object_times(const WaytatorVideoState *state,
+                                               WaytatorTool              tool,
+                                               gint64                    time,
+                                               gint64                   *start,
+                                               gint64                   *end);
+
 GArray *waytator_video_state_get_rail_blocks(const WaytatorVideoState *state,
                                              WaytatorVideoRail         rail);
 
@@ -151,7 +178,9 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(WaytatorVideoState, waytator_video_state_unref)
 G_DECLARE_FINAL_TYPE(WaytatorVideoEdit, waytator_video_edit, WAYTATOR, VIDEO_EDIT, GObject)
 
 //the edit of one video, from a single segment holding all of it. emits "changed" after anything changes,
-//including an undo
+//including an undo. objects stay with the footage they lie over: a cut takes the part of an object over it along,
+//moved footage carries them, and pulling an edge back out inside the same group brings back what it had cut off.
+//what doesn't find its footage again is gone, and a blur whose footage is taken apart becomes one blur for each piece
 WaytatorVideoEdit *waytator_video_edit_new(WaytatorVideoFrames *frames,
                                            int                  width,
                                            int                  height,
@@ -209,9 +238,58 @@ gboolean waytator_video_edit_set_crop(WaytatorVideoEdit       *self,
 gboolean waytator_video_edit_set_rotation(WaytatorVideoEdit *self,
                                           int                rotation);
 
-//changes made between these two undo as one, for drags that change the edit as they go
+//puts an object on top of the others and gives its id, or 0 when a locked edit refused it. the object stays the
+//caller's to unref. its ends go on steps of the timeline inside the video, at least one step apart, save that an end
+//within a hair of a segment's edge or of another object's end goes exactly there: those can lie between two steps, and
+//rounding would have it show a frame too early or too late
+guint waytator_video_edit_add_object(WaytatorVideoEdit   *self,
+                                     WaytatorVideoObject *object,
+                                     gint64               start,
+                                     gint64               end);
+//ids nothing has are passed over, here and below
+gboolean waytator_video_edit_remove_objects(WaytatorVideoEdit *self,
+                                            const guint       *ids,
+                                            guint              n_ids);
+
+typedef struct {
+  guint id;
+  gint64 start;
+  gint64 end;
+} WaytatorVideoObjectTimes;
+
+//moves the ends of objects, putting them where waytator_video_edit_add_object would. one change however many there are,
+//and an end that is left as it was stays exactly there
+gboolean waytator_video_edit_set_objects_times(WaytatorVideoEdit              *self,
+                                               const WaytatorVideoObjectTimes *times,
+                                               guint                           n_times);
+gboolean waytator_video_edit_set_object_times(WaytatorVideoEdit *self,
+                                              guint              id,
+                                              gint64             start,
+                                              gint64             end);
+//changes what is drawn and leaves the id, the times and the order. nothing changes when it is drawn the same
+gboolean waytator_video_edit_set_object(WaytatorVideoEdit   *self,
+                                        guint                id,
+                                        WaytatorVideoObject *object);
+//puts a copy of the objects right after them in time, as far apart from each other as they are, or up against the end
+//of the video when there isn't room. each copy goes just above its original. new_ids has room for n_ids and gets the
+//copy of each, 0 for an id nothing has, or is NULL
+gboolean waytator_video_edit_duplicate_objects(WaytatorVideoEdit *self,
+                                               const guint       *ids,
+                                               guint              n_ids,
+                                               guint             *new_ids);
+//brings objects to the front, in the order they are among each other
+gboolean waytator_video_edit_raise_objects(WaytatorVideoEdit *self,
+                                           const guint       *ids,
+                                           guint              n_ids);
+
+//changes made between these two undo as one, for drags that change the edit as they go. a group that ends as it began
+//leaves no step to undo, and what could be redone before it can be again
 void waytator_video_edit_begin_group(WaytatorVideoEdit *self);
 void waytator_video_edit_end_group(WaytatorVideoEdit *self);
+//ends a group in place of waytator_video_edit_end_group and takes back what was done in it, for a drag that is called
+//off. TRUE when that changed something. only ends it when there is nothing of its own to take back: inside another
+//group, on a locked edit, or after an undo in the middle of it
+gboolean waytator_video_edit_cancel_group(WaytatorVideoEdit *self);
 
 gboolean waytator_video_edit_can_undo(WaytatorVideoEdit *self);
 gboolean waytator_video_edit_can_redo(WaytatorVideoEdit *self);

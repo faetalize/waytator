@@ -654,6 +654,96 @@ test_held_frame(void)
   }
 }
 
+static WaytatorStroke *
+make_stroke(WaytatorTool tool,
+            double       width)
+{
+  WaytatorStroke *stroke = g_new0(WaytatorStroke, 1);
+
+  stroke->tool = tool;
+  stroke->width = width;
+  stroke->points = g_array_new(FALSE, FALSE, sizeof(WaytatorPoint));
+  return stroke;
+}
+
+//a list keeps its objects whatever becomes of the list or the caller they came from, and a copy of it is another list
+static void
+test_object_lists(void)
+{
+  g_autoptr(GArray) copy = NULL;
+
+  {
+    g_autoptr(GArray) objects = waytator_video_objects_new();
+    g_autoptr(WaytatorVideoObject) line = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_LINE, 5.0));
+    g_autoptr(WaytatorVideoObject) blur = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_BLUR, 32.0));
+
+    waytator_video_objects_add(objects, 7, MS(100), MS(300), line);
+    waytator_video_objects_add(objects, 9, MS(200), MS(500), blur);
+    copy = waytator_video_objects_copy(objects);
+    g_assert_true(waytator_video_objects_same(objects, copy));
+
+    g_array_remove_index(objects, 0);
+    g_assert_cmpuint(copy->len, ==, 2);
+    g_assert_false(waytator_video_objects_same(objects, copy));
+  }
+
+  g_assert_cmpfloat(waytator_video_object_get_stroke(waytator_video_objects_get(copy, 0)->object)->width, ==, 5.0);
+  g_assert_cmpint(waytator_video_objects_find(copy, 9)->start, ==, MS(200));
+  g_assert_cmpint(waytator_video_objects_find(copy, 9)->end, ==, MS(500));
+  g_assert_true(waytator_video_object_is_blur(waytator_video_objects_find(copy, 9)->object));
+  g_assert_false(waytator_video_object_is_blur(waytator_video_objects_find(copy, 7)->object));
+  g_assert_null(waytator_video_objects_find(copy, 8));
+}
+
+//lists are the same by their objects and the order of them. two objects drawn alike are still two, since what was drawn
+//of one is kept by the object it is of
+static void
+test_object_lists_same(void)
+{
+  g_autoptr(WaytatorVideoObject) line = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_LINE, 5.0));
+  g_autoptr(WaytatorVideoObject) twin = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_LINE, 5.0));
+  g_autoptr(WaytatorVideoObject) thick = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_LINE, 6.0));
+  g_autoptr(GArray) first = waytator_video_objects_new();
+  g_autoptr(GArray) second = waytator_video_objects_new();
+
+  g_assert_true(waytator_video_object_equal(line, twin));
+  g_assert_false(waytator_video_object_equal(line, thick));
+
+  g_assert_true(waytator_video_objects_same(NULL, first));
+  waytator_video_objects_add(first, 1, 0, MS(100), line);
+  g_assert_false(waytator_video_objects_same(NULL, first));
+  waytator_video_objects_add(second, 1, MS(50), MS(200), line);
+  g_assert_true(waytator_video_objects_same(first, second));
+
+  waytator_video_objects_add(first, 2, 0, MS(100), thick);
+  waytator_video_objects_add(second, 2, 0, MS(100), twin);
+  g_assert_false(waytator_video_objects_same(first, second));
+}
+
+static void
+test_blur_cells(void)
+{
+  const struct {
+    double width;
+    guint level;
+  } sizes[] = { { 1.0, 4 }, { 20.0, 4 }, { 32.0, 5 }, { 56.0, 6 }, { 112.0, 7 }, { 900.0, 7 } };
+  int columns;
+  int rows;
+
+  for (guint i = 0; i < G_N_ELEMENTS(sizes); i++) {
+    g_autoptr(WaytatorStroke) blur = make_stroke(WAYTATOR_TOOL_BLUR, sizes[i].width);
+
+    g_assert_cmpuint(waytator_video_blur_get_level(blur), ==, sizes[i].level);
+  }
+
+  waytator_video_blur_get_cells(5, 1920, 1080, &columns, &rows);
+  g_assert_cmpint(columns, ==, 60);
+  g_assert_cmpint(rows, ==, 33);
+  waytator_video_blur_get_cells(7, 200, 60, &columns, &rows);
+  g_assert_cmpint(columns, ==, 1);
+  g_assert_cmpint(rows, ==, 1);
+}
+
 int
 main(int   argc,
      char *argv[])
@@ -678,6 +768,9 @@ main(int   argc,
   g_test_add_func("/video-edit/crop-rotation", test_crop_rotation);
   g_test_add_func("/video-edit/uneven-frames", test_uneven_frames);
   g_test_add_func("/video-edit/held-frame", test_held_frame);
+  g_test_add_func("/video-edit/object-lists", test_object_lists);
+  g_test_add_func("/video-edit/object-lists-same", test_object_lists_same);
+  g_test_add_func("/video-edit/blur-cells", test_blur_cells);
 
   return g_test_run();
 }
