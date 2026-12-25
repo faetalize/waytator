@@ -641,6 +641,18 @@ waytator_window_setup_tool_shortcut_hints(WaytatorWindow *self)
   waytator_window_update_tool_shortcut_hints(self);
 }
 
+//in a video what comes after picking a tool is typed for the video: Enter to write with it, Space to play. a button
+//pressed with the keyboard would keep those, and S and C, which cut the video, go past it
+static void
+waytator_window_tool_clicked(GtkButton *button,
+                             gpointer   user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+
+  if (self->tools_lent && gtk_widget_has_focus(GTK_WIDGET(button)))
+    waytator_window_focus_picture(self);
+}
+
 void
 waytator_window_connect_tool_toggle(WaytatorWindow  *self,
                                     GtkToggleButton *button)
@@ -648,6 +660,7 @@ waytator_window_connect_tool_toggle(WaytatorWindow  *self,
   g_signal_connect(button, "toggled", G_CALLBACK(waytator_window_tool_toggled), self);
   //a tap on the tool that's already active doesn't toggle, but it's still picked by hand
   g_signal_connect_swapped(button, "clicked", G_CALLBACK(waytator_pen_eraser_forget), &self->pen_eraser);
+  g_signal_connect(button, "clicked", G_CALLBACK(waytator_window_tool_clicked), self);
 }
 
 void

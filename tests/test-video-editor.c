@@ -427,6 +427,18 @@ test_scope(TestEditor *test)
   return gtk_label_get_text(GTK_LABEL(test_child(test, "scope_label")));
 }
 
+//the field a text or a shortcut is typed in, NULL while none is
+static GtkWidget *
+test_find_entry(TestEditor *test)
+{
+  for (GtkWidget *child = gtk_widget_get_first_child(test_child(test, "view")); child != NULL;
+       child = gtk_widget_get_next_sibling(child)) {
+    if (GTK_IS_POPOVER(child) && gtk_widget_get_mapped(child))
+      return gtk_widget_get_first_child(gtk_widget_get_first_child(gtk_popover_get_child(GTK_POPOVER(child))));
+  }
+  return NULL;
+}
+
 //--- the strip
 
 //the tools of the footage and those to annotate with take each other's place, with the button, a tool's key and Escape
@@ -503,6 +515,26 @@ test_strip_swaps(void)
   g_assert_true(waytator_video_view_get_cropping(WAYTATOR_VIDEO_VIEW(test_child(test, "view"))));
   test_press_key(test, GDK_KEY_b, 0);
   g_assert_false(waytator_video_view_get_cropping(WAYTATOR_VIDEO_VIEW(test_child(test, "view"))));
+}
+
+//a tool can be picked with Tab and Space too. the keys after that are the video's, not the button's
+static void
+test_a_tool_gives_the_keyboard_back(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorWindow *window = test->window;
+  GtkWidget *view = test_child(test, "view");
+
+  test_press_key(test, GDK_KEY_b, 0);
+  for (int again = 0; again < 2; again++) {
+    gtk_widget_grab_focus(GTK_WIDGET(window->text_tool_button));
+    g_assert_true(gtk_root_get_focus(GTK_ROOT(window)) == GTK_WIDGET(window->text_tool_button));
+    gtk_widget_activate(GTK_WIDGET(window->text_tool_button));
+    test_wait(window->active_tool == WAYTATOR_TOOL_TEXT);
+    test_wait(gtk_root_get_focus(GTK_ROOT(window)) == view);
+  }
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
 }
 
 //all of what is worked on: the footage, or while annotating every annotation of the video
@@ -962,17 +994,6 @@ test_nudges(void)
 }
 
 //--- words
-
-static GtkWidget *
-test_find_entry(TestEditor *test)
-{
-  for (GtkWidget *child = gtk_widget_get_first_child(test_child(test, "view")); child != NULL;
-       child = gtk_widget_get_next_sibling(child)) {
-    if (GTK_IS_POPOVER(child) && gtk_widget_get_mapped(child))
-      return gtk_widget_get_first_child(gtk_widget_get_first_child(gtk_popover_get_child(GTK_POPOVER(child))));
-  }
-  return NULL;
-}
 
 static void
 test_writes_a_text(void)
@@ -1458,6 +1479,7 @@ static void
 test_add_all(void)
 {
   g_test_add_func("/video-editor/strip-swaps", test_strip_swaps);
+  g_test_add_func("/video-editor/a-tool-gives-the-keyboard-back", test_a_tool_gives_the_keyboard_back);
   g_test_add_func("/video-editor/selects-all", test_selects_all);
   g_test_add_func("/video-editor/strip-fits", test_strip_fits);
   g_test_add_func("/video-editor/draws-and-undoes", test_draws_and_undoes);
