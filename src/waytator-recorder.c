@@ -19,8 +19,6 @@
 #ifndef WAYTATOR_RECORDER_FIRST_PICTURE_MS
 #define WAYTATOR_RECORDER_FIRST_PICTURE_MS 5000
 #endif
-//from 0 to 100 as in a profile, high because a recording is mostly text that has to stay readable
-#define WAYTATOR_RECORDER_QUALITY 88
 //how many names are tried for a recording before giving up, when the time and every counter after it is taken
 #define WAYTATOR_RECORDER_MAX_NAMES 1000
 

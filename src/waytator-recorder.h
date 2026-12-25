@@ -6,6 +6,9 @@
 
 G_BEGIN_DECLS
 
+//how good a recording is, from 0 to 100 as in a profile, high because it is mostly text that has to stay readable
+#define WAYTATOR_RECORDER_QUALITY 88
+
 //what to record and how
 typedef struct {
   //an area of a screen, a whole screen or a window
