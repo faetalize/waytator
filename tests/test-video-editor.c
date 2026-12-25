@@ -677,6 +677,8 @@ test_keys_sit_in_their_buttons(void)
 
     gtk_widget_measure(tools, GTK_ORIENTATION_VERTICAL, -1, NULL, &height, NULL, NULL);
     g_assert_cmpint(height, ==, 40);
+    //sound, split and crop
+    g_assert_cmpuint(test_assert_keys_inside(tools, NULL), ==, 3);
 
     test_press_key(test, GDK_KEY_b, 0);
     test_lay_out(window);
@@ -693,6 +695,57 @@ test_keys_sit_in_their_buttons(void)
     gtk_menu_button_popdown(window->shapes_tool_button);
     test_wait(!gtk_widget_get_mapped(GTK_WIDGET(window->shapes_popover)));
   }
+}
+
+static guint
+test_n_segments(TestEditor *test)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(waytator_video_editor_get_edit(test->editor));
+
+  return waytator_video_state_get_n_segments(state);
+}
+
+//a key in the corner of a footage tool does what the button does, also once the button is another one
+static void
+test_footage_keys_do_what_their_buttons_do(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorVideoTimeline *timeline = WAYTATOR_VIDEO_TIMELINE(test_child(test, "timeline"));
+  GtkWidget *split = test_child(test, "split_button");
+  GtkWidget *view = test_child(test, "view");
+  const gint64 bounds[] = { 0, 2 * WAYTATOR_VIDEO_SECOND, 2 * WAYTATOR_VIDEO_SECOND, 10 * WAYTATOR_VIDEO_SECOND };
+  const gint64 apart[] = { 0, 2 * WAYTATOR_VIDEO_SECOND, 2 * WAYTATOR_VIDEO_SECOND, 7 * WAYTATOR_VIDEO_SECOND };
+
+  for (int i = 0; i < 2; i++)
+    test_press_key(test, GDK_KEY_Right, GDK_SHIFT_MASK);
+  g_assert_cmpstr(gtk_widget_get_tooltip_text(split), ==, "Split at the playhead (S)");
+  test_press_key(test, GDK_KEY_s, 0);
+  g_assert_cmpuint(test_n_segments(test), ==, 2);
+
+  //two pieces side by side
+  waytator_video_timeline_set_ranges(timeline, bounds, 2, WAYTATOR_VIDEO_RAIL_VIDEO);
+  test_lay_out(test->window);
+  g_assert_cmpstr(gtk_widget_get_tooltip_text(split), ==, "Join the two pieces (S)");
+  g_assert_cmpuint(test_assert_keys_inside(split, NULL), ==, 1);
+  test_press_key(test, GDK_KEY_s, 0);
+  g_assert_cmpuint(test_n_segments(test), ==, 1);
+
+  //two that can't be joined: the button can do nothing with them, and its key goes on splitting
+  test_press_key(test, GDK_KEY_s, 0);
+  g_assert_true(waytator_video_edit_remove(waytator_video_editor_get_edit(test->editor),
+                                           2 * WAYTATOR_VIDEO_SECOND,
+                                           5 * WAYTATOR_VIDEO_SECOND));
+  waytator_video_timeline_set_ranges(timeline, apart, 2, WAYTATOR_VIDEO_RAIL_VIDEO);
+  test_press_key(test, GDK_KEY_Right, GDK_SHIFT_MASK);
+  test_lay_out(test->window);
+  g_assert_false(gtk_widget_get_sensitive(split));
+  g_assert_cmpuint(test_assert_keys_inside(split, NULL), ==, 0);
+  test_press_key(test, GDK_KEY_s, 0);
+  g_assert_cmpuint(test_n_segments(test), ==, 3);
+
+  test_press_key(test, GDK_KEY_c, 0);
+  g_assert_true(waytator_video_view_get_cropping(WAYTATOR_VIDEO_VIEW(view)));
+  g_assert_true(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(test_child(test, "transform_button"))));
 }
 
 //a short window has room for a picture to draw on, and drawing on it never changes its size
@@ -1906,6 +1959,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/selects-all", test_selects_all);
   g_test_add_func("/video-editor/strip-fits", test_strip_fits);
   g_test_add_func("/video-editor/keys-sit-in-their-buttons", test_keys_sit_in_their_buttons);
+  g_test_add_func("/video-editor/footage-keys-do-what-their-buttons-do", test_footage_keys_do_what_their_buttons_do);
   g_test_add_func("/video-editor/short-windows-leave-a-picture", test_short_windows_leave_a_picture);
   g_test_add_func("/video-editor/draws-and-undoes", test_draws_and_undoes);
   g_test_add_func("/video-editor/a-click-takes-up-an-object", test_a_click_takes_up_an_object);

@@ -9,6 +9,7 @@
 #include <gio/gunixoutputstream.h>
 
 #include "waytator-annotate.h"
+#include "waytator-key-hint.h"
 #include "waytator-video-audio.h"
 #include "waytator-video-cache.h"
 #include "waytator-video-copy.h"
@@ -380,6 +381,12 @@ struct _WaytatorVideoEditor {
   GtkToggleButton *transform_button;
   GtkWidget *rotate_button;
   GtkButton *split_button;
+  //what these show, with the key in the corner over it
+  GtkImage *sound_icon;
+  GtkImage *split_icon;
+  GtkWidget *split_hint;
+  //the split button joins the two pieces that are selected, and so does S
+  gboolean joins;
   GtkWidget *zoom_group;
   GtkWidget *zoom_buttons;
   GtkWidget *zoom_menu_button;
@@ -763,22 +770,23 @@ waytator_video_editor_update_controls(WaytatorVideoEditor *self)
 
   //two pieces side by side turn splitting into joining them
   join = waytator_video_editor_join_point(state, spans, selection);
+  self->joins = join > 0 && waytator_video_state_can_join(state, join);
   if (join > 0) {
-    const gboolean can_join = waytator_video_state_can_join(state, join);
-
-    gtk_button_set_icon_name(self->split_button, "waytator-join-symbolic");
+    gtk_image_set_from_icon_name(self->split_icon, "waytator-join-symbolic");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(self->split_button), "video.join");
-    gtk_widget_action_set_enabled(GTK_WIDGET(self), "video.join", can_join);
+    gtk_widget_action_set_enabled(GTK_WIDGET(self), "video.join", self->joins);
     gtk_widget_set_tooltip_text(GTK_WIDGET(self->split_button),
-                                can_join ? "Join the two pieces"
+                                self->joins ? "Join the two pieces (S)"
                                          : waytator_video_state_edge_continues(state, join)
                                          ? "These two are one piece already, only a setting changes between them"
                                          : "These two can't be joined, the second doesn't carry on from where the first ends");
   } else {
-    gtk_button_set_icon_name(self->split_button, "edit-cut-symbolic");
+    gtk_image_set_from_icon_name(self->split_icon, "edit-cut-symbolic");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(self->split_button), "video.split");
     gtk_widget_set_tooltip_text(GTK_WIDGET(self->split_button), "Split at the playhead (S)");
   }
+  //on two that can't be joined S is no use to the button, and still splits
+  gtk_widget_set_visible(self->split_hint, join == 0 || self->joins);
 
   gtk_toggle_button_set_active(self->flip_horizontal_button, all_flipped_horizontal);
   gtk_toggle_button_set_active(self->flip_vertical_button, all_flipped_vertical);
@@ -834,15 +842,15 @@ waytator_video_editor_update_controls(WaytatorVideoEditor *self)
     icon = "audio-volume-overamplified-symbolic";
   else
     icon = "audio-volume-high-symbolic";
-  gtk_menu_button_set_icon_name(self->sound_button, icon);
+  gtk_image_set_from_icon_name(self->sound_icon, icon);
   if (!has_audio) {
     gtk_widget_set_tooltip_text(GTK_WIDGET(self->sound_button), "This video has no sound");
   } else if (all_muted) {
-    gtk_widget_set_tooltip_text(GTK_WIDGET(self->sound_button), "Sound, muted");
+    gtk_widget_set_tooltip_text(GTK_WIDGET(self->sound_button), "Sound, muted (M)");
   } else if (sound_changed) {
     g_autofree char *volume = same_volume ? waytator_video_format_signed(reference->volume, "dB") : g_strdup("mixed");
     g_autofree char *pitch = same_pitch ? waytator_video_format_signed(reference->pitch, "st") : g_strdup("mixed");
-    g_autofree char *tooltip = g_strdup_printf("Sound, volume %s, pitch %s%s",
+    g_autofree char *tooltip = g_strdup_printf("Sound, volume %s, pitch %s%s (M)",
                                                volume,
                                                pitch,
                                                any_muted ? ", partly muted" : "");
@@ -3054,7 +3062,7 @@ waytator_video_editor_handle_key(WaytatorVideoEditor *self,
     return TRUE;
   case GDK_KEY_s:
   case GDK_KEY_S:
-    gtk_widget_activate_action(GTK_WIDGET(self), "video.split", NULL);
+    gtk_widget_activate_action(GTK_WIDGET(self), self->joins ? "video.join" : "video.split", NULL);
     return TRUE;
   case GDK_KEY_Delete:
   case GDK_KEY_KP_Delete:
@@ -3530,6 +3538,31 @@ waytator_video_editor_class_init(WaytatorVideoEditorClass *klass)
   gtk_widget_class_install_property_action(widget_class, "video.transform", "cropping");
 }
 
+//puts the key that does what a button of the strip does in its corner, like on the image tools. gives the button's icon,
+//which is no longer the button's own to change, and the key's widget. hint can be NULL.
+//only for single letters: Del would cover the bin it is on, and playback goes without, where Space, Home and End don't
+//fit either and an arrow beside the arrow of its button says nothing
+static GtkImage *
+waytator_video_editor_show_key(GtkWidget  *button,
+                               const char *key,
+                               GtkWidget **hint)
+{
+  GtkWidget *icon = gtk_image_new_from_icon_name(GTK_IS_MENU_BUTTON(button)
+                                                   ? gtk_menu_button_get_icon_name(GTK_MENU_BUTTON(button))
+                                                   : gtk_button_get_icon_name(GTK_BUTTON(button)));
+  GtkWidget *corner;
+  GtkWidget *overlay = waytator_key_hint_wrap(icon, &corner);
+
+  waytator_key_hint_set_text(corner, key);
+  if (GTK_IS_MENU_BUTTON(button))
+    gtk_menu_button_set_child(GTK_MENU_BUTTON(button), overlay);
+  else
+    gtk_button_set_child(GTK_BUTTON(button), overlay);
+  if (hint != NULL)
+    *hint = corner;
+  return GTK_IMAGE(icon);
+}
+
 static void
 waytator_video_editor_init(WaytatorVideoEditor *self)
 {
@@ -3539,6 +3572,10 @@ waytator_video_editor_init(WaytatorVideoEditor *self)
   self->spool_fd = -1;
   self->copy_hold = -1;
   gtk_widget_init_template(GTK_WIDGET(self));
+
+  self->sound_icon = waytator_video_editor_show_key(GTK_WIDGET(self->sound_button), "M", NULL);
+  self->split_icon = waytator_video_editor_show_key(GTK_WIDGET(self->split_button), "S", &self->split_hint);
+  waytator_video_editor_show_key(GTK_WIDGET(self->transform_button), "C", NULL);
 
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_PRIMARY);
   g_signal_connect(click, "pressed", G_CALLBACK(waytator_video_editor_view_pressed), self);
