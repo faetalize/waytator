@@ -801,6 +801,26 @@ test_refused(void)
   av_frame_free(&frame);
 }
 
+//an annotation that can't be drawn is an error, every time, and not one that has nothing to show. a picture wider than
+//cairo makes any stands in for running out of memory
+static void
+test_too_big(void)
+{
+  g_autoptr(WaytatorVideoComposer) composer = waytator_video_composer_new();
+  const WaytatorVideoPlace place = make_place(0, 0, NULL, 33000, 8);
+  g_autoptr(GArray) objects = waytator_video_objects_new();
+  AVFrame *frame = make_frame(AV_PIX_FMT_NV12, 33000, 8, FALSE);
+
+  add_fill(objects, (GdkRGBA) { 1, 1, 1, 1 }, 0, 0, SOURCE_WIDTH, SOURCE_HEIGHT);
+  for (int i = 0; i < 2; i++) {
+    g_autoptr(GError) error = NULL;
+
+    g_assert_false(waytator_video_composer_draw(composer, frame, frame, &place, objects, &error));
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_FAILED);
+  }
+  av_frame_free(&frame);
+}
+
 int
 main(int   argc,
      char *argv[])
@@ -820,6 +840,7 @@ main(int   argc,
   g_test_add_func("/video-compose/blur/small", test_blur_small);
   g_test_add_func("/video-compose/order", test_order);
   g_test_add_func("/video-compose/refused", test_refused);
+  g_test_add_func("/video-compose/too-big", test_too_big);
 
   return g_test_run();
 }

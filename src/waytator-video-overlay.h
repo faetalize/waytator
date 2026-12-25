@@ -59,8 +59,16 @@ WaytatorVideoOverlay *waytator_video_overlay_new(gsize budget);
 void waytator_video_overlay_free(WaytatorVideoOverlay *overlay);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(WaytatorVideoOverlay, waytator_video_overlay_free)
 
-//the layer of an object on a place, drawn when it isn't there yet. a reference of the caller's own, which outlives the
-//cache. NULL when there is nothing to see, as for waytator_video_layer_new
+//the layer of an object on a place, drawn when it isn't there yet. *layer is a reference of the caller's own, which
+//outlives the cache, or NULL when there is nothing to see, as for waytator_video_layer_new. FALSE with an error when
+//there is something but it couldn't be drawn, which a file has to be told from: it would be saved without it
+gboolean waytator_video_overlay_draw(WaytatorVideoOverlay     *overlay,
+                                     WaytatorVideoObject      *object,
+                                     const WaytatorVideoPlace *place,
+                                     WaytatorVideoLayer      **layer,
+                                     GError                  **error);
+//the same for the preview, where one that couldn't be drawn is only missing until the next time. it is NULL then too,
+//with a warning
 WaytatorVideoLayer *waytator_video_overlay_get(WaytatorVideoOverlay     *overlay,
                                                WaytatorVideoObject      *object,
                                                const WaytatorVideoPlace *place);

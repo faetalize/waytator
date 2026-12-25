@@ -1,5 +1,6 @@
 #include "waytator-video-overlay.h"
 
+#include <gio/gio.h>
 #include <math.h>
 
 #include "waytator-stroke.h"
@@ -36,8 +37,17 @@ typedef struct {
   guint n_points;
 } WaytatorVideoInk;
 
+static gboolean
+waytator_video_layer_fail(GError       **error,
+                          cairo_status_t status)
+{
+  g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Could not draw an annotation: %s",
+              cairo_status_to_string(status));
+  return FALSE;
+}
+
 //with the target's x, y at the top left of the surface
-static void
+static cairo_status_t
 waytator_video_ink_draw(const WaytatorVideoInk *ink,
                         cairo_surface_t        *surface,
                         const cairo_matrix_t   *matrix,
@@ -45,6 +55,7 @@ waytator_video_ink_draw(const WaytatorVideoInk *ink,
                         int                     y)
 {
   cairo_t *cr = cairo_create(surface);
+  cairo_status_t status;
 
   //letters keep their shape at every scale too, not just the room between them
   waytator_stroke_unhint_text(cr);
@@ -54,16 +65,22 @@ waytator_video_ink_draw(const WaytatorVideoInk *ink,
     waytator_stroke_render_part(cr, ink->stroke, ink->first, ink->n_points);
   else
     waytator_stroke_render(cr, ink->stroke, NULL);
+  //goes with the context, and not everything that fails shows on the surface too
+  status = cairo_status(cr);
   cairo_destroy(cr);
+  return status;
 }
 
-static WaytatorVideoLayer *
+//*layer is NULL when there is nothing to see, which isn't an error
+static gboolean
 waytator_video_layer_draw(const WaytatorVideoInk   *ink,
-                          const WaytatorVideoPlace *place)
+                          const WaytatorVideoPlace *place,
+                          WaytatorVideoLayer      **layer,
+                          GError                  **error)
 {
   const cairo_matrix_t matrix = waytator_video_place_get_stroke_matrix(place, ink->stroke);
   cairo_surface_t *surface;
-  WaytatorVideoLayer *layer;
+  cairo_status_t status;
   double ink_x;
   double ink_y;
   double ink_width;
@@ -77,13 +94,20 @@ waytator_video_layer_draw(const WaytatorVideoInk   *ink,
   double shown_right;
   double shown_bottom;
 
+  *layer = NULL;
+
   //drawn without any pixels first, for how far it reaches: the box of a stroke leaves out an outline and an arrow's head
   surface = cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, NULL);
-  waytator_video_ink_draw(ink, surface, &matrix, 0, 0);
+  status = waytator_video_ink_draw(ink, surface, &matrix, 0, 0);
   cairo_recording_surface_ink_extents(surface, &ink_x, &ink_y, &ink_width, &ink_height);
   cairo_surface_destroy(surface);
+  //on a view without any room, or a stroke whose size is 0. cairo takes drawing at no size for a mistake
+  if (status == CAIRO_STATUS_INVALID_MATRIX)
+    return TRUE;
+  if (status != CAIRO_STATUS_SUCCESS)
+    return waytator_video_layer_fail(error, status);
   if (ink_width <= 0.0 || ink_height <= 0.0)
-    return NULL;
+    return TRUE;
 
   left = floor(ink_x - WAYTATOR_VIDEO_LAYER_PADDING);
   top = floor(ink_y - WAYTATOR_VIDEO_LAYER_PADDING);
@@ -96,38 +120,52 @@ waytator_video_layer_draw(const WaytatorVideoInk   *ink,
   shown_right = MIN(right, ceil(place->x + place->width));
   shown_bottom = MIN(bottom, ceil(place->y + place->height));
   if (shown_right <= shown_left || shown_bottom <= shown_top)
-    return NULL;
+    return TRUE;
 
   surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                        (int) (shown_right - shown_left),
                                        (int) (shown_bottom - shown_top));
-  waytator_video_ink_draw(ink, surface, &matrix, (int) shown_left, (int) shown_top);
-  if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
-    g_warning("Can't draw an annotation: %s", cairo_status_to_string(cairo_surface_status(surface)));
+  status = waytator_video_ink_draw(ink, surface, &matrix, (int) shown_left, (int) shown_top);
+  if (status != CAIRO_STATUS_SUCCESS) {
     cairo_surface_destroy(surface);
-    return NULL;
+    return waytator_video_layer_fail(error, status);
   }
   cairo_surface_flush(surface);
 
-  layer = g_atomic_rc_box_new0(WaytatorVideoLayer);
-  layer->surface = surface;
-  layer->x = (int) shown_left;
-  layer->y = (int) shown_top;
-  layer->matrix = matrix;
+  *layer = g_atomic_rc_box_new0(WaytatorVideoLayer);
+  (*layer)->surface = surface;
+  (*layer)->x = (int) shown_left;
+  (*layer)->y = (int) shown_top;
+  (*layer)->matrix = matrix;
   //goes by the padded box, so it can be a pixel or two early but is never missed
-  layer->clipped = shown_left > left || shown_top > top || shown_right < right || shown_bottom < bottom;
-  return layer;
+  (*layer)->clipped = shown_left > left || shown_top > top || shown_right < right || shown_bottom < bottom;
+  return TRUE;
+}
+
+static gboolean
+waytator_video_layer_draw_stroke(const WaytatorStroke     *stroke,
+                                 const WaytatorVideoPlace *place,
+                                 WaytatorVideoLayer      **layer,
+                                 GError                  **error)
+{
+  const WaytatorVideoInk ink = { stroke, FALSE, 0, 0 };
+
+  *layer = NULL;
+  if (stroke->tool == WAYTATOR_TOOL_BLUR)
+    return TRUE;
+  return waytator_video_layer_draw(&ink, place, layer, error);
 }
 
 WaytatorVideoLayer *
 waytator_video_layer_new(const WaytatorStroke     *stroke,
                          const WaytatorVideoPlace *place)
 {
-  const WaytatorVideoInk ink = { stroke, FALSE, 0, 0 };
+  g_autoptr(GError) error = NULL;
+  WaytatorVideoLayer *layer;
 
-  if (stroke->tool == WAYTATOR_TOOL_BLUR)
-    return NULL;
-  return waytator_video_layer_draw(&ink, place);
+  if (!waytator_video_layer_draw_stroke(stroke, place, &layer, &error))
+    g_warning("%s", error->message);
+  return layer;
 }
 
 WaytatorVideoLayer *
@@ -137,12 +175,16 @@ waytator_video_layer_new_part(const WaytatorStroke     *stroke,
                               const WaytatorVideoPlace *place)
 {
   const WaytatorVideoInk ink = { stroke, TRUE, first, n_points };
+  g_autoptr(GError) error = NULL;
+  WaytatorVideoLayer *layer;
 
   g_return_val_if_fail(first <= stroke->points->len && n_points <= stroke->points->len - first, NULL);
 
   if (n_points == 0)
     return NULL;
-  return waytator_video_layer_draw(&ink, place);
+  if (!waytator_video_layer_draw(&ink, place, &layer, &error))
+    g_warning("%s", error->message);
+  return layer;
 }
 
 //how far a stroke was moved, FALSE when that isn't all that was done to its shape. its colors don't matter, the layer
@@ -292,27 +334,31 @@ waytator_video_overlay_free(WaytatorVideoOverlay *overlay)
   g_free(overlay);
 }
 
-WaytatorVideoLayer *
-waytator_video_overlay_get(WaytatorVideoOverlay     *overlay,
-                           WaytatorVideoObject      *object,
-                           const WaytatorVideoPlace *place)
+gboolean
+waytator_video_overlay_draw(WaytatorVideoOverlay     *overlay,
+                            WaytatorVideoObject      *object,
+                            const WaytatorVideoPlace *place,
+                            WaytatorVideoLayer      **layer,
+                            GError                  **error)
 {
   const WaytatorVideoOverlayEntry wanted = { .object = object, .place = *place };
   WaytatorVideoOverlayEntry *entry = g_hash_table_lookup(overlay->entries, &wanted);
-  WaytatorVideoLayer *layer;
 
   if (entry != NULL) {
     g_queue_unlink(&overlay->recent, &entry->link);
     g_queue_push_head_link(&overlay->recent, &entry->link);
-    return entry->layer != NULL ? waytator_video_layer_ref(entry->layer) : NULL;
+    *layer = entry->layer != NULL ? waytator_video_layer_ref(entry->layer) : NULL;
+    return TRUE;
   }
 
-  layer = waytator_video_layer_new(waytator_video_object_get_stroke(object), place);
+  //one that couldn't be drawn isn't kept, there may be memory for it the next time
+  if (!waytator_video_layer_draw_stroke(waytator_video_object_get_stroke(object), place, layer, error))
+    return FALSE;
 
   entry = g_new0(WaytatorVideoOverlayEntry, 1);
   entry->object = waytator_video_object_ref(object);
   entry->place = *place;
-  entry->layer = layer != NULL ? waytator_video_layer_ref(layer) : NULL;
+  entry->layer = *layer != NULL ? waytator_video_layer_ref(*layer) : NULL;
   entry->size = waytator_video_overlay_entry_get_size(entry);
   entry->link.data = entry;
   g_hash_table_add(overlay->entries, entry);
@@ -328,5 +374,18 @@ waytator_video_overlay_get(WaytatorVideoOverlay     *overlay,
     g_hash_table_remove(overlay->entries, oldest);
   }
 
+  return TRUE;
+}
+
+WaytatorVideoLayer *
+waytator_video_overlay_get(WaytatorVideoOverlay     *overlay,
+                           WaytatorVideoObject      *object,
+                           const WaytatorVideoPlace *place)
+{
+  g_autoptr(GError) error = NULL;
+  WaytatorVideoLayer *layer;
+
+  if (!waytator_video_overlay_draw(overlay, object, place, &layer, &error))
+    g_warning("%s", error->message);
   return layer;
 }

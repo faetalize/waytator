@@ -302,7 +302,9 @@ waytator_compose_drawing_new(WaytatorVideoOverlay        *overlay,
 
     if (waytator_video_object_is_blur(placed->object))
       continue;
-    layer = waytator_video_overlay_get(overlay, placed->object, place);
+    //a video saved without one of its annotations would look like it worked
+    if (!waytator_video_overlay_draw(overlay, placed->object, place, &layer, error))
+      return FALSE;
     if (layer == NULL)
       continue;
     g_ptr_array_add(layers, layer);
@@ -332,7 +334,6 @@ waytator_compose_drawing_new(WaytatorVideoOverlay        *overlay,
   cairo_destroy(cr);
   if (status != CAIRO_STATUS_SUCCESS) {
     cairo_surface_destroy(surface);
-    //a video saved without its annotations would look like it worked
     g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Could not draw the annotations: %s",
                 cairo_status_to_string(status));
     return FALSE;

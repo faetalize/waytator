@@ -1,5 +1,5 @@
 //objects drawn as pictures to go over a video: that all of their ink is in them and nothing else, by its pixels
-#include <glib.h>
+#include <gio/gio.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -798,6 +798,51 @@ test_two_threads(void)
   g_assert_cmpint(work[1].n_wrong, ==, 0);
 }
 
+//an object with nothing to show is told from one that couldn't be drawn, which an export has to stop at. a picture wider
+//than cairo makes any stands in for running out of memory
+static void
+test_failure_is_told(void)
+{
+  const WaytatorVideoPlace place = make_place(400, 300, NULL, 0, 1.0);
+  const WaytatorVideoPlace no_room = make_place(400, 300, NULL, 0, 0.0);
+  const WaytatorVideoPlace too_wide = make_place(400, 300, NULL, 0, 120.0);
+  const double sizes[] = { 0.0, 0.0001, 8.0 };
+  g_autoptr(WaytatorVideoOverlay) overlay = waytator_video_overlay_new(WAYTATOR_VIDEO_OVERLAY_BUDGET);
+  g_autoptr(WaytatorVideoObject) line = make_line_object(1.0);
+  WaytatorVideoLayer *layer = NULL;
+
+  //strokes a click without a drag leaves behind, or a drag straight across
+  for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
+    for (int i = 0; i < 24; i++) {
+      WaytatorStroke *stroke = make_stroke(tool, sizes[i % 3], 20.0, 50.0, i % 2 ? 90.0 : 20.0, 50.0);
+      g_autoptr(WaytatorVideoObject) object = NULL;
+      g_autoptr(GError) error = NULL;
+
+      if (tool == WAYTATOR_TOOL_TEXT || tool == WAYTATOR_TOOL_KEYS)
+        stroke->text = g_strdup(i % 2 ? "Ctrl+P" : "");
+      stroke->rotation = i % 4 < 2 ? 0.0 : 0.5;
+      object = waytator_video_object_new(stroke);
+      g_assert_true(waytator_video_overlay_draw(overlay, object, i < 12 ? &place : &no_room, &layer, &error));
+      g_assert_no_error(error);
+      if (i >= 12)
+        g_assert_null(layer);
+      g_clear_pointer(&layer, waytator_video_layer_unref);
+    }
+  }
+
+  //it isn't kept as one with nothing to see
+  for (int i = 0; i < 2; i++) {
+    g_autoptr(GError) error = NULL;
+
+    g_assert_false(waytator_video_overlay_draw(overlay, line, &too_wide, &layer, &error));
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_FAILED);
+    g_assert_null(layer);
+    g_test_expect_message(NULL, G_LOG_LEVEL_WARNING, "Could not draw an annotation*");
+    g_assert_null(waytator_video_overlay_get(overlay, line, &too_wide));
+    g_test_assert_expected_messages();
+  }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -818,6 +863,7 @@ main(int argc, char **argv)
   g_test_add_func("/video-overlay/cache-never-mistakes-an-object", test_cache_never_mistakes_an_object);
   g_test_add_func("/video-overlay/cache-stays-in-budget", test_cache_stays_in_budget);
   g_test_add_func("/video-overlay/cache-without-room", test_cache_without_room);
+  g_test_add_func("/video-overlay/failure-is-told", test_failure_is_told);
   g_test_add_func("/video-overlay/two-threads", test_two_threads);
 
   return g_test_run();
