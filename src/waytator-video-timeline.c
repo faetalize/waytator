@@ -145,6 +145,8 @@ typedef struct {
   WaytatorVideoLanes *lanes;
   //WaytatorVideoObjectTimes, where the objects being dragged were. NULL until they are picked up
   GArray *objects;
+  //the holds from before that, for when it is called off
+  GArray *holds;
   //times a dragged edge catches on
   GArray *snaps;
   double start_x;
@@ -177,6 +179,20 @@ typedef struct {
   guint last_id;
 } WaytatorTimelineRange;
 
+//the end of an object that stayed where it was when the other one was last dragged. a chip is drawn a little longer than
+//it is when it would be too narrow to see otherwise, and this is the end it doesn't grow at, so what isn't dragged holds
+//still
+typedef struct {
+  guint id;
+  gboolean at_end;
+  //how far beyond its time that end is drawn, in pixels. more than nothing when the chip had already been grown there. it
+  //holds until the zoom changes, when everything goes somewhere else anyway
+  double beyond;
+  //the times it goes for. when something else gives the object others, it is over
+  gint64 start;
+  gint64 end;
+} WaytatorTimelineHold;
+
 struct _WaytatorVideoTimeline {
   GtkWidget parent_instance;
 
@@ -202,6 +218,8 @@ struct _WaytatorVideoTimeline {
   GArray *selected;
   //never NULL
   WaytatorVideoLanes *lanes;
+  //WaytatorTimelineHold, one for each object whose times were dragged last
+  GArray *holds;
   //how far down the lanes are scrolled, in pixels
   double scrolled;
   //ids of objects to scroll to once their lanes are known and nothing is dragged, NULL for none
@@ -631,8 +649,11 @@ waytator_video_timeline_set_view(WaytatorVideoTimeline *self,
   if (offset == self->offset && scale == self->scale)
     return;
 
-  if (scale != self->scale)
+  if (scale != self->scale) {
     waytator_video_timeline_clear_peaks(self);
+    for (guint i = 0; i < self->holds->len; i++)
+      g_array_index(self->holds, WaytatorTimelineHold, i).beyond = 0;
+  }
   self->offset = offset;
   self->scale = scale;
   waytator_video_timeline_invalidate(self);
@@ -779,6 +800,25 @@ waytator_video_timeline_clear_selection(WaytatorVideoTimeline *self)
   g_array_set_size(self->ranges, 0);
   gtk_widget_queue_draw(GTK_WIDGET(self));
   waytator_video_timeline_tell_selection(self, ranges_changed, objects_changed);
+}
+
+//after an edit. what is dragged here takes its hold along, and any other change ends it
+static void
+waytator_video_timeline_follow_holds(WaytatorVideoTimeline *self)
+{
+  for (guint i = self->holds->len; i-- > 0;) {
+    WaytatorTimelineHold *hold = &g_array_index(self->holds, WaytatorTimelineHold, i);
+    const WaytatorVideoPlacedObject *object = self->state != NULL
+                                            ? waytator_video_objects_find(waytator_video_state_get_objects(self->state), hold->id)
+                                            : NULL;
+
+    if (object == NULL || (!self->editing && (object->start != hold->start || object->end != hold->end))) {
+      g_array_remove_index(self->holds, i);
+      continue;
+    }
+    hold->start = object->start;
+    hold->end = object->end;
+  }
 }
 
 //after an edit the selection is what of it is still there
@@ -967,6 +1007,7 @@ waytator_video_timeline_load_state(WaytatorVideoTimeline *self)
   if (self->edit != NULL)
     self->state = waytator_video_edit_get_state(self->edit);
   if (previous != NULL && self->state != NULL && waytator_video_state_same_footage(previous, self->state)) {
+    waytator_video_timeline_follow_holds(self);
     waytator_video_timeline_update_lanes(self);
     waytator_video_timeline_follow_objects(self);
     return;
@@ -987,6 +1028,7 @@ waytator_video_timeline_load_state(WaytatorVideoTimeline *self)
     waytator_video_timeline_update_view(self);
   waytator_video_timeline_invalidate(self);
   waytator_video_timeline_queue_thumbnails(self);
+  waytator_video_timeline_follow_holds(self);
   waytator_video_timeline_update_lanes(self);
   waytator_video_timeline_follow_selection(self);
   waytator_video_timeline_follow_objects(self);
@@ -1362,20 +1404,83 @@ waytator_video_timeline_push_lanes_clip(WaytatorVideoTimeline *self,
                                              rail->size.height + 2));
 }
 
-//where a chip is drawn on its lane, which can be scrolled out of view. a short one stays wide enough to be seen
+//NULL when neither end of the chip was dragged
+static WaytatorTimelineHold *
+waytator_video_timeline_find_hold(WaytatorVideoTimeline   *self,
+                                  const WaytatorVideoChip *chip)
+{
+  for (guint i = 0; i < self->holds->len; i++) {
+    WaytatorTimelineHold *hold = &g_array_index(self->holds, WaytatorTimelineHold, i);
+
+    for (guint j = 0; j < chip->n_ids; j++) {
+      if (chip->ids[j] == hold->id)
+        return hold;
+    }
+  }
+
+  return NULL;
+}
+
+//where a chip is drawn from and to. a short one stays wide enough to be seen
+static void
+waytator_video_timeline_chip_ends(WaytatorVideoTimeline   *self,
+                                  const WaytatorVideoChip *chip,
+                                  double                  *left,
+                                  double                  *right)
+{
+  const WaytatorTimelineHold *hold = waytator_video_timeline_find_hold(self, chip);
+
+  *left = waytator_video_timeline_x(self, chip->start) + WAYTATOR_TIMELINE_CUT_GAP;
+  *right = waytator_video_timeline_x(self, chip->end) - WAYTATOR_TIMELINE_CUT_GAP;
+  if (hold != NULL && hold->at_end) {
+    *right += hold->beyond;
+    *left = MIN(*left, *right - WAYTATOR_TIMELINE_CHIP_MIN_WIDTH);
+  } else {
+    *left -= hold != NULL ? hold->beyond : 0;
+    *right = MAX(*right, *left + WAYTATOR_TIMELINE_CHIP_MIN_WIDTH);
+  }
+}
+
+//from now on the end of a chip that isn't dragged stays exactly where it is seen
+static void
+waytator_video_timeline_hold_end(WaytatorVideoTimeline   *self,
+                                 const WaytatorVideoChip *chip,
+                                 gboolean                 at_end)
+{
+  WaytatorTimelineHold *hold = waytator_video_timeline_find_hold(self, chip);
+  WaytatorTimelineHold next = { chip->ids[0], at_end, 0, chip->start, chip->end };
+  double left;
+  double right;
+
+  waytator_video_timeline_chip_ends(self, chip, &left, &right);
+  next.beyond = at_end
+              ? right - (waytator_video_timeline_x(self, chip->end) - WAYTATOR_TIMELINE_CUT_GAP)
+              : waytator_video_timeline_x(self, chip->start) + WAYTATOR_TIMELINE_CUT_GAP - left;
+  if (hold != NULL)
+    *hold = next;
+  else
+    g_array_append_val(self->holds, next);
+}
+
+//the rectangle a chip is drawn in on its lane, which can be scrolled out of view. cut short far outside the timeline, or
+//its nearer end would be off by pixels when the other one is a long way away
 static void
 waytator_video_timeline_chip_bounds(WaytatorVideoTimeline   *self,
                                     const WaytatorVideoChip *chip,
                                     graphene_rect_t         *bounds)
 {
-  const double left = waytator_video_timeline_x(self, chip->start) + WAYTATOR_TIMELINE_CUT_GAP;
-  const double right = waytator_video_timeline_x(self, chip->end) - WAYTATOR_TIMELINE_CUT_GAP;
+  const double far = gtk_widget_get_width(GTK_WIDGET(self)) + 1000;
+  double left;
+  double right;
 
+  waytator_video_timeline_chip_ends(self, chip, &left, &right);
+  left = CLAMP(left, -1000, far);
+  right = CLAMP(right, -1000, far);
   //on whole pixels, so its edges are sharp
   *bounds = GRAPHENE_RECT_INIT(left,
                                self->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS].origin.y
                                + chip->lane * WAYTATOR_VIDEO_LANE_STEP - round(self->scrolled),
-                               MAX(right - left, WAYTATOR_TIMELINE_CHIP_MIN_WIDTH),
+                               right - left,
                                WAYTATOR_VIDEO_LANE_HEIGHT);
 }
 
@@ -1406,6 +1511,17 @@ static double
 waytator_video_timeline_chip_radius(const graphene_rect_t *bounds)
 {
   return MIN(WAYTATOR_TIMELINE_RADIUS, bounds->size.width / 2);
+}
+
+//where the handle on an end of a chip goes: at the cut that the chip leaves its gap to, or that much outside one that is
+//drawn longer than it is
+static double
+waytator_video_timeline_chip_handle_x(const graphene_rect_t *bounds,
+                                      gboolean               at_start)
+{
+  return at_start
+         ? bounds->origin.x - WAYTATOR_TIMELINE_CUT_GAP
+         : bounds->origin.x + bounds->size.width + WAYTATOR_TIMELINE_CUT_GAP;
 }
 
 static WaytatorTimelineDragMode
@@ -1841,8 +1957,9 @@ waytator_video_timeline_chip_base(const WaytatorTimelinePalette *palette)
          : (GdkRGBA) { 0.97f, 0.97f, 0.975f, 1 };
 }
 
-//marks a chip as selected. a ring half outside it, and all of it outside one it would fill. a line inside the ring keeps
-//the two apart, for a chip in the accent color
+//marks a chip as selected. a ring half outside it above and below, where there is no more room, and all of it outside at
+//its ends, where it would fill a narrow one. a line inside the ring keeps the two apart, for a chip in the accent color. it
+//is the same for every width, or the ring would step sideways at both ends when one of them is dragged
 static void
 waytator_video_timeline_draw_chip_ring(GtkSnapshot                   *snapshot,
                                        const WaytatorTimelinePalette *palette,
@@ -1853,14 +1970,12 @@ waytator_video_timeline_draw_chip_ring(GtkSnapshot                   *snapshot,
   const GdkRGBA *accent = &palette->accent;
   const GdkRGBA base = waytator_video_timeline_chip_base(palette);
   GskRoundedRect ring;
-  float grow;
 
   if (!waytator_video_timeline_cut_chip(&bounds, left, right))
     return;
 
-  grow = bounds.size.width < WAYTATOR_TIMELINE_CHIP_BADGE + 2 * WAYTATOR_TIMELINE_CHIP_INSET ? 3 : 1;
   gsk_rounded_rect_init_from_rect(&ring, &bounds, waytator_video_timeline_chip_radius(&bounds));
-  gsk_rounded_rect_shrink(&ring, -1, -grow, -1, -grow);
+  gsk_rounded_rect_shrink(&ring, -1, -2, -1, -2);
   gtk_snapshot_append_border(snapshot,
                              &ring,
                              (float[4]) { 2, 2, 2, 2 },
@@ -1945,7 +2060,8 @@ waytator_video_timeline_draw_chip(WaytatorVideoTimeline         *self,
   badge = GRAPHENE_RECT_INIT(x, bounds.origin.y + inset, size, size);
   narrow = bounds.size.width < size + 2 * inset;
 
-  if (waytator_video_timeline_chip_carried(self, chip))
+  //one that is only made longer or shorter lies where it did
+  if (waytator_video_timeline_chip_carried(self, chip) && self->drag.mode == WAYTATOR_TIMELINE_DRAG_OBJECT_MOVE)
     gtk_snapshot_append_outset_shadow(snapshot, &outline, &shadow, 0, 2, 0, 6);
   gtk_snapshot_push_rounded_clip(snapshot, &outline);
   gtk_snapshot_append_color(snapshot, &base, &bounds);
@@ -2566,7 +2682,7 @@ waytator_video_timeline_draw_lanes_bar(WaytatorVideoTimeline         *self,
 }
 
 //the handle on an edge: a bracket hugging the block a trim changes, [ on its start and ] on its end, or a
-//plain line where only a setting changes
+//plain line where only a setting changes. it doesn't reach over the other end of something narrow
 static void
 waytator_video_timeline_draw_handle(GtkSnapshot              *snapshot,
                                     const graphene_rect_t    *row,
@@ -2576,7 +2692,7 @@ waytator_video_timeline_draw_handle(GtkSnapshot              *snapshot,
 {
   const GdkRGBA rim = { 0, 0, 0, 0.55f };
   const double bar = 3;
-  const double arm = 7;
+  const double arm = MAX(MIN(7, row->size.width), bar);
   const double top = row->origin.y;
   const double height = row->size.height;
   double left;
@@ -2718,7 +2834,7 @@ waytator_video_timeline_draw_object_drag(WaytatorVideoTimeline         *self,
   x = bounds.origin.x + bounds.size.width / 2;
   change = chip->start - before->start;
   if (mode != WAYTATOR_TIMELINE_DRAG_OBJECT_MOVE) {
-    x = waytator_video_timeline_x(self, mode == WAYTATOR_TIMELINE_DRAG_OBJECT_START ? chip->start : chip->end);
+    x = waytator_video_timeline_chip_handle_x(&bounds, mode == WAYTATOR_TIMELINE_DRAG_OBJECT_START);
     change = chip->end - chip->start - (before->end - before->start);
     waytator_video_timeline_push_lanes_clip(self, snapshot);
     waytator_video_timeline_draw_handle(snapshot, &bounds, x, mode, &palette->accent);
@@ -2749,7 +2865,7 @@ waytator_video_timeline_draw_chip_hover(WaytatorVideoTimeline         *self,
   if (self->hover.kind == WAYTATOR_TIMELINE_HIT_CHIP_END)
     waytator_video_timeline_draw_handle(snapshot,
                                         &bounds,
-                                        waytator_video_timeline_x(self, self->hover.at_start ? chip->start : chip->end),
+                                        waytator_video_timeline_chip_handle_x(&bounds, self->hover.at_start),
                                         waytator_video_timeline_chip_end_mode(&self->hover),
                                         &color);
   gtk_snapshot_pop(snapshot);
@@ -3018,7 +3134,6 @@ waytator_video_timeline_hit_lane(WaytatorVideoTimeline *self,
   for (guint i = self->lanes->n_chips; i-- > 0;) {
     const WaytatorVideoChip *chip = &self->lanes->chips[i];
     const gboolean selected = waytator_video_timeline_chip_selected(self, chip);
-    graphene_rect_t bounds;
     double left;
     double right;
     double seen;
@@ -3031,9 +3146,7 @@ waytator_video_timeline_hit_lane(WaytatorVideoTimeline *self,
     if (chip->lane != lane)
       continue;
 
-    waytator_video_timeline_chip_bounds(self, chip, &bounds);
-    left = bounds.origin.x;
-    right = left + bounds.size.width;
+    waytator_video_timeline_chip_ends(self, chip, &left, &right);
     seen = MIN(right, next);
     next = left;
     middle = (left + right) / 2;
@@ -3324,6 +3437,9 @@ waytator_video_timeline_pick_up_objects(WaytatorVideoTimeline *self)
       waytator_video_timeline_append_ids(ids, chip);
   }
 
+  self->drag.holds = g_array_copy(self->holds);
+  if (self->drag.mode != WAYTATOR_TIMELINE_DRAG_OBJECT_MOVE)
+    waytator_video_timeline_hold_end(self, held, self->drag.mode == WAYTATOR_TIMELINE_DRAG_OBJECT_START);
   waytator_video_timeline_collect_snaps(self, -1);
   self->drag.objects = g_array_new(FALSE, FALSE, sizeof(WaytatorVideoObjectTimes));
   for (guint i = 0; i < objects->len; i++) {
@@ -3804,6 +3920,11 @@ waytator_video_timeline_end_drag(WaytatorVideoTimeline *self,
   g_clear_pointer(&self->drag.snaps, g_array_unref);
   g_clear_pointer(&self->drag.lanes, waytator_video_lanes_free);
   g_clear_pointer(&self->drag.objects, g_array_unref);
+  if (call_off && self->drag.holds != NULL) {
+    g_array_unref(self->holds);
+    self->holds = g_steal_pointer(&self->drag.holds);
+  }
+  g_clear_pointer(&self->drag.holds, g_array_unref);
   self->drag.mode = WAYTATOR_TIMELINE_DRAG_NONE;
   self->drag.grouped = FALSE;
   self->drag.toggle = FALSE;
@@ -4318,6 +4439,7 @@ waytator_video_timeline_finalize(GObject *object)
   g_array_unref(self->peaks);
   g_array_unref(self->ranges);
   g_array_unref(self->selected);
+  g_array_unref(self->holds);
   g_clear_pointer(&self->wanted, g_array_unref);
   waytator_video_lanes_free(self->lanes);
 
@@ -4498,6 +4620,7 @@ waytator_video_timeline_init(WaytatorVideoTimeline *self)
   self->ranges = g_array_new(FALSE, FALSE, sizeof(WaytatorTimelineRange));
   g_array_set_clear_func(self->peaks, waytator_video_timeline_clear_peak);
   self->selected = g_array_new(FALSE, FALSE, sizeof(guint));
+  self->holds = g_array_new(FALSE, FALSE, sizeof(WaytatorTimelineHold));
   waytator_video_timeline_update_lanes(self);
 
   gtk_widget_set_focusable(widget, TRUE);
@@ -4570,6 +4693,7 @@ waytator_video_timeline_set_edit(WaytatorVideoTimeline *self,
   self->fitted = TRUE;
   self->offset = 0;
   self->scrolled = 0;
+  g_array_set_size(self->holds, 0);
   g_clear_pointer(&self->wanted, g_array_unref);
   self->clicked_object = 0;
   waytator_video_timeline_load_state(self);

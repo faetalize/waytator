@@ -59,7 +59,7 @@ static const GOptionEntry demo_options[] = {
   { "height", 0, 0, G_OPTION_ARG_INT, &option_height, "Window height", "PX" },
   { "zoom", 0, 0, G_OPTION_ARG_STRING, &option_zoom, "fit, out, seconds or frames", "ZOOM" },
   { "scenario", 0, 0, G_OPTION_ARG_STRING, &option_scenario, "select, range, move, trim, grow, hover, hover-end, hover-start, "
-    "or with objects chip, chip-narrow, chip-word, chip-several, chip-move, chip-end, chip-hover, chip-hover-end or bar-hover", "NAME" },
+    "or with objects chip, chip-narrow, chip-word, chip-several, chip-move, chip-end, chip-short-SECONDS, chip-hover, chip-hover-end or bar-hover", "NAME" },
   { "objects", 0, 0, G_OPTION_ARG_INT, &option_objects, "Put objects on the video, so many of them at the same time", "N" },
   { "scroll", 0, 0, G_OPTION_ARG_STRING, &option_scroll, "Show the top, middle or end of the lanes", "WHERE" },
   { "annotating", 0, 0, G_OPTION_ARG_NONE, &option_annotating, "As while drawing on the video", NULL },
@@ -950,6 +950,162 @@ demo_is_accent(Demo         *demo,
   return fabs((pixel >> 16 & 0xff) / 255.0 - accent.red) < 0.1
       && fabs((pixel >> 8 & 0xff) / 255.0 - accent.green) < 0.1
       && fabs((pixel & 0xff) / 255.0 - accent.blue) < 0.1;
+}
+
+//the first or last column of a lane, as far as reach pixels from x, in which anything but the bare rail is drawn. middle
+//rows only, since the corners of a chip get less round as it gets narrower
+static int
+demo_outermost(const guchar *pixels,
+               int           stride,
+               double        x,
+               double        y,
+               int           reach,
+               gboolean      last)
+{
+  const int out = last ? 1 : -1;
+
+  for (int i = reach; i >= -reach; i--) {
+    const int column = (int) x + out * i;
+
+    for (int row = (int) y - 3; row <= (int) y + 3; row++) {
+      const guint32 pixel = *(const guint32 *) (pixels + row * stride + column * 4);
+      const guint32 bare = *(const guint32 *) (pixels + row * stride + ((int) x + out * (reach + 1)) * 4);
+
+      if (pixel != bare)
+        return column;
+    }
+  }
+  return G_MAXINT;
+}
+
+//one end of a chip dragged past the other, pixel by pixel, at every zoom. the other end holds still in the edit and on
+//screen, with all that is drawn beyond it
+static void
+demo_check_other_end(Demo *demo)
+{
+  static const struct { double start; double end; } times[] = { { 30, 42 }, { 30.004, 30.42 }, { 24, 45 }, { 30, 30.1 } };
+  WaytatorVideoTimeline *timeline = demo->timeline;
+  WaytatorVideoEdit *edit = demo->edit;
+  const WaytatorVideoSegment slower = { .speed = 0.7 };
+  guint n_drags = 0;
+  guint n_edit = 0;
+  guint n_moved = 0;
+  guint n_outside = 0;
+  guint n_jumps = 0;
+  int farthest = 0;
+
+  //what comes after it is between two steps
+  waytator_video_edit_set(edit, S(5), S(8), &slower, WAYTATOR_VIDEO_FIELD_SPEED);
+  waytator_video_timeline_set_playhead(timeline, S(1));
+
+  for (guint i = 0; i < G_N_ELEMENTS(times) * 2 * 2 * 7; i++) {
+    const guint which = i % G_N_ELEMENTS(times);
+    const gboolean at_start = i / G_N_ELEMENTS(times) % 2 == 0;
+    const gboolean selected = i / G_N_ELEMENTS(times) / 2 % 2 == 0;
+    const guint zoom = i / G_N_ELEMENTS(times) / 4;
+    const guint id = demo_add_object(edit, WAYTATOR_TOOL_LINE, times[which].start, times[which].end, 0xe00000ff, NULL);
+    g_autofree guchar *first = NULL;
+    WaytatorVideoPlacedObject was;
+    graphene_rect_t chip;
+    double fixed;
+    double from;
+    double y;
+    double way;
+    int stride;
+    int edge = 0;
+
+    was = demo_get_object(demo, id);
+    waytator_video_timeline_zoom_fit(timeline);
+    demo_rail_height(demo);
+    waytator_video_timeline_zoom_around(timeline, timeline->scale / pow(2.7, zoom), 0);
+    waytator_video_timeline_set_view(timeline,
+                                     (at_start ? was.end : was.start) - timeline->track_width / 2 * timeline->scale,
+                                     timeline->scale);
+    chip = demo_chip(demo, id);
+    y = chip.origin.y + chip.size.height / 2;
+    fixed = at_start ? chip.origin.x + chip.size.width : chip.origin.x;
+    from = at_start ? chip.origin.x : chip.origin.x + chip.size.width;
+    waytator_video_timeline_set_selected_objects(timeline, &id, selected || chip.size.width < 40);
+
+    //its other end has to be in view for there to be anything to take hold of
+    if (from < timeline->gutter + 40 || from > gtk_widget_get_width(GTK_WIDGET(timeline)) - 40) {
+      waytator_video_edit_undo(edit);
+      continue;
+    }
+    //from outside one that is selected, and inside one that isn't
+    from += (at_start ? 1 : -1)
+          * (selected || chip.size.width < 40 ? -3 - MAX(WAYTATOR_TIMELINE_CHIP_REACH - chip.size.width, 0) / 2 : 2);
+    way = (at_start ? 1 : -1) * (chip.size.width + 60);
+    waytator_video_timeline_press(timeline, from, y, 0, FALSE);
+    n_drags += timeline->drag.mode == (at_start ? WAYTATOR_TIMELINE_DRAG_OBJECT_START : WAYTATOR_TIMELINE_DRAG_OBJECT_END);
+    for (int j = 0; j <= 24; j++) {
+      //most of them where the two ends meet
+      const double x = from + (j == 0 ? 3 * (at_start ? 1 : -1) : way - (24 - j) * (at_start ? 1 : -1) * 3);
+      g_autofree guchar *pixels = NULL;
+      int now;
+
+      waytator_video_timeline_motion(timeline, x, y);
+      n_edit += at_start ? demo_get_object(demo, id).end != was.end : demo_get_object(demo, id).start != was.start;
+      pixels = demo_picture(demo, &stride);
+      now = demo_outermost(pixels, stride, fixed, y, 16, at_start);
+      if (j == 0) {
+        edge = now;
+        first = g_steal_pointer(&pixels);
+        continue;
+      }
+      n_moved += now != edge;
+      farthest = MAX(farthest, ABS(now - edge));
+      for (int row = (int) y - 2; row <= (int) y + 2; row++) {
+        const int column = at_start ? edge : edge - 30;
+
+        if (memcmp(pixels + row * stride + column * 4, first + row * stride + column * 4, 31 * 4) != 0) {
+          n_outside++;
+          break;
+        }
+      }
+    }
+    {
+      const graphene_rect_t held = demo_chip(demo, id);
+      graphene_rect_t after;
+
+      waytator_video_timeline_release(timeline, from + way, y);
+      after = demo_chip(demo, id);
+      n_jumps += !graphene_rect_equal(&held, &after);
+
+      //as short as it gets by now, and pulled long again by the end that held still
+      from = after.origin.x + after.size.width / 2 + (at_start ? 1 : -1) * (MAX(after.size.width, WAYTATOR_TIMELINE_CHIP_REACH) / 2 + 3);
+      fixed = at_start ? after.origin.x : after.origin.x + after.size.width;
+      waytator_video_timeline_press(timeline, from, y, 0, FALSE);
+      n_drags += timeline->drag.mode == (at_start ? WAYTATOR_TIMELINE_DRAG_OBJECT_END : WAYTATOR_TIMELINE_DRAG_OBJECT_START);
+      for (int j = 0; j <= 14; j++) {
+        g_autofree guchar *pixels = NULL;
+        int now;
+
+        //before it goes anywhere to begin with
+        if (j > 0)
+          waytator_video_timeline_motion(timeline, from + (at_start ? 1 : -1) * 3 * j, y);
+        pixels = demo_picture(demo, &stride);
+        now = demo_outermost(pixels, stride, fixed, y, 10, !at_start);
+        if (j == 0)
+          edge = now;
+        n_moved += now != edge;
+        farthest = MAX(farthest, ABS(now - edge));
+      }
+      waytator_video_timeline_escape(timeline);
+      after = demo_chip(demo, id);
+      n_jumps += !graphene_rect_equal(&held, &after);
+    }
+    waytator_video_edit_undo(edit);
+    waytator_video_edit_undo(edit);
+  }
+  waytator_video_edit_undo(edit);
+  waytator_video_timeline_zoom_fit(timeline);
+
+  g_print("     %u drags, the other end off %u times in the edit and %u on screen, by up to %d px, %u jumps\n",
+          n_drags, n_edit, n_moved, farthest, n_jumps);
+  demo_expect(demo, n_drags >= 120 && n_edit == 0, "an end dragged past the other one doesn't move that in the edit");
+  demo_expect(demo, n_moved == 0 && n_outside == 0, "nor by a pixel on the rail, with its ring");
+  demo_expect(demo, n_jumps == 0, "and nothing jumps when it is let go of or called off");
 }
 
 //whether the white icon of a red chip is there, clear of the chip's edges
@@ -2261,6 +2417,12 @@ demo_set_scenario(Demo *demo)
     demo_drag(demo, demo_x(demo, 80), demo_lane_y(demo, 0), demo_x(demo, 71), 0, FALSE);
   } else if (g_strcmp0(option_scenario, "chip-end") == 0) {
     demo_drag(demo, demo_x(demo, 95) - 4, demo_lane_y(demo, 0), demo_x(demo, 98) - 4, 0, FALSE);
+  } else if (g_str_has_prefix(option_scenario != NULL ? option_scenario : "", "chip-short-")) {
+    //an end pulled in as far as the number says, past the other one with a big one. backwards for the start
+    const double by = g_ascii_strtod(option_scenario + strlen("chip-short-"), NULL);
+
+    demo_drag(demo, demo_x(demo, by > 0 ? 95 : 88) + (by > 0 ? -4 : 4), demo_lane_y(demo, 0),
+              demo_x(demo, (by > 0 ? 95 : 88) - by), 0, FALSE);
   } else if (g_strcmp0(option_scenario, "chip-hover") == 0) {
     waytator_video_timeline_pointer_motion(NULL, demo_x(demo, 82), demo_lane_y(demo, 0), timeline);
   } else if (g_strcmp0(option_scenario, "chip-hover-end") == 0) {
@@ -2348,6 +2510,7 @@ demo_start(gpointer data)
       return G_SOURCE_CONTINUE;
     demo_check(demo);
     demo_check_objects(demo);
+    demo_check_other_end(demo);
     demo_check_lanes(demo);
     demo_check_bar(demo);
     demo_check_wheel_and_finger(demo);
