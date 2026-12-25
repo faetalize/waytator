@@ -1594,16 +1594,17 @@ test_sound_gaps(void)
   remove_tree(folder);
 }
 
-//the tag with the shortcuts in a file, NULL when it has none
+//a tag of a file, NULL when it has none
 static char *
-read_keys(const char *path)
+read_tag(const char *path,
+         const char *name)
 {
   AVFormatContext *format = NULL;
   const AVDictionaryEntry *tag;
   char *text;
 
   g_assert_cmpint(avformat_open_input(&format, path, NULL, NULL), >=, 0);
-  tag = av_dict_get(format->metadata, WAYTATOR_RECORDED_KEYS_TAG, NULL, AV_DICT_MATCH_CASE);
+  tag = av_dict_get(format->metadata, name, NULL, AV_DICT_MATCH_CASE);
   text = tag != NULL ? g_strdup(tag->value) : NULL;
   avformat_close_input(&format);
   return text;
@@ -1637,6 +1638,7 @@ test_keys_in_the_file(void)
   g_autofree char *folder = g_dir_make_tmp("waytator-record-test-XXXXXX", NULL);
   GArray *keys = waytator_recorded_keys_new();
   g_autofree char *text = NULL;
+  g_autofree char *rate = NULL;
   g_autofree char *file = NULL;
   gsize length;
   Run run;
@@ -1651,8 +1653,11 @@ test_keys_in_the_file(void)
   //it has a copy
   g_array_unref(keys);
 
-  text = read_keys(run.path);
+  text = read_tag(run.path, WAYTATOR_RECORDED_KEYS_TAG);
   g_assert_cmpstr(text, ==, "1\n0 Super+T: Open terminal\n1234567 Ctrl+K Ctrl+S\n1999999 Ctrl+:: L'été");
+  //two pictures don't say how finely those times are to be read
+  rate = read_tag(run.path, WAYTATOR_RECORDED_RATE_TAG);
+  g_assert_cmpstr(rate, ==, G_STRINGIFY(RATE));
   recording_read(&recording, run.path);
   check_pattern(&recording, 0.2);
   check_pattern(&recording, 0.9);
@@ -1691,7 +1696,7 @@ test_no_keys_no_trace(void)
     Run run;
 
     record_keys(&run, folder, name, cases[i].set, cases[i].keys);
-    g_assert_null(read_keys(run.path));
+    g_assert_null(read_tag(run.path, WAYTATOR_RECORDED_KEYS_TAG));
     g_assert_true(g_file_get_contents(run.path, &file, &length, NULL));
     g_assert_null(memmem(file, length, "mdta", 4));
     if (i == 0) {

@@ -10,6 +10,10 @@ G_BEGIN_DECLS
 //the tag of an mp4 they are in. its text is a line with the version, 1, and then one for each press, in the order of their
 //times: <microseconds from the first picture> <text>
 #define WAYTATOR_RECORDED_KEYS_TAG "waytator_shortcuts"
+//the tag beside it with the rate the recording was made at, a whole number of pictures a second. a recording only has
+//pictures for the moments the screen changed, so nothing else in it says how finely its times are to be read, and a shortcut
+//on a screen where nothing moved would land seconds from where it was pressed
+#define WAYTATOR_RECORDED_RATE_TAG "waytator_rate"
 
 //how many presses a file can have, how many different texts they can have, which is as many shortcuts as can be listened for
 //(WAYTATOR_SHORTCUT_MAX_SHORTCUTS), how long the text of one can be in bytes, and the longest tag that is read at all, which

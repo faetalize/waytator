@@ -496,24 +496,35 @@ typedef struct {
   //what the encoder is told, whatever the times are. x264 writes it down, and Motion JPEG has no place for it
   int told;
   int times[26];
+  //what the file's tag says it was recorded at, NULL without one
+  const char *tag;
   int rate;
 } TestRate;
 
 static const TestRate test_rates[] = {
-  //a screen where little happens
-  { "libx264", 60, { 0, 1700000, 2100000 }, 60 },
-  { "mjpeg", 60, { 0, 1700000, 2100000 }, 30 },
-  { "mjpeg", 90000, { 0, 1125722 }, 30 },
+  //a screen where little happens, recorded with waytator
+  { "libx264", 60, { 0, 1700000, 2100000 }, "60", 60 },
+  { "mjpeg", 60, { 0, 1700000, 2100000 }, "60", 60 },
+  { "mjpeg", 90000, { 0, 1125722 }, "60", 60 },
   //one where the clock ticks
-  { "libx264", 30, { 0, 1000000, 2000000, 3000000, 4000000, 5000000 }, 30 },
+  { "mjpeg", 30, { 0, 1000000, 2000000, 3000000, 4000000, 5000000 }, "30", 30 },
   //some pictures in a hurry before nothing moves, as a compositor sent them. they look like 240 a second
   { "mjpeg", 90000,
     { 0, 8700, 42333, 58756, 76278, 92533, 109333, 126089, 142789, 159589, 175989, 192756, 209256, 225889, 242622, 259367,
       275867, 292611, 309456, 1006111, 1784511, 2006533, 3007444, 3094778, 4008422, 4353011 },
-    60 },
+    "60", 60 },
+  //120 a second with every tenth picture missing, from any other recorder
+  { "mjpeg", 90000,
+    { 0, 8333, 16667, 25000, 33333, 41667, 50000, 58333, 66667, 75000, 91667, 100000, 108333, 116667, 125000, 133333,
+      141667, 150000, 158333, 175000, 183333, 191667, 200000, 208333, 216667, 225000 },
+    NULL, 120 },
+  //a file can come from anyone, and a rate that makes no sense is as good as none
+  { "mjpeg", 1000, { 0, 200000, 400000, 600000, 800000, 1000000 }, "0", 5 },
+  { "mjpeg", 1000, { 0, 200000, 400000, 600000, 800000, 1000000 }, "100000000000", 5 },
+  { "mjpeg", 1000, { 0, 200000, 400000, 600000, 800000, 1000000 }, "60 or so", 5 },
   //slower on purpose
-  { "mjpeg", 1000, { 0, 200000, 400000, 600000, 800000, 1000000 }, 5 },
-  { "libx264", 40, { 0, 50000, 100000, 150000, 200000, 250000, 300000, 350000 }, 20 },
+  { "mjpeg", 1000, { 0, 200000, 400000, 600000, 800000, 1000000 }, NULL, 5 },
+  { "libx264", 40, { 0, 50000, 100000, 150000, 200000, 250000, 300000, 350000 }, NULL, 20 },
 };
 
 static void
@@ -528,6 +539,7 @@ test_rate(gconstpointer data)
   AVFormatContext *output = NULL;
   AVPacket *packet = av_packet_alloc();
   AVFrame *frame = av_frame_alloc();
+  AVDictionary *options = NULL;
   AVCodecContext *encoder;
   AVStream *stream;
   guint n_frames = 1;
@@ -555,7 +567,12 @@ test_rate(gconstpointer data)
   g_assert_cmpint(avcodec_parameters_from_context(stream->codecpar, encoder), >=, 0);
   stream->time_base = encoder->time_base;
   g_assert_cmpint(avio_open(&output->pb, path, AVIO_FLAG_WRITE), >=, 0);
-  g_assert_cmpint(avformat_write_header(output, NULL), >=, 0);
+  if (test->tag != NULL) {
+    av_dict_set(&options, "movflags", "+use_metadata_tags", 0);
+    av_dict_set(&output->metadata, WAYTATOR_RECORDED_RATE_TAG, test->tag, 0);
+  }
+  g_assert_cmpint(avformat_write_header(output, &options), >=, 0);
+  av_dict_free(&options);
 
   frame->format = encoder->pix_fmt;
   frame->width = encoder->width;

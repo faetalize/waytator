@@ -1333,7 +1333,7 @@ waytator_record_writer_print_keys(const WaytatorRecordWriter *writer,
 }
 
 //the unfinished file copied packet by packet into a plain mp4 with its index in front, next to where it
-//goes, and moved there when it is whole. keys goes into its tag, or is NULL for no tag
+//goes, and moved there when it is whole. keys goes into its tag, or is NULL for no tags of ours
 static gboolean
 waytator_record_writer_tidy(WaytatorRecordWriter *writer,
                             const char           *keys,
@@ -1410,6 +1410,7 @@ waytator_record_writer_tidy(WaytatorRecordWriter *writer,
   if (keys != NULL) {
     av_dict_set(&options, "movflags", "+use_metadata_tags", AV_DICT_APPEND);
     av_dict_set(&output->metadata, WAYTATOR_RECORDED_KEYS_TAG, keys, 0);
+    av_dict_set_int(&output->metadata, WAYTATOR_RECORDED_RATE_TAG, MAX(writer->options.rate, 1), 0);
   }
   code = avformat_write_header(output, &options);
   if (code < 0) {

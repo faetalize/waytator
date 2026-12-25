@@ -214,43 +214,32 @@ waytator_video_stream_orientation(const AVStream *stream)
   return turns < 0 ? turns + 4 : turns;
 }
 
+//in pictures a second
+#define WAYTATOR_VIDEO_MAX_RATE 240
+
 static gboolean
 waytator_video_rate_is_sane(AVRational rate)
 {
-  return rate.num > 0 && rate.den > 0 && av_q2d(rate) >= 1.0 && av_q2d(rate) <= 240.0;
+  return rate.num > 0 && rate.den > 0 && av_q2d(rate) >= 1.0 && av_q2d(rate) <= WAYTATOR_VIDEO_MAX_RATE;
 }
 
-//slower than a video is anywhere, which leaves timelapses and screens where little happens
-#define WAYTATOR_VIDEO_SLOW_RATE 10.0
-//as fast as screens are commonly recorded
-#define WAYTATOR_VIDEO_FAST_RATE 60
-
-//a rate to lay the timeline's frame grid on. a recording only has frames for the moments the screen changed, and what
-//ffmpeg guesses from those can be anything from a step a second to 240 of them. many encoders write down the rate they
-//were told, which is what it was captured at. where the frames come evenly the guess is right, though: a file can play
-//slower than its encoder knew
+//a rate to lay the timeline's frame grid on. a recording that only has frames for the moments the screen changed still has a
+//nominal rate it was captured at, which waytator's own with shortcuts say themselves. for every other video it is what ffmpeg
+//makes of its frames
 static AVRational
-waytator_video_stream_rate(const AVStream *stream)
+waytator_video_stream_rate(const AVFormatContext *format,
+                           const AVStream        *stream)
 {
-  const AVRational average = stream->avg_frame_rate;
-  const AVRational guess = waytator_video_rate_is_sane(stream->r_frame_rate) ? stream->r_frame_rate : average;
-  const gboolean slow = !waytator_video_rate_is_sane(guess) || av_q2d(guess) < WAYTATOR_VIDEO_SLOW_RATE;
-  const gboolean even = waytator_video_rate_is_sane(stream->r_frame_rate)
-                     && waytator_video_rate_is_sane(average)
-                     && fabs(av_q2d(guess) - av_q2d(average)) < av_q2d(guess) * 0.05;
-  AVRational rate = guess;
-#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(60, 11, 100)
-  const AVRational told = stream->codecpar->framerate;
-#else
-  const AVRational told = { 0, 1 };
-#endif
+  const AVDictionaryEntry *tag = av_dict_get(format->metadata, WAYTATOR_RECORDED_RATE_TAG, NULL, 0);
+  AVRational rate = { 30, 1 };
+  guint64 recorded;
 
-  if ((!even || slow) && waytator_video_rate_is_sane(told))
-    rate = told;
-  else if (!even && slow)
-    rate = (AVRational) { 30, 1 };
-  else if (!even && av_q2d(guess) > WAYTATOR_VIDEO_FAST_RATE)
-    rate = (AVRational) { WAYTATOR_VIDEO_FAST_RATE, 1 };
+  if (tag != NULL && g_ascii_string_to_unsigned(tag->value, 10, 1, WAYTATOR_VIDEO_MAX_RATE, &recorded, NULL))
+    rate.num = (int) recorded;
+  else if (waytator_video_rate_is_sane(stream->r_frame_rate))
+    rate = stream->r_frame_rate;
+  else if (waytator_video_rate_is_sane(stream->avg_frame_rate))
+    rate = stream->avg_frame_rate;
 
   //small enough that the grid's arithmetic can't overflow
   av_reduce(&rate.num, &rate.den, rate.num, rate.den, 65535);
@@ -360,7 +349,7 @@ waytator_video_source_index(WaytatorVideoSource *source,
                             GCancellable        *cancellable,
                             GError             **error)
 {
-  const AVRational rate = waytator_video_stream_rate(stream);
+  const AVRational rate = waytator_video_stream_rate(format, stream);
   const AVRational microseconds = { 1, WAYTATOR_VIDEO_SECOND };
   g_autoptr(GArray) infos = NULL;
   WaytatorVideoFrames *frames;
