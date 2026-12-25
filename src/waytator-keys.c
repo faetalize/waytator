@@ -135,16 +135,29 @@ waytator_keys_add(GArray     *keys,
   g_array_append_val(keys, key);
 }
 
-GArray *
-waytator_keys_parse(const char *text)
+//whether a colon is one that can end a shortcut, with a space or nothing after it
+static gboolean
+waytator_colon_can_end_keys(const char *p)
+{
+  return p[0] == ':' && (p[1] == '\0' || g_unichar_isspace(g_utf8_get_char(p + 1)));
+}
+
+//rest gets what comes after the colon that ends the shortcut, or NULL when there is none. without a rest to give there is
+//no such colon
+static GArray *
+waytator_keys_read(const char  *text,
+                   const char **rest)
 {
   GArray *keys = g_array_new(FALSE, FALSE, sizeof(WaytatorKey));
-  g_autofree char *valid = g_utf8_make_valid(text != NULL ? text : "", -1);
-  const char *p = valid;
+  const char *p = text;
+  //where the last whole key ends
+  const char *whole = NULL;
   //a + was read that joins the next key to the one before
   gboolean joined = FALSE;
 
   g_array_set_clear_func(keys, waytator_key_clear);
+  if (rest != NULL)
+    *rest = NULL;
 
   while (*p != '\0') {
     g_autofree char *word = NULL;
@@ -162,6 +175,7 @@ waytator_keys_parse(const char *text)
       if (keys->len == 0 || joined) {
         waytator_keys_add(keys, "Plus", joined);
         joined = FALSE;
+        whole = p + 1;
       } else {
         joined = TRUE;
       }
@@ -169,21 +183,39 @@ waytator_keys_parse(const char *text)
       continue;
     }
 
-    while (*end != '\0' && *end != '+' && !g_unichar_isspace(g_utf8_get_char(end)))
+    if (rest != NULL && p == whole && waytator_colon_can_end_keys(p)) {
+      *rest = p + 1;
+      break;
+    }
+
+    while (*end != '\0' && *end != '+' && !g_unichar_isspace(g_utf8_get_char(end))) {
+      //the first character of a word is a key whatever comes after it
+      if (rest != NULL && end > p && waytator_colon_can_end_keys(end))
+        break;
       end = g_utf8_next_char(end);
+    }
     length = end - p;
 
-    //"Ctrl+K, Ctrl+S" is the same as without the comma
-    while (length > 1 && p[length - 1] == ',')
+    //"Ctrl+K, Ctrl+S" is the same as without the comma. a name that ended in a colon would read back as one with a label
+    while (length > 1 && (p[length - 1] == ',' || p[length - 1] == ':'))
       length--;
 
     word = g_strndup(p, length);
     waytator_keys_add(keys, word, joined);
     joined = FALSE;
     p = end;
+    whole = end;
   }
 
   return keys;
+}
+
+GArray *
+waytator_keys_parse(const char *text)
+{
+  g_autofree char *valid = g_utf8_make_valid(text != NULL ? text : "", -1);
+
+  return waytator_keys_read(valid, NULL);
 }
 
 char *
@@ -206,24 +238,55 @@ waytator_keys_print(const GArray *keys)
   return g_string_free_and_steal(text);
 }
 
-//labels aren't told from the keys yet
+//a label on one line, with a single space wherever there was any room or a character that can't be seen. NULL when nothing
+//is left of it
+static char *
+waytator_keys_tidy_label(const char *label)
+{
+  g_autofree char *valid = g_utf8_make_valid(label != NULL ? label : "", -1);
+  g_autoptr(GString) tidy = g_string_new(NULL);
+  gboolean gap = FALSE;
+
+  for (const char *p = valid; *p != '\0'; p = g_utf8_next_char(p)) {
+    const gunichar c = g_utf8_get_char(p);
+
+    if (g_unichar_isspace(c) || g_unichar_iscntrl(c)) {
+      gap = tidy->len > 0;
+      continue;
+    }
+    if (gap)
+      g_string_append_c(tidy, ' ');
+    gap = FALSE;
+    g_string_append_unichar(tidy, c);
+  }
+
+  return tidy->len > 0 ? g_strdup(tidy->str) : NULL;
+}
+
 GArray *
 waytator_keys_parse_with_label(const char *text,
                                char      **label)
 {
-  if (label != NULL)
-    *label = NULL;
+  g_autofree char *valid = g_utf8_make_valid(text != NULL ? text : "", -1);
+  const char *rest;
+  GArray *keys = waytator_keys_read(valid, &rest);
 
-  return waytator_keys_parse(text);
+  if (label != NULL)
+    *label = waytator_keys_tidy_label(rest);
+  return keys;
 }
 
 char *
 waytator_keys_print_with_label(const GArray *keys,
                                const char   *label)
 {
-  (void) label;
+  g_autofree char *shortcut = waytator_keys_print(keys);
+  g_autofree char *tidy = waytator_keys_tidy_label(label);
 
-  return waytator_keys_print(keys);
+  if (shortcut == NULL || tidy == NULL)
+    return g_steal_pointer(&shortcut);
+
+  return g_strconcat(shortcut, ": ", tidy, NULL);
 }
 
 const char *
@@ -581,19 +644,120 @@ waytator_keys_from_press(guint               keyval,
   return g_string_free_and_steal(text);
 }
 
-//no key is looked up yet
+static const struct {
+  const char *name;
+  GdkModifierType modifier;
+  guint left;
+  guint right;
+} modifier_keys[] = {
+  { "Ctrl", GDK_CONTROL_MASK, GDK_KEY_Control_L, GDK_KEY_Control_R },
+  { "Shift", GDK_SHIFT_MASK, GDK_KEY_Shift_L, GDK_KEY_Shift_R },
+  { "Alt", GDK_ALT_MASK, GDK_KEY_Alt_L, GDK_KEY_Alt_R },
+  { "Super", GDK_SUPER_MASK, GDK_KEY_Super_L, GDK_KEY_Super_R },
+};
+
 GdkModifierType
 waytator_key_get_modifier(const WaytatorKey *key)
 {
-  (void) key;
+  for (guint i = 0; i < G_N_ELEMENTS(modifier_keys); i++) {
+    if (strcmp(modifier_keys[i].name, key->name) == 0)
+      return modifier_keys[i].modifier;
+  }
 
   return 0;
+}
+
+//where GDK has the keys that type nothing: F5 and the like, and those with a picture on them
+static const struct {
+  guint first;
+  guint last;
+} unprinted_keyvals[] = {
+  { GDK_KEY_3270_Duplicate, GDK_KEY_Delete },
+  { 0x1008fe00, 0x1008ffff },
+  { 0x10081000, 0x100812ff },
+};
+
+static void
+waytator_keyvals_add(GArray *keyvals,
+                     guint   keyval)
+{
+  for (guint i = 0; i < keyvals->len; i++) {
+    if (g_array_index(keyvals, guint, i) == keyval)
+      return;
+  }
+
+  g_array_append_val(keyvals, keyval);
+}
+
+//whether waytator_keyval_spell calls a key by this name, however it is capitalized
+static gboolean
+waytator_keyval_is_called(guint       keyval,
+                          const char *name)
+{
+  const char *full = gdk_keyval_name(keyval);
+
+  if (full == NULL)
+    return FALSE;
+  if (g_str_has_prefix(full, "XF86"))
+    full += strlen("XF86");
+  if (g_ascii_strncasecmp(name, "XF86", strlen("XF86")) == 0)
+    name += strlen("XF86");
+
+  for (; *full != '\0'; full++) {
+    if (*full == '_')
+      continue;
+    if (g_ascii_tolower(*full) != g_ascii_tolower(*name))
+      return FALSE;
+    name++;
+  }
+
+  return *name == '\0';
 }
 
 GArray *
 waytator_key_get_keyvals(const WaytatorKey *key)
 {
-  (void) key;
+  GArray *keyvals = g_array_new(FALSE, FALSE, sizeof(guint));
+  const gboolean typed = *key->name != '\0' && *g_utf8_next_char(key->name) == '\0';
 
-  return g_array_new(FALSE, FALSE, sizeof(guint));
+  for (guint i = 0; i < G_N_ELEMENTS(modifier_keys); i++) {
+    if (strcmp(modifier_keys[i].name, key->name) == 0) {
+      waytator_keyvals_add(keyvals, modifier_keys[i].left);
+      waytator_keyvals_add(keyvals, modifier_keys[i].right);
+      return keyvals;
+    }
+  }
+
+  if (typed || strcmp(key->name, "Plus") == 0) {
+    const gunichar c = typed ? g_utf8_get_char(key->name) : '+';
+
+    waytator_keyvals_add(keyvals, gdk_unicode_to_keyval(g_unichar_tolower(c)));
+    //the capital of the dotless i a Turkish keyboard has
+    if (c == 'I')
+      waytator_keyvals_add(keyvals, GDK_KEY_idotless);
+    for (guint i = 0; i < G_N_ELEMENTS(dead_keyvals); i++) {
+      if (dead_keyvals[i].accent == c)
+        waytator_keyvals_add(keyvals, dead_keyvals[i].keyval);
+    }
+    for (guint keyval = GDK_KEY_KP_Space; keyval <= GDK_KEY_KP_Equal; keyval++) {
+      if (waytator_keyval_get_name(keyval) == NULL && waytator_keyval_get_char(keyval) == c)
+        waytator_keyvals_add(keyvals, keyval);
+    }
+  }
+
+  for (guint i = 0; i < G_N_ELEMENTS(named_keyvals); i++) {
+    if (strcmp(named_keyvals[i].name, key->name) == 0)
+      waytator_keyvals_add(keyvals, named_keyvals[i].keyval);
+  }
+
+  for (guint i = 0; i < G_N_ELEMENTS(unprinted_keyvals) && !typed; i++) {
+    for (guint keyval = unprinted_keyvals[i].first; keyval <= unprinted_keyvals[i].last; keyval++) {
+      if (!waytator_keyval_is_modifier(keyval)
+          && waytator_keyval_get_char(keyval) == 0
+          && waytator_keyval_is_called(keyval, key->name))
+        waytator_keyvals_add(keyvals, keyval);
+    }
+  }
+
+  return keyvals;
 }

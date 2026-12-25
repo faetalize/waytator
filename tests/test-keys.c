@@ -55,6 +55,11 @@ test_any_spelling(void)
     { "Ctrl+", "Ctrl" },
     { "Ctrl+Shift + ", "Ctrl+Shift" },
     { "Ct", "Ct" },
+    //a colon is a key by itself, and never the end of another one's name
+    { "ctrl+:", "Ctrl+:" },
+    { "Ctrl+:, x", "Ctrl+: X" },
+    { "x:, b", "X B" },
+    { "a:b", "A:b" },
   };
 
   for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
@@ -117,6 +122,120 @@ test_writing_reads_back(void)
     if (g_strcmp0(written, again) != 0)
       g_test_message("typed %s", typed->str);
     g_assert_cmpstr(again, ==, written);
+  }
+}
+
+static void
+test_what_it_does(void)
+{
+  const struct {
+    const char *typed;
+    const char *shortcut;
+    const char *label;
+    const char *written;
+  } cases[] = {
+    { "Super+T: Open terminal", "Super+T", "Open terminal", "Super+T: Open terminal" },
+    { "super + t:   open  terminal ", "Super+T", "open terminal", "Super+T: open terminal" },
+    { "Ctrl+K Ctrl+S: Save all", "Ctrl+K Ctrl+S", "Save all", "Ctrl+K Ctrl+S: Save all" },
+    { "ctrl+k, ctrl+s: Save all", "Ctrl+K Ctrl+S", "Save all", "Ctrl+K Ctrl+S: Save all" },
+    { "Shift+Page Up: Top", "Shift+PageUp", "Top", "Shift+PageUp: Top" },
+    { "Super+T", "Super+T", NULL, "Super+T" },
+    //the colon as a key
+    { "Ctrl+:", "Ctrl+:", NULL, "Ctrl+:" },
+    { "Ctrl+: Zoom", "Ctrl+: Zoom", NULL, "Ctrl+: Zoom" },
+    { "Ctrl+:: Zoom", "Ctrl+:", "Zoom", "Ctrl+:: Zoom" },
+    { ":", ":", NULL, ":" },
+    { ":: Command", ":", "Command", ":: Command" },
+    { "Escape :", "Escape :", NULL, "Escape :" },
+    { "Ctrl+W :: Command", "Ctrl+W :", "Command", "Ctrl+W :: Command" },
+    //other keys a shortcut is written with
+    { "Ctrl++: Zoom in", "Ctrl+Plus", "Zoom in", "Ctrl+Plus: Zoom in" },
+    { "+: More", "Plus", "More", "Plus: More" },
+    { "Ctrl+,: Preferences", "Ctrl+,", "Preferences", "Ctrl+,: Preferences" },
+    //everything after the first one is the label's
+    { "Super+T: Open: a + b, c", "Super+T", "Open: a + b, c", "Super+T: Open: a + b, c" },
+    { "Super+T: : x", "Super+T", ": x", "Super+T: : x" },
+    { "a:b: c", "A:b", "c", "A:b: c" },
+    { "x:, b", "X B", NULL, "X B" },
+    { "Super+T: 日本語 é", "Super+T", "日本語 é", "Super+T: 日本語 é" },
+    //one line, whatever is in it
+    { "Super+T:\nOpen\r\n\tterminal\x01", "Super+T", "Open terminal", "Super+T: Open terminal" },
+    //somebody is still typing
+    { "Super+T:", "Super+T", NULL, "Super+T" },
+    { "Super+T:  ", "Super+T", NULL, "Super+T" },
+    { "Super+: Open", "Super+: Open", NULL, "Super+: Open" },
+    //no keys, no label
+    { "", NULL, NULL, NULL },
+    { NULL, NULL, NULL, NULL },
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
+    g_autofree char *label = NULL;
+    g_autoptr(GArray) keys = waytator_keys_parse_with_label(cases[i].typed, &label);
+    g_autofree char *shortcut = waytator_keys_print(keys);
+    g_autofree char *written = waytator_keys_print_with_label(keys, label);
+
+    g_test_message("%s", cases[i].typed);
+    g_assert_cmpstr(shortcut, ==, cases[i].shortcut);
+    g_assert_cmpstr(label, ==, cases[i].label);
+    g_assert_cmpstr(written, ==, cases[i].written);
+  }
+
+  //a label from somewhere else is tidied too, and one with nothing to see in it is none
+  {
+    g_autoptr(GArray) keys = waytator_keys_parse("Super+T");
+    g_autoptr(GArray) none = waytator_keys_parse("");
+    g_autofree char *tidied = waytator_keys_print_with_label(keys, " Open\nterminal\t");
+    g_autofree char *blank = waytator_keys_print_with_label(keys, " \n");
+
+    g_assert_cmpstr(tidied, ==, "Super+T: Open terminal");
+    g_assert_cmpstr(blank, ==, "Super+T");
+    g_assert_null(waytator_keys_print_with_label(none, "Open terminal"));
+  }
+}
+
+//whatever is typed, a shortcut with a label is written so that it reads back as both. and one without is the same shortcut
+//whether or not a label is looked for
+static void
+test_what_it_does_reads_back(void)
+{
+  static const char *const parts[] = {
+    ":", ":", ": ", "+", " ", ",", "a", "ctrl", "Page", "up", "Click", "é", "Ж", "\xff", "plus", "esc", "\n", "\xe2\x80\xa8", "Open",
+  };
+
+  for (int run = 0; run < 50000; run++) {
+    g_autoptr(GString) typed = g_string_new(NULL);
+    g_autoptr(GArray) keys = NULL;
+    g_autoptr(GArray) keys_again = NULL;
+    g_autofree char *label = NULL;
+    g_autofree char *label_again = NULL;
+    g_autofree char *written = NULL;
+    g_autofree char *again = NULL;
+    g_autofree char *plain = NULL;
+    g_autofree char *plain_label = NULL;
+    g_autoptr(GArray) plain_keys = NULL;
+    g_autofree char *plain_again = NULL;
+    const int n = g_test_rand_int_range(1, 9);
+
+    for (int i = 0; i < n; i++)
+      g_string_append(typed, parts[g_test_rand_int_range(0, G_N_ELEMENTS(parts))]);
+
+    keys = waytator_keys_parse_with_label(typed->str, &label);
+    written = waytator_keys_print_with_label(keys, label);
+    keys_again = waytator_keys_parse_with_label(written, &label_again);
+    again = waytator_keys_print_with_label(keys_again, label_again);
+    plain = waytator_test_rewrite(typed->str);
+    plain_keys = waytator_keys_parse_with_label(plain, &plain_label);
+    plain_again = waytator_keys_print(plain_keys);
+
+    if (g_strcmp0(written, again) != 0 || g_strcmp0(plain, plain_again) != 0)
+      g_test_message("typed %s", typed->str);
+    g_assert_cmpstr(again, ==, written);
+    g_assert_cmpuint(keys_again->len, ==, keys->len);
+    if (keys->len > 0)
+      g_assert_cmpstr(label_again, ==, label);
+    g_assert_cmpstr(plain_again, ==, plain);
+    g_assert_null(plain_label);
   }
 }
 
@@ -410,6 +529,131 @@ test_press_reads_back(void)
   }
 }
 
+static gboolean
+waytator_test_has_keyval(const char *text,
+                         guint       keyval)
+{
+  g_autoptr(GArray) keys = waytator_keys_parse(text);
+  g_autoptr(GArray) keyvals = NULL;
+
+  g_assert_cmpuint(keys->len, ==, 1);
+  keyvals = waytator_key_get_keyvals(&g_array_index(keys, WaytatorKey, 0));
+  for (guint i = 0; i < keyvals->len; i++) {
+    if (g_array_index(keyvals, guint, i) == keyval)
+      return TRUE;
+  }
+
+  return FALSE;
+}
+
+static void
+test_modifiers(void)
+{
+  g_autoptr(GArray) keys = waytator_keys_parse("control+SHIFT+alt+Super+AltGr+Meta+Caps Lock+C");
+  const GdkModifierType modifiers[] = { CTRL, SHIFT, ALT, SUPER, 0, 0, 0, 0 };
+
+  g_assert_cmpuint(keys->len, ==, G_N_ELEMENTS(modifiers));
+  for (guint i = 0; i < keys->len; i++)
+    g_assert_cmpuint(waytator_key_get_modifier(&g_array_index(keys, WaytatorKey, i)), ==, modifiers[i]);
+}
+
+static void
+test_keyvals(void)
+{
+  const struct {
+    const char *text;
+    guint keyvals[3];
+  } cases[] = {
+    { "Ctrl", { GDK_KEY_Control_L, GDK_KEY_Control_R } },
+    { "Super", { GDK_KEY_Super_L, GDK_KEY_Super_R } },
+    { "p", { GDK_KEY_p } },
+    { "É", { GDK_KEY_eacute } },
+    { "Ж", { GDK_KEY_Cyrillic_zhe } },
+    { "7", { GDK_KEY_7, GDK_KEY_KP_7 } },
+    { "5", { GDK_KEY_5, GDK_KEY_KP_5, GDK_KEY_KP_Begin } },
+    { "Plus", { GDK_KEY_plus, GDK_KEY_KP_Add } },
+    { "-", { GDK_KEY_minus, GDK_KEY_KP_Subtract } },
+    { "^", { GDK_KEY_asciicircum, GDK_KEY_dead_circumflex } },
+    { ":", { GDK_KEY_colon } },
+    { "Enter", { GDK_KEY_Return, GDK_KEY_KP_Enter } },
+    { "Space", { GDK_KEY_space } },
+    { "PageUp", { GDK_KEY_Page_Up, GDK_KEY_KP_Page_Up } },
+    { "F5", { GDK_KEY_F5 } },
+    { "Menu", { GDK_KEY_Menu } },
+    { "VolumeUp", { GDK_KEY_AudioRaiseVolume } },
+    { "Calculator", { GDK_KEY_Calculator } },
+    //the names xkb and the settings of compositors have for them
+    { "Print", { GDK_KEY_Print } },
+    { "XF86AudioRaiseVolume", { GDK_KEY_AudioRaiseVolume } },
+    { "xf86audiomicmute", { GDK_KEY_AudioMicMute } },
+    //the letters a Turkish keyboard has next to each other
+    { "I", { GDK_KEY_i, GDK_KEY_idotless } },
+    { "İ", { GDK_KEY_i } },
+  };
+  const char *const nowhere[] = { "Click", "LeftClick", "AltGr", "Meta", "Ctr" };
+
+  for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
+    for (guint j = 0; j < 3 && cases[i].keyvals[j] != 0; j++) {
+      g_test_message("%s, 0x%x", cases[i].text, cases[i].keyvals[j]);
+      g_assert_true(waytator_test_has_keyval(cases[i].text, cases[i].keyvals[j]));
+    }
+  }
+  g_assert_false(waytator_test_has_keyval("p", GDK_KEY_P));
+  g_assert_false(waytator_test_has_keyval("i", GDK_KEY_j));
+
+  for (guint i = 0; i < G_N_ELEMENTS(nowhere); i++) {
+    g_autoptr(GArray) keys = waytator_keys_parse(nowhere[i]);
+    g_autoptr(GArray) keyvals = waytator_key_get_keyvals(&g_array_index(keys, WaytatorKey, 0));
+
+    g_test_message("%s", nowhere[i]);
+    g_assert_cmpuint(keyvals->len, ==, 0);
+  }
+}
+
+//what a press writes down is looked up as the key that was pressed, or one couldn't record a shortcut and have it found
+//again
+static void
+test_keyvals_find_the_press(void)
+{
+  const struct {
+    guint first;
+    guint last;
+  } ranges[] = {
+    { 0x20, 0x6ff }, { GDK_KEY_3270_Duplicate, GDK_KEY_Delete }, { 0x1008fe00, 0x1008ffff }, { 0x10081000, 0x100812ff },
+  };
+  guint n_found = 0;
+
+  for (guint i = 0; i < G_N_ELEMENTS(ranges); i++) {
+    for (guint keyval = ranges[i].first; keyval <= ranges[i].last; keyval++) {
+      const WaytatorTestKey key = { { { keyval } } };
+      g_autofree char *pressed = NULL;
+
+      //no keyboard has one gdk only has a number for, and without Shift one types the small letter. two that type the same are
+      //looked up as the more common one, and these two only come with AltGr
+      if (g_str_has_prefix(gdk_keyval_name(keyval), "0x")
+          || g_unichar_isupper(gdk_keyval_to_unicode(keyval))
+          || keyval == GDK_KEY_hyphen
+          || keyval == GDK_KEY_mu)
+        continue;
+      if (gdk_keyval_to_unicode(keyval) != 0
+          && gdk_unicode_to_keyval(gdk_keyval_to_unicode(keyval)) != keyval
+          && !(keyval >= GDK_KEY_KP_Space && keyval <= GDK_KEY_KP_Equal))
+        continue;
+      pressed = waytator_test_press(&key, 0, keyval, 0);
+      if (pressed == NULL)
+        continue;
+
+      if (!waytator_test_has_keyval(pressed, keyval)) {
+        g_test_message("0x%x %s, written %s", keyval, gdk_keyval_name(keyval), pressed);
+        g_test_fail();
+      }
+      n_found++;
+    }
+  }
+  g_test_message("%u keys", n_found);
+  g_assert_cmpuint(n_found, >, 500);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -418,6 +662,8 @@ main(int argc, char **argv)
   g_test_add_func("/keys/no-keys", test_no_keys);
   g_test_add_func("/keys/joined-and-after", test_joined_and_after);
   g_test_add_func("/keys/writing-reads-back", test_writing_reads_back);
+  g_test_add_func("/keys/what-it-does", test_what_it_does);
+  g_test_add_func("/keys/what-it-does-reads-back", test_what_it_does_reads_back);
   g_test_add_func("/keys/labels", test_labels);
   g_test_add_func("/keys/press-us", test_press_us);
   g_test_add_func("/keys/press-named", test_press_named);
@@ -432,5 +678,8 @@ main(int argc, char **argv)
   g_test_add_func("/keys/press-modifiers-on-one-key", test_press_modifiers_on_one_key);
   g_test_add_func("/keys/press-without-table", test_press_without_table);
   g_test_add_func("/keys/press-reads-back", test_press_reads_back);
+  g_test_add_func("/keys/modifiers", test_modifiers);
+  g_test_add_func("/keys/keyvals", test_keyvals);
+  g_test_add_func("/keys/keyvals-find-the-press", test_keyvals_find_the_press);
   return g_test_run();
 }
