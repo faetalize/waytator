@@ -289,7 +289,8 @@ waytator_video_panel_set_apart(WaytatorVideoPanel *self,
     gtk_widget_add_css_class(transport, "overlay-pill");
   else
     gtk_widget_remove_css_class(transport, "overlay-pill");
-  gtk_widget_queue_resize(GTK_WIDGET(self));
+  //the group too, or it is measured without its new edge until the next frame
+  gtk_widget_queue_resize(transport);
 }
 
 static void
@@ -3298,6 +3299,8 @@ waytator_video_editor_fold_controls(WaytatorVideoEditor *self)
   if (apart && self->is_short && waytator_video_editor_fold_into_strip(self, strip, zoom_menu))
     return;
   waytator_video_panel_set_apart(self->panel, self->transport_group, apart, tools);
+  //on a row of its own it has an edge around it
+  transport = waytator_video_editor_width_of(self->transport_group);
   if (apart && transport > available) {
     waytator_video_editor_shrink_time(self, TRUE);
     transport = waytator_video_editor_width_of(self->transport_group);
