@@ -149,8 +149,8 @@ waytator_stroke_add_release_point(WaytatorStroke *stroke,
 #define WAYTATOR_STROKE_MIN_PRESSURE 0.1
 
 double
-waytator_stroke_point_width(WaytatorStroke      *stroke,
-                            const WaytatorPoint *point)
+waytator_stroke_point_width(const WaytatorStroke *stroke,
+                            const WaytatorPoint  *point)
 {
   if (!stroke->pressure)
     return stroke->width;
@@ -180,7 +180,7 @@ waytator_stroke_set_last_point(WaytatorStroke *stroke,
 
 //the ink of a text from where it starts, FALSE when it has none
 static gboolean
-waytator_text_extents(WaytatorStroke       *stroke,
+waytator_text_extents(const WaytatorStroke *stroke,
                       cairo_text_extents_t *extents)
 {
   cairo_surface_t *surface;
@@ -202,11 +202,11 @@ waytator_text_extents(WaytatorStroke       *stroke,
 }
 
 gboolean
-waytator_stroke_get_bounds(WaytatorStroke *stroke,
-                           double         *left,
-                           double         *top,
-                           double         *right,
-                           double         *bottom)
+waytator_stroke_get_bounds(const WaytatorStroke *stroke,
+                           double               *left,
+                           double               *top,
+                           double               *right,
+                           double               *bottom)
 {
   const guint len = stroke->points->len;
 
@@ -256,9 +256,9 @@ waytator_stroke_get_bounds(WaytatorStroke *stroke,
 }
 
 void
-waytator_stroke_get_pivot(WaytatorStroke *stroke,
-                          double         *x,
-                          double         *y)
+waytator_stroke_get_pivot(const WaytatorStroke *stroke,
+                          double               *x,
+                          double               *y)
 {
   double left;
   double top;
@@ -285,10 +285,10 @@ waytator_stroke_get_pivot(WaytatorStroke *stroke,
 }
 
 static void
-waytator_stroke_turn_point(WaytatorStroke *stroke,
-                           double          angle,
-                           double         *x,
-                           double         *y)
+waytator_stroke_turn_point(const WaytatorStroke *stroke,
+                           double                angle,
+                           double               *x,
+                           double               *y)
 {
   double pivot_x;
   double pivot_y;
@@ -306,17 +306,17 @@ waytator_stroke_turn_point(WaytatorStroke *stroke,
 }
 
 void
-waytator_stroke_to_image(WaytatorStroke *stroke,
-                         double         *x,
-                         double         *y)
+waytator_stroke_to_image(const WaytatorStroke *stroke,
+                         double               *x,
+                         double               *y)
 {
   waytator_stroke_turn_point(stroke, stroke->rotation, x, y);
 }
 
 void
-waytator_stroke_from_image(WaytatorStroke *stroke,
-                           double         *x,
-                           double         *y)
+waytator_stroke_from_image(const WaytatorStroke *stroke,
+                           double               *x,
+                           double               *y)
 {
   waytator_stroke_turn_point(stroke, -stroke->rotation, x, y);
 }
@@ -448,8 +448,8 @@ waytator_pressure_add_joint(cairo_t                    *cr,
 //draw the same shape, but cairo spends most of its time on where the discs overlap. every piece winds the same way,
 //so one fill with the nonzero rule covers each pixel once and a see-through colour doesn't darken where they overlap
 static void
-waytator_stroke_render_pressure(cairo_t        *cr,
-                                WaytatorStroke *stroke)
+waytator_stroke_render_pressure(cairo_t              *cr,
+                                const WaytatorStroke *stroke)
 {
   const guint len = stroke->points->len;
   g_autofree WaytatorPressureHull *hulls = g_new(WaytatorPressureHull, MAX(len, 1));
@@ -492,16 +492,16 @@ waytator_stroke_render_pressure(cairo_t        *cr,
 
 //how far an arrow's barbs reach back from its tip, 30 degrees either side of the shaft
 static double
-waytator_arrowhead_length(WaytatorStroke *stroke)
+waytator_arrowhead_length(const WaytatorStroke *stroke)
 {
   return MAX(12.0, stroke->width * 3.0);
 }
 
 //the stroke as it was drawn, before it is turned
 static void
-waytator_stroke_render_unturned(cairo_t         *cr,
-                                WaytatorStroke  *stroke,
-                                cairo_surface_t *source_surface)
+waytator_stroke_render_unturned(cairo_t              *cr,
+                                const WaytatorStroke *stroke,
+                                cairo_surface_t      *source_surface)
 {
   const guint len = stroke->points->len;
   guint i;
@@ -785,9 +785,9 @@ waytator_stroke_render_unturned(cairo_t         *cr,
 }
 
 void
-waytator_stroke_render(cairo_t         *cr,
-                       WaytatorStroke  *stroke,
-                       cairo_surface_t *source_surface)
+waytator_stroke_render(cairo_t              *cr,
+                       const WaytatorStroke *stroke,
+                       cairo_surface_t      *source_surface)
 {
   double pivot_x;
   double pivot_y;
@@ -868,14 +868,14 @@ waytator_segment_distance(double ax,
 //whether a segment comes within radius of the ink between two neighbouring points of a freehand line. a pen line
 //changes width along the way, so each place is measured against the width the line has there
 static gboolean
-waytator_ink_segment_reached(WaytatorStroke      *stroke,
-                             const WaytatorPoint *from,
-                             const WaytatorPoint *to,
-                             double               x0,
-                             double               y0,
-                             double               x1,
-                             double               y1,
-                             double               radius)
+waytator_ink_segment_reached(const WaytatorStroke *stroke,
+                             const WaytatorPoint  *from,
+                             const WaytatorPoint  *to,
+                             double                x0,
+                             double                y0,
+                             double                x1,
+                             double                y1,
+                             double                radius)
 {
   const double from_width = waytator_stroke_point_width(stroke, from);
   const double to_width = waytator_stroke_point_width(stroke, to);
@@ -970,12 +970,12 @@ waytator_segment_intersects_rect(double x0,
 }
 
 static gboolean
-waytator_text_intersects_segment(WaytatorStroke *stroke,
-                                 double          x0,
-                                 double          y0,
-                                 double          x1,
-                                 double          y1,
-                                 double          radius)
+waytator_text_intersects_segment(const WaytatorStroke *stroke,
+                                 double                x0,
+                                 double                y0,
+                                 double                x1,
+                                 double                y1,
+                                 double                radius)
 {
   double left;
   double top;
@@ -996,12 +996,12 @@ waytator_text_intersects_segment(WaytatorStroke *stroke,
 }
 
 gboolean
-waytator_stroke_intersects_segment(WaytatorStroke *stroke,
-                                   double          x0,
-                                   double          y0,
-                                   double          x1,
-                                   double          y1,
-                                   double          radius)
+waytator_stroke_intersects_segment(const WaytatorStroke *stroke,
+                                   double                x0,
+                                   double                y0,
+                                   double                x1,
+                                   double                y1,
+                                   double                radius)
 {
   guint i;
 
@@ -1086,10 +1086,10 @@ waytator_stroke_intersects_segment(WaytatorStroke *stroke,
 }
 
 gboolean
-waytator_stroke_hit(WaytatorStroke *stroke,
-                    double          x,
-                    double          y,
-                    double          radius)
+waytator_stroke_hit(const WaytatorStroke *stroke,
+                    double                x,
+                    double                y,
+                    double                radius)
 {
   if (waytator_stroke_intersects_segment(stroke, x, y, x, y, radius))
     return TRUE;

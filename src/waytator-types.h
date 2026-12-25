@@ -94,7 +94,7 @@ typedef enum {
 
 typedef WaytatorStroke *(*WaytatorStrokeCopyFunc)(const WaytatorStroke *stroke);
 typedef void (*WaytatorStrokeRenderFunc)(cairo_t *cr,
-                                         WaytatorStroke *stroke,
+                                         const WaytatorStroke *stroke,
                                          cairo_surface_t *source_surface);
 
 typedef struct {
