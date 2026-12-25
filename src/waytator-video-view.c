@@ -1634,6 +1634,8 @@ void
 waytator_video_view_set_edit(WaytatorVideoView *self,
                              WaytatorVideoEdit *edit)
 {
+  const gboolean was_open = self->edit != NULL;
+
   g_return_if_fail(WAYTATOR_IS_VIDEO_VIEW(self));
 
   //the gesture goes on until the pointer lets go, and by then this edit is gone or another one has taken its place
@@ -1653,7 +1655,9 @@ waytator_video_view_set_edit(WaytatorVideoView *self,
     waytator_video_view_update_showing(self);
     waytator_video_view_update(self);
   }
-  gtk_widget_queue_resize(GTK_WIDGET(self));
+  //only then does it ask for another height, and until it is laid out again it hears of no press
+  if (was_open != (edit != NULL))
+    gtk_widget_queue_resize(GTK_WIDGET(self));
   gtk_widget_queue_draw(GTK_WIDGET(self));
   waytator_video_view_check_place(self);
 }
