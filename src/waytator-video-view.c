@@ -594,7 +594,7 @@ waytator_video_view_get_shown_object(WaytatorVideoView               *self,
 }
 
 //the picture an object shows with while it is only moved: that of the object it was moved from, at another place. NULL
-//when there is none, or when the edge of the picture cut some of it off that would now have to show
+//when there is none, or when the edge of the picture cut some or all of it off that would now have to show
 static WaytatorVideoPicture *
 waytator_video_view_find_moved(WaytatorVideoView               *self,
                                const WaytatorVideoPlacedObject *placed,
@@ -604,7 +604,7 @@ waytator_video_view_find_moved(WaytatorVideoView               *self,
                                 ? waytator_video_view_find_picture(self, placed->object, place)
                                 : NULL;
 
-  return picture != NULL && (picture->layer == NULL || !picture->layer->clipped) ? picture : NULL;
+  return picture != NULL && picture->layer != NULL && !picture->layer->clipped ? picture : NULL;
 }
 
 static void

@@ -790,6 +790,26 @@ test_a_cut_object_is_drawn_whole(void)
   test_wait_pixel(&test, 38, 9, TEST_GREEN);
 }
 
+//and so does one that was outside of it altogether, which there was nothing to draw of
+static void
+test_an_object_from_outside_is_drawn(void)
+{
+  g_auto(TestView) test = test_view_new();
+  const guint shown = test_add_box(&test, 0, WAYTATOR_VIDEO_SECOND, TEST_GREEN, 30, 4, 40, 14);
+  const guint id = test_add_box(&test, 0, WAYTATOR_VIDEO_SECOND, TEST_GREEN, -40, 4, -20, 14);
+  g_autoptr(WaytatorVideoObject) moved = test_box_new(TEST_GREEN, 4, 4, 24, 14);
+  g_autoptr(GArray) dragged = test_dragged(id, moved);
+
+  g_assert_cmpuint(shown, !=, id);
+  waytator_video_view_set_texture(test.view, test.frame, test_segment(&test, 0));
+  //once the one that shows is drawn, the other one was looked at too
+  test_wait_pixel(&test, 35, 9, TEST_GREEN);
+  test_run(100);
+  test_view_pixel(&test, 0, 0);
+  waytator_video_view_set_dragged(test.view, dragged, TRUE);
+  test_wait_pixel(&test, 14, 9, TEST_GREEN);
+}
+
 //a shape being pulled out, and then in the edit without blinking out in between
 static void
 test_draft_of_a_shape(void)
@@ -1458,6 +1478,7 @@ test_add_all(void)
   g_test_add_func("/video-view/the-old-picture-stands-in", test_the_old_picture_stands_in);
   g_test_add_func("/video-view/sharp-at-any-scale", test_sharp_at_any_scale);
   g_test_add_func("/video-view/a-cut-object-is-drawn-whole", test_a_cut_object_is_drawn_whole);
+  g_test_add_func("/video-view/an-object-from-outside-is-drawn", test_an_object_from_outside_is_drawn);
   g_test_add_func("/video-view/draft-of-a-shape", test_draft_of_a_shape);
   g_test_add_func("/video-view/draft-of-a-line", test_draft_of_a_line);
   g_test_add_func("/video-view/draft-has-no-gaps", test_draft_has_no_gaps);
