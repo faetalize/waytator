@@ -91,6 +91,8 @@ typedef struct {
   WaytatorComposeAxis down;
   guint8 *cells;
   gboolean smooth;
+  //how coarse it is, see waytator_video_blur_get_level
+  guint level;
 } WaytatorComposeBlur;
 
 //----- colors
@@ -746,6 +748,7 @@ waytator_compose_add_blur(GArray                   *blurs,
   const cairo_matrix_t *to_source = &place->to_source;
   //a quarter turn swaps which way of the source runs across the frame
   const gboolean turned = fabs(to_source->xy) > fabs(to_source->xx);
+  const guint level = waytator_video_blur_get_level(stroke);
   const WaytatorPoint *first;
   const WaytatorPoint *last;
   WaytatorComposePlane planes[4];
@@ -780,11 +783,10 @@ waytator_compose_add_blur(GArray                   *blurs,
   if (left >= right || top >= bottom)
     return;
 
-  waytator_video_blur_get_cells(waytator_video_blur_get_level(stroke), place->source_width, place->source_height,
-                                &columns, &rows);
+  waytator_video_blur_get_cells(level, place->source_width, place->source_height, &columns, &rows);
   n_planes = waytator_compose_get_planes(frame, planes);
   for (guint i = 0; i < n_planes; i++) {
-    WaytatorComposeBlur blur = { .plane = planes[i], .smooth = stroke->blur_type != 1 };
+    WaytatorComposeBlur blur = { .plane = planes[i], .smooth = stroke->blur_type != 1, .level = level };
     const double column = (double) columns / place->source_width;
     const double row = (double) rows / place->source_height;
 
@@ -798,6 +800,16 @@ waytator_compose_add_blur(GArray                   *blurs,
                                planes[i].sub, planes[i].height, turned ? columns : rows, blur.smooth);
     g_array_append_val(blurs, blur);
   }
+}
+
+static gint
+waytator_compose_blur_compare(gconstpointer first,
+                              gconstpointer second)
+{
+  const WaytatorComposeBlur *first_blur = first;
+  const WaytatorComposeBlur *second_blur = second;
+
+  return (first_blur->level > second_blur->level) - (first_blur->level < second_blur->level);
 }
 
 static void
@@ -815,8 +827,10 @@ waytator_compose_draw_blurs(AVFrame                  *frame,
       waytator_compose_add_blur(blurs, frame, place, waytator_video_object_get_stroke(placed->object));
   }
 
-  //all of them are made from the bare picture, as in the preview, so where two overlap the upper one shows and not a
-  //blur of a blur
+  //the coarsest last, as in the preview, or a weak blur over a strong one would uncover what that one hides. the sort
+  //leaves two that are as coarse as each other in their order. all of them are made from the bare picture, so where two
+  //overlap one of them shows and not a blur of a blur
+  g_array_sort(blurs, waytator_compose_blur_compare);
   for (guint i = 0; i < blurs->len; i++)
     waytator_compose_blur_measure(&g_array_index(blurs, WaytatorComposeBlur, i));
   for (guint i = 0; i < blurs->len; i++)

@@ -691,38 +691,87 @@ test_blur_small(void)
   }
 }
 
-//two blurs one over the other are each made of the bare picture, and a drawing goes over both
+//where blurs overlap the coarsest one shows, whatever lies on top, or a weak one drawn later would uncover what a strong
+//one hides. of two as coarse as each other the upper one shows. each is made of the bare picture, and a drawing goes over
+//all of them
 static void
 test_order(void)
 {
-  g_autoptr(WaytatorVideoComposer) composer = waytator_video_composer_new();
+  //at odd places, so that a color can lie half in a box and half outside
+  static const struct {
+    double width;
+    gboolean mosaic;
+    double box[4];
+  } blurs[] = {
+    { 16, TRUE, { 40, 40, 161, 161 } },
+    { 32, FALSE, { 101, 83, 223, 181 } },
+    { 64, TRUE, { 87, 101, 189, 205 } },
+    { 32, TRUE, { 121, 61, 257, 147 } },
+  };
+  static const int orders[][4] = {
+    { 0, 1, 2, 3 }, { 3, 2, 1, 0 }, { 2, 0, 3, 1 }, { 1, 3, 0, 2 }, { 2, 3, 1, 0 }, { 0, 3, 1, 2 },
+  };
   const WaytatorVideoPlace place = make_place(0, 0, NULL, SOURCE_WIDTH, SOURCE_HEIGHT);
-  AVFrame *decoded = make_decoded(AV_PIX_FMT_NV12, SOURCE_WIDTH, SOURCE_HEIGHT, AVCOL_SPC_BT709, AVCOL_RANGE_MPEG);
-  g_autoptr(GArray) both = waytator_video_objects_new();
-  g_autoptr(GArray) upper = waytator_video_objects_new();
-  AVFrame *frame = make_frame(AV_PIX_FMT_NV12, SOURCE_WIDTH, SOURCE_HEIGHT, FALSE);
-  AVFrame *alone = copy_frame(frame);
 
-  add_blur(upper, 32, FALSE, 100, 100, 200, 180);
-  add_blur(both, 16, TRUE, 40, 40, 160, 160);
-  waytator_video_objects_add(both, 2, 0, WAYTATOR_VIDEO_SECOND, waytator_video_objects_get(upper, 0)->object);
-  add_fill(both, (GdkRGBA) { 1, 1, 1, 1 }, 120, 120, 140, 140);
+  for (guint i = 0; i < G_N_ELEMENTS(orders) * G_N_ELEMENTS(formats); i++) {
+    const enum AVPixelFormat format = formats[i % G_N_ELEMENTS(formats)];
+    const int *order = orders[i / G_N_ELEMENTS(formats)];
+    g_autoptr(WaytatorVideoComposer) composer = waytator_video_composer_new();
+    g_autoptr(GArray) all = waytator_video_objects_new();
+    AVFrame *bare = make_frame(format, SOURCE_WIDTH, SOURCE_HEIGHT, FALSE);
+    AVFrame *frame = copy_frame(bare);
+    AVFrame *alone[4];
+    const int white = format == AV_PIX_FMT_NV12 || format == AV_PIX_FMT_YUV420P ? 235 : 255;
+    Plane planes[4];
+    Plane expected[4][4];
+    Plane before[4];
+    guint n_planes;
 
-  draw(composer, frame, decoded, &place, both);
-  draw(composer, alone, decoded, &place, upper);
-  for (int y = 100; y < 180; y++) {
-    for (int x = 100; x < 200; x++) {
-      const gsize at = (gsize) y * frame->linesize[0] + x;
+    for (guint n = 0; n < 4; n++) {
+      const double *box = blurs[order[n]].box;
+      g_autoptr(GArray) one = waytator_video_objects_new();
 
-      if (x >= 122 && x < 138 && y >= 122 && y < 138)
-        g_assert_cmpint(frame->data[0][at], ==, 235);
-      else if (x < 117 || x > 143 || y < 117 || y > 143)
-        g_assert_cmpint(frame->data[0][at], ==, alone->data[0][at]);
+      add_blur(one, blurs[order[n]].width, blurs[order[n]].mosaic, box[0], box[1], box[2], box[3]);
+      add_blur(all, blurs[order[n]].width, blurs[order[n]].mosaic, box[0], box[1], box[2], box[3]);
+      alone[n] = copy_frame(bare);
+      draw(composer, alone[n], alone[n], &place, one);
+      get_planes(alone[n], expected[n]);
     }
+    draw(composer, frame, frame, &place, all);
+
+    n_planes = get_planes(frame, planes);
+    get_planes(bare, before);
+    for (guint c = 0; c < n_planes; c++) {
+      const int sub = planes[c].sub;
+
+      for (int y = 0; y < planes[c].height; y++) {
+        for (int x = 0; x < planes[c].width; x++) {
+          const Plane *shown = &before[c];
+          double coarsest = 0;
+
+          for (guint n = 0; n < 4; n++) {
+            const double *box = blurs[order[n]].box;
+
+            if ((x + 1) * sub > box[0] && x * sub < box[2] && (y + 1) * sub > box[1] && y * sub < box[3]
+                && blurs[order[n]].width >= coarsest) {
+              coarsest = blurs[order[n]].width;
+              shown = &expected[n][c];
+            }
+          }
+          g_assert_cmpint(*pixel_at(&planes[c], x, y), ==, *pixel_at(shown, x, y));
+        }
+      }
+    }
+
+    add_fill(all, (GdkRGBA) { 1, 1, 1, 1 }, 120, 120, 140, 140);
+    draw(composer, bare, bare, &place, all);
+    g_assert_cmpint(*pixel_at(&before[0], 130, 130), ==, white);
+
+    for (guint n = 0; n < 4; n++)
+      av_frame_free(&alone[n]);
+    av_frame_free(&frame);
+    av_frame_free(&bare);
   }
-  av_frame_free(&frame);
-  av_frame_free(&alone);
-  av_frame_free(&decoded);
 }
 
 //a frame something else still holds isn't touched, nor one in a format that isn't known

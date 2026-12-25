@@ -18,10 +18,10 @@ WaytatorVideoComposer *waytator_video_composer_new(void);
 void waytator_video_composer_free(WaytatorVideoComposer *composer);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(WaytatorVideoComposer, waytator_video_composer_free)
 
-//draws objects onto a finished frame, already cropped, scaled, turned and flipped: the blurs over the picture, then
-//everything else on top. objects is what waytator_video_state_objects_at gives, and place the result filling the frame,
-//waytator_video_place_new_output from 0, 0 to the frame's size. the blur has to know the source's cells, so it goes by
-//the place too.
+//draws objects onto a finished frame, already cropped, scaled, turned and flipped: the blurs over the picture, the
+//coarsest one on top so that a weak blur never uncovers what a strong one hides, then everything else over them. objects
+//is what waytator_video_state_objects_at gives, and place the result filling the frame, waytator_video_place_new_output
+//from 0, 0 to the frame's size. the blur has to know the source's cells, so it goes by the place too.
 //frame is written to where it is, so it has to be in memory and writable, see av_frame_make_writable: a filter can hand
 //out the decoder's own picture, and drawing on that would show in every later use of it. it is nv12, yuv420p, rgba or
 //rgb24, upside down in memory or not. decoded is the frame as it came out of the source, before any crop: its tags say
