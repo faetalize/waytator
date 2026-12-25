@@ -1215,7 +1215,34 @@ demo_check_objects(Demo *demo)
     waytator_video_edit_remove_objects(edit, &late, 1);
   }
 
+  //the lanes are held during any press, and laid out again once it is over, whether or not it dragged anything
+  {
+    const guint second = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 80, 90, 0xf6d32dff, NULL);
+    const guint third = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 82, 92, 0xf6d32dff, NULL);
+    const double y = timeline->ruler.origin.y + 5;
+
+    demo_expect(demo, timeline->lanes->n_lanes == 2, "two objects at the same time have a lane each");
+    waytator_video_timeline_press(timeline, demo_x(demo, 50), y, 0, FALSE);
+    waytator_video_edit_undo(edit);
+    waytator_video_timeline_release(timeline, demo_x(demo, 50), y);
+    demo_expect(demo, timeline->lanes->n_lanes == 1, "one of them undone while the ruler is held gives its lane up");
+    waytator_video_timeline_press(timeline, demo_x(demo, 50), demo_rail_y(demo, WAYTATOR_VIDEO_RAIL_VIDEO), GDK_SHIFT_MASK, FALSE);
+    waytator_video_edit_set_object_times(edit, second, S(30), S(40));
+    waytator_video_timeline_release(timeline, demo_x(demo, 50), 0);
+    demo_expect(demo, timeline->lanes->n_lanes == 2, "one moved over another while footage is marked gets a lane then");
+    waytator_video_edit_undo(edit);
+    waytator_video_edit_undo(edit);
+    demo_expect(demo, waytator_video_lanes_find(timeline->lanes, second) == NULL
+                      && waytator_video_lanes_find(timeline->lanes, third) == NULL,
+                "both gone again");
+  }
+
   waytator_video_edit_remove_objects(edit, (guint[]) { arrow, text, word[0], word[1], word[2] }, 5);
+  demo_add_object(edit, WAYTATOR_TOOL_ARROW, 10, 13, 0xe01b24ff, NULL);
+  waytator_video_timeline_press(timeline, demo_x(demo, 50), timeline->ruler.origin.y + 5, 0, FALSE);
+  waytator_video_edit_undo(edit);
+  demo_expect(demo, demo_rail_height(demo) == 42, "the rail keeps its height while something is held");
+  waytator_video_timeline_release(timeline, demo_x(demo, 50), timeline->ruler.origin.y + 5);
   demo_expect(demo, demo_rail_height(demo) == 18, "with the last object gone the rail is low again");
 
   //another video cut just alike has other pictures

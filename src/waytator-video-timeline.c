@@ -3282,6 +3282,7 @@ waytator_video_timeline_end_drag(WaytatorVideoTimeline *self,
   const gboolean moved = self->drag.mode == WAYTATOR_TIMELINE_DRAG_MOVE;
   const gboolean edited = waytator_video_timeline_drag_edits(self);
   const gboolean grouped = self->drag.grouped;
+  const gboolean held_lanes = self->drag.lanes != NULL;
 
   g_clear_handle_id(&self->drag.hold_source, g_source_remove);
   if (self->autoscroll_tick != 0) {
@@ -3303,8 +3304,10 @@ waytator_video_timeline_end_drag(WaytatorVideoTimeline *self,
       waytator_video_edit_cancel_group(self->edit);
     else
       waytator_video_edit_end_group(self->edit);
-    waytator_video_timeline_update_lanes(self);
   }
+  //any press holds the lanes, and what it did isn't all that can have changed the objects meanwhile
+  if (held_lanes)
+    waytator_video_timeline_update_lanes(self);
   if (edited)
     waytator_video_timeline_update_view(self);
   if (moved)
