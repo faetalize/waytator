@@ -25,7 +25,7 @@ typedef struct {
 
 //belongs to whoever made it, chips and all. holds references to the objects, so it outlasts the state it came from
 typedef struct {
-  //in the order they are drawn, so on a lane that chips share the last one a pointer hits is on top
+  //in the order they are drawn, the longest first, so on a lane that chips share the shorter ones are on top
   WaytatorVideoChip *chips;
   guint n_chips;
   //at least 1
@@ -51,6 +51,23 @@ void waytator_video_lanes_get_row(guint   n_lanes,
                                   double  rail_height,
                                   double *y,
                                   double *height);
+//a stretch of a lane that shows one chip, from one place across it to another
+typedef struct {
+  //which of the chips that were given
+  guint chip;
+  double left;
+  double right;
+  //lent to a chip that the ones above it cover, so it is what there is to see of that chip
+  gboolean lent;
+} WaytatorVideoLanePiece;
+
+//which chip shows where on a lane, given the whole of each from the bottom one to the top one, as
+//WaytatorVideoLanePiece from left to right. every chip that has a width gets a piece, however many lie over it: one
+//that shows less than least anywhere, or than its width if that is less, is lent some of the longest stretch it lies
+//under, up to least and never more than half
+GArray *waytator_video_lanes_get_pieces(const WaytatorVideoLanePiece *chips,
+                                        guint                         n_chips,
+                                        double                        least);
 //how far to shift a stretch of time so one of its ends lands on the nearest of the snaps, 0 when none is within reach
 //of either. for one end alone, give it as both
 gint64 waytator_video_lanes_snap(const gint64 *snaps,

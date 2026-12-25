@@ -47,6 +47,8 @@
 //a chip is never drawn narrower than the first, and takes presses over the second
 #define WAYTATOR_TIMELINE_CHIP_MIN_WIDTH 4
 #define WAYTATOR_TIMELINE_CHIP_REACH 24
+//what is left to see of a chip under others that cover it, enough for its icon
+#define WAYTATOR_TIMELINE_CHIP_LENT 16
 //characters of a text that a chip's tooltip shows, a few lines of it
 #define WAYTATOR_TIMELINE_TOOLTIP_LENGTH 200
 
@@ -1245,6 +1247,49 @@ waytator_video_timeline_chip_selected(WaytatorVideoTimeline   *self,
   return FALSE;
 }
 
+//whether a chip is on its way with the pointer, which lifts it over the others on its lane
+static gboolean
+waytator_video_timeline_chip_carried(WaytatorVideoTimeline   *self,
+                                     const WaytatorVideoChip *chip)
+{
+  return self->drag.moved
+      && waytator_video_timeline_drags_objects(self)
+      && waytator_video_timeline_chip_selected(self, chip);
+}
+
+//which chip shows where on a lane, as WaytatorVideoLanePiece in the order of the lanes' chips. what is carried isn't
+//among them, or it would have the others make way for it as it passes
+static GArray *
+waytator_video_timeline_lane_pieces(WaytatorVideoTimeline *self,
+                                    guint                  lane)
+{
+  g_autoptr(GArray) chips = g_array_new(FALSE, FALSE, sizeof(WaytatorVideoLanePiece));
+  GArray *pieces;
+
+  for (guint i = 0; i < self->lanes->n_chips; i++) {
+    const WaytatorVideoChip *chip = &self->lanes->chips[i];
+    WaytatorVideoLanePiece whole = { .chip = i };
+    graphene_rect_t bounds;
+
+    if (chip->lane != lane || waytator_video_timeline_chip_carried(self, chip))
+      continue;
+    waytator_video_timeline_chip_bounds(self, chip, &bounds);
+    whole.left = bounds.origin.x;
+    whole.right = bounds.origin.x + bounds.size.width;
+    g_array_append_val(chips, whole);
+  }
+
+  pieces = waytator_video_lanes_get_pieces((const WaytatorVideoLanePiece *) chips->data,
+                                           chips->len,
+                                           WAYTATOR_TIMELINE_CHIP_LENT);
+  for (guint i = 0; i < pieces->len; i++) {
+    WaytatorVideoLanePiece *piece = &g_array_index(pieces, WaytatorVideoLanePiece, i);
+
+    piece->chip = g_array_index(chips, WaytatorVideoLanePiece, piece->chip).chip;
+  }
+  return pieces;
+}
+
 //as round as a block, or less on a thin lane, where that would make a pill of it and cut into the icon
 static double
 waytator_video_timeline_chip_radius(const graphene_rect_t *bounds)
@@ -1658,20 +1703,64 @@ waytator_video_timeline_set_label(PangoLayout             *layout,
   pango_layout_set_text(layout, text != NULL ? text : "", -1);
 }
 
-//a ring half outside the chip, and all of it outside one it would fill. a line inside it keeps the two apart, for a
-//chip in the accent color
-static void
-waytator_video_timeline_draw_chip_ring(GtkSnapshot           *snapshot,
-                                       const graphene_rect_t *bounds,
-                                       double                 radius,
-                                       gboolean               narrow,
-                                       const GdkRGBA         *accent,
-                                       const GdkRGBA         *base)
+//cut short well outside left and right, like the blocks. FALSE when none of it is in between
+static gboolean
+waytator_video_timeline_cut_chip(graphene_rect_t *bounds,
+                                 double           left,
+                                 double           right)
 {
-  const float grow = narrow ? 3 : 1;
-  GskRoundedRect ring;
+  const double margin = 2 * WAYTATOR_TIMELINE_RADIUS + 4;
+  const double x0 = MAX(bounds->origin.x, left - margin);
+  const double x1 = MIN(bounds->origin.x + bounds->size.width, right + margin);
 
-  gsk_rounded_rect_init_from_rect(&ring, bounds, radius);
+  if (bounds->origin.x > right || bounds->origin.x + bounds->size.width < left)
+    return FALSE;
+
+  bounds->origin.x = x0;
+  bounds->size.width = x1 - x0;
+  return TRUE;
+}
+
+//how wide and high the badge of a chip is, and how far it is from the edges
+static double
+waytator_video_timeline_badge_size(const graphene_rect_t *bounds,
+                                   double                *inset)
+{
+  *inset = bounds->size.height >= 12 && bounds->size.height < 16 ? 1 : 2;
+  return bounds->size.height - 2 * *inset;
+}
+
+//under a chip's color, so what the chip covers doesn't show through it and it reads the same on any backdrop
+static GdkRGBA
+waytator_video_timeline_chip_base(const WaytatorTimelinePalette *palette)
+{
+  return waytator_video_timeline_brightness(&palette->foreground) > 0.5f
+         ? (GdkRGBA) { 0.16f, 0.16f, 0.175f, 1 }
+         : (GdkRGBA) { 0.97f, 0.97f, 0.975f, 1 };
+}
+
+//marks a chip as selected. a ring half outside it, and all of it outside one it would fill. a line inside the ring keeps
+//the two apart, for a chip in the accent color
+static void
+waytator_video_timeline_draw_chip_ring(GtkSnapshot                   *snapshot,
+                                       const WaytatorTimelinePalette *palette,
+                                       graphene_rect_t                bounds,
+                                       double                         left,
+                                       double                         right)
+{
+  const GdkRGBA *accent = &palette->accent;
+  const GdkRGBA base = waytator_video_timeline_chip_base(palette);
+  GskRoundedRect ring;
+  double inset;
+  double size;
+  float grow;
+
+  if (!waytator_video_timeline_cut_chip(&bounds, left, right))
+    return;
+
+  size = waytator_video_timeline_badge_size(&bounds, &inset);
+  grow = bounds.size.width < size + 2 * inset ? 3 : 1;
+  gsk_rounded_rect_init_from_rect(&ring, &bounds, waytator_video_timeline_chip_radius(&bounds));
   gsk_rounded_rect_shrink(&ring, -1, -grow, -1, -grow);
   gtk_snapshot_append_border(snapshot,
                              &ring,
@@ -1681,27 +1770,24 @@ waytator_video_timeline_draw_chip_ring(GtkSnapshot           *snapshot,
   gtk_snapshot_append_border(snapshot,
                              &ring,
                              (float[4]) { 1, 1, 1, 1 },
-                             (GdkRGBA[4]) { *base, *base, *base, *base });
+                             (GdkRGBA[4]) { base, base, base, base });
 }
 
+//a chip where bounds says, with its icon and its words on the piece of it that shows
 static void
 waytator_video_timeline_draw_chip(WaytatorVideoTimeline         *self,
                                   GtkSnapshot                   *snapshot,
                                   const WaytatorTimelinePalette *palette,
                                   PangoLayout                   *layout,
                                   const WaytatorVideoChip       *chip,
+                                  graphene_rect_t                bounds,
+                                  const WaytatorVideoLanePiece  *piece,
                                   double                         left,
                                   double                         right)
 {
   const WaytatorStroke *stroke = waytator_video_object_get_stroke(chip->object);
-  const gboolean selected = waytator_video_timeline_chip_selected(self, chip);
-  //under the color, so what a chip covers doesn't show through it and it reads the same on any backdrop
-  const GdkRGBA base = waytator_video_timeline_brightness(&palette->foreground) > 0.5f
-                     ? (GdkRGBA) { 0.16f, 0.16f, 0.175f, 1 }
-                     : (GdkRGBA) { 0.97f, 0.97f, 0.975f, 1 };
+  const GdkRGBA base = waytator_video_timeline_chip_base(palette);
   const GdkRGBA shadow = { 0, 0, 0, 0.45f };
-  const double margin = 2 * WAYTATOR_TIMELINE_RADIUS + 4;
-  graphene_rect_t bounds;
   graphene_rect_t badge;
   GskRoundedRect outline;
   GskRoundedRect rounded;
@@ -1716,8 +1802,7 @@ waytator_video_timeline_draw_chip(WaytatorVideoTimeline         *self,
   double x;
   double room;
 
-  waytator_video_timeline_chip_bounds(self, chip, &bounds);
-  if (bounds.origin.x > right || bounds.origin.x + bounds.size.width < left)
+  if (!waytator_video_timeline_cut_chip(&bounds, left, right))
     return;
 
   if (!waytator_video_timeline_stroke_color(stroke, &color)) {
@@ -1727,23 +1812,17 @@ waytator_video_timeline_draw_chip(WaytatorVideoTimeline         *self,
   tint = color;
   faint = waytator_video_timeline_make_legible(palette, &tint);
   border = waytator_video_timeline_alpha(&tint, 0.65f);
-
-  //cut short well outside left and right, like the blocks
-  x = MAX(bounds.origin.x, left - margin);
-  bounds.size.width = MIN(bounds.origin.x + bounds.size.width, right + margin) - x;
-  bounds.origin.x = x;
   radius = waytator_video_timeline_chip_radius(&bounds);
   gsk_rounded_rect_init_from_rect(&outline, &bounds, radius);
 
-  //the badge is the color as it is, at the start of the chip that can be seen
-  inset = bounds.size.height >= 12 && bounds.size.height < 16 ? 1 : 2;
-  size = bounds.size.height - 2 * inset;
-  x = MAX(bounds.origin.x, left) + inset;
-  room = MIN(bounds.origin.x + bounds.size.width, right) - inset - x;
+  //the badge is the color as it is, at the start of what can be seen of the chip
+  size = waytator_video_timeline_badge_size(&bounds, &inset);
+  x = MAX(MAX(bounds.origin.x, piece->left), left) + inset;
+  room = MIN(MIN(bounds.origin.x + bounds.size.width, piece->right), right) - inset - x;
   badge = GRAPHENE_RECT_INIT(x, bounds.origin.y + inset, size, size);
   narrow = bounds.size.width < size + 2 * inset;
 
-  if (selected && waytator_video_timeline_drags_objects(self) && self->drag.moved)
+  if (waytator_video_timeline_chip_carried(self, chip))
     gtk_snapshot_append_outset_shadow(snapshot, &outline, &shadow, 0, 2, 0, 6);
   gtk_snapshot_push_rounded_clip(snapshot, &outline);
   gtk_snapshot_append_color(snapshot, &base, &bounds);
@@ -1756,9 +1835,8 @@ waytator_video_timeline_draw_chip(WaytatorVideoTimeline         *self,
     gtk_snapshot_append_color(snapshot, &fill, &bounds);
   }
   gtk_snapshot_pop(snapshot);
-  if (selected)
-    waytator_video_timeline_draw_chip_ring(snapshot, &bounds, radius, narrow, &palette->accent, &base);
-  else
+  //the ring of a selected one is all the edge it needs
+  if (!waytator_video_timeline_chip_selected(self, chip))
     gtk_snapshot_append_border(snapshot,
                                &outline,
                                (float[4]) { 1, 1, 1, 1 },
@@ -1811,7 +1889,69 @@ waytator_video_timeline_draw_chip(WaytatorVideoTimeline         *self,
   }
 }
 
-//the objects rail: its chips, the selected ones on top of any they share a lane with, or what to do to get one
+//the widest part of a chip that is in view and not under another. FALSE when there is none
+static gboolean
+waytator_video_timeline_find_piece(const GArray           *pieces,
+                                   guint                   chip,
+                                   double                  left,
+                                   double                  right,
+                                   WaytatorVideoLanePiece *widest)
+{
+  double width = 0;
+
+  for (guint i = 0; i < pieces->len; i++) {
+    const WaytatorVideoLanePiece *piece = &g_array_index(pieces, WaytatorVideoLanePiece, i);
+    const double seen = MIN(piece->right, right) - MAX(piece->left, left);
+
+    if (piece->chip == chip && !piece->lent && seen > width) {
+      width = seen;
+      *widest = *piece;
+    }
+  }
+  return width > 0;
+}
+
+//the chips of a lane, what is lent to one that others cover as a chip of that size over them. the rings come last, as
+//one that is selected can be under others
+static void
+waytator_video_timeline_draw_lane(WaytatorVideoTimeline         *self,
+                                  GtkSnapshot                   *snapshot,
+                                  const WaytatorTimelinePalette *palette,
+                                  PangoLayout                   *layout,
+                                  guint                          lane,
+                                  double                         left,
+                                  double                         right)
+{
+  g_autoptr(GArray) pieces = waytator_video_timeline_lane_pieces(self, lane);
+  graphene_rect_t bounds;
+
+  for (guint i = 0; i < self->lanes->n_chips; i++) {
+    WaytatorVideoLanePiece piece;
+
+    if (self->lanes->chips[i].lane != lane || !waytator_video_timeline_find_piece(pieces, i, left, right, &piece))
+      continue;
+    waytator_video_timeline_chip_bounds(self, &self->lanes->chips[i], &bounds);
+    waytator_video_timeline_draw_chip(self, snapshot, palette, layout, &self->lanes->chips[i], bounds, &piece, left, right);
+  }
+  for (int rings = 0; rings < 2; rings++) {
+    for (guint i = 0; i < pieces->len; i++) {
+      const WaytatorVideoLanePiece *piece = &g_array_index(pieces, WaytatorVideoLanePiece, i);
+      const WaytatorVideoChip *chip = &self->lanes->chips[piece->chip];
+
+      waytator_video_timeline_chip_bounds(self, chip, &bounds);
+      if (piece->lent) {
+        bounds.origin.x = piece->left;
+        bounds.size.width = piece->right - piece->left;
+      }
+      if (rings && waytator_video_timeline_chip_selected(self, chip))
+        waytator_video_timeline_draw_chip_ring(snapshot, palette, bounds, left, right);
+      else if (!rings && piece->lent)
+        waytator_video_timeline_draw_chip(self, snapshot, palette, layout, chip, bounds, piece, left, right);
+    }
+  }
+}
+
+//the objects rail: its chips, those on their way over all others, or what to do to get one
 static void
 waytator_video_timeline_draw_chips(WaytatorVideoTimeline         *self,
                                    GtkSnapshot                   *snapshot,
@@ -1848,13 +1988,18 @@ waytator_video_timeline_draw_chips(WaytatorVideoTimeline         *self,
   layout = waytator_video_timeline_text_layout(self, height >= 16 ? 0.75 : 0.65, FALSE);
   pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
   pango_layout_set_single_paragraph_mode(layout, TRUE);
-  for (int selected = 0; selected < 2; selected++) {
-    for (guint i = 0; i < self->lanes->n_chips; i++) {
-      const WaytatorVideoChip *chip = &self->lanes->chips[i];
+  for (guint lane = 0; lane < self->lanes->n_lanes; lane++)
+    waytator_video_timeline_draw_lane(self, snapshot, palette, layout, lane, left, right);
+  for (guint i = 0; i < self->lanes->n_chips; i++) {
+    const WaytatorVideoChip *chip = &self->lanes->chips[i];
+    const WaytatorVideoLanePiece whole = { i, left, right, FALSE };
+    graphene_rect_t bounds;
 
-      if (waytator_video_timeline_chip_selected(self, chip) == selected)
-        waytator_video_timeline_draw_chip(self, snapshot, palette, layout, chip, left, right);
-    }
+    if (!waytator_video_timeline_chip_carried(self, chip))
+      continue;
+    waytator_video_timeline_chip_bounds(self, chip, &bounds);
+    waytator_video_timeline_draw_chip(self, snapshot, palette, layout, chip, bounds, &whole, left, right);
+    waytator_video_timeline_draw_chip_ring(snapshot, palette, bounds, left, right);
   }
   gtk_snapshot_pop(snapshot);
 }
@@ -2399,13 +2544,24 @@ waytator_video_timeline_draw_chip_hover(WaytatorVideoTimeline         *self,
   const WaytatorVideoChip *chip = waytator_video_lanes_find(self->lanes, self->hover.object);
   const GdkRGBA light = waytator_video_timeline_alpha(&palette->foreground, 0.12f);
   const GdkRGBA color = waytator_video_timeline_alpha(&palette->foreground, 0.95f);
+  g_autoptr(GArray) pieces = NULL;
   graphene_rect_t bounds;
 
   if (chip == NULL)
     return;
 
   waytator_video_timeline_chip_bounds(self, chip, &bounds);
-  waytator_video_timeline_append_rounded(snapshot, &bounds, waytator_video_timeline_chip_radius(&bounds), &light);
+  pieces = waytator_video_timeline_lane_pieces(self, chip->lane);
+  for (guint i = 0; i < pieces->len; i++) {
+    const WaytatorVideoLanePiece *piece = &g_array_index(pieces, WaytatorVideoLanePiece, i);
+
+    if (&self->lanes->chips[piece->chip] != chip)
+      continue;
+    gtk_snapshot_push_clip(snapshot,
+                           &GRAPHENE_RECT_INIT(piece->left, bounds.origin.y, piece->right - piece->left, bounds.size.height));
+    waytator_video_timeline_append_rounded(snapshot, &bounds, waytator_video_timeline_chip_radius(&bounds), &light);
+    gtk_snapshot_pop(snapshot);
+  }
   if (self->hover.kind == WAYTATOR_TIMELINE_HIT_CHIP_END)
     waytator_video_timeline_draw_handle(snapshot,
                                         &bounds,
@@ -2645,18 +2801,32 @@ waytator_video_timeline_editable(WaytatorVideoTimeline *self)
   return self->edit != NULL && !waytator_video_edit_is_locked(self->edit);
 }
 
-//a selected chip comes first, with handles that reach outside it, then what is drawn under the pointer, then the nearest
-//chip that is too narrow to aim at. a tiny one right beside a selected one is still picked by its other side
+//what is seen under the pointer comes first, then the nearest chip that is too narrow to aim at. the handles of a selected
+//one reach outside it, over the others beside it, but not over the middle half of what is seen of those, so there is
+//always a place left to press each by
 static void
-waytator_video_timeline_hit_chip(WaytatorVideoTimeline *self,
+waytator_video_timeline_hit_lane(WaytatorVideoTimeline *self,
+                                 guint                  lane,
                                  double                 x,
-                                 double                 y,
                                  gboolean               touch,
                                  WaytatorTimelineHit   *hit)
 {
   const gboolean editable = waytator_video_timeline_editable(self);
   const double zone = touch ? WAYTATOR_TIMELINE_EDGE_ZONE * 1.5 : WAYTATOR_TIMELINE_EDGE_ZONE;
+  g_autoptr(GArray) pieces = waytator_video_timeline_lane_pieces(self, lane);
+  const WaytatorVideoLanePiece *seen = NULL;
+  gboolean seen_selected;
+  gboolean seen_middle;
   double best = G_MAXDOUBLE;
+
+  for (guint i = 0; seen == NULL && i < pieces->len; i++) {
+    const WaytatorVideoLanePiece *piece = &g_array_index(pieces, WaytatorVideoLanePiece, i);
+
+    if (x >= piece->left && x < piece->right)
+      seen = piece;
+  }
+  seen_selected = seen != NULL && waytator_video_timeline_chip_selected(self, &self->lanes->chips[seen->chip]);
+  seen_middle = seen != NULL && fabs(x - (seen->left + seen->right) / 2) <= (seen->right - seen->left) / 4;
 
   //from the top one down, so of two that are as good it is the one that can be seen
   for (guint i = self->lanes->n_chips; i-- > 0;) {
@@ -2671,11 +2841,10 @@ waytator_video_timeline_hit_chip(WaytatorVideoTimeline *self,
     double score;
     gboolean at_end;
 
-    waytator_video_timeline_chip_bounds(self, chip, &bounds);
-    //half the gap between two lanes belongs to each
-    if (y < bounds.origin.y - 1 || y >= bounds.origin.y + bounds.size.height + 1)
+    if (chip->lane != lane)
       continue;
 
+    waytator_video_timeline_chip_bounds(self, chip, &bounds);
     left = bounds.origin.x;
     right = left + bounds.size.width;
     middle = (left + right) / 2;
@@ -2686,8 +2855,11 @@ waytator_video_timeline_hit_chip(WaytatorVideoTimeline *self,
       continue;
 
     at_end = editable && fabs(x - middle) > reach - inside;
-    if (x >= left && x < right)
-      score = selected ? 0 : 2;
+    if (seen != NULL && seen->chip == i)
+      score = seen_selected || seen_middle ? 0 : 2;
+    else if (x >= left && x < right)
+      //under another one there
+      continue;
     else
       score = at_end && selected ? 1 : 3 + MAX(left - x, x - right);
     if (score >= best)
@@ -2697,6 +2869,26 @@ waytator_video_timeline_hit_chip(WaytatorVideoTimeline *self,
     hit->kind = at_end ? WAYTATOR_TIMELINE_HIT_CHIP_END : WAYTATOR_TIMELINE_HIT_CHIP;
     hit->object = chip->ids[0];
     hit->at_start = at_end && x < middle;
+  }
+}
+
+static void
+waytator_video_timeline_hit_chip(WaytatorVideoTimeline *self,
+                                 double                 x,
+                                 double                 y,
+                                 gboolean               touch,
+                                 WaytatorTimelineHit   *hit)
+{
+  const graphene_rect_t *rail = &self->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS];
+
+  for (guint lane = 0; lane < self->lanes->n_lanes; lane++) {
+    double top;
+    double height;
+
+    //half the gap between two lanes belongs to each
+    waytator_video_lanes_get_row(self->lanes->n_lanes, lane, rail->size.height, &top, &height);
+    if (y >= rail->origin.y + top - 1 && y < rail->origin.y + top + height + 1)
+      waytator_video_timeline_hit_lane(self, lane, x, touch, hit);
   }
 }
 
@@ -2727,8 +2919,7 @@ waytator_video_timeline_hit(WaytatorVideoTimeline *self,
   for (int i = 0; i < WAYTATOR_TIMELINE_N_RAILS; i++) {
     const graphene_rect_t *row = &self->rails[i];
 
-    if (row->size.height > 0
-        && y >= row->origin.y - WAYTATOR_TIMELINE_RAIL_GAP / 2.0
+    if (y >= row->origin.y - WAYTATOR_TIMELINE_RAIL_GAP / 2.0
         && y < row->origin.y + row->size.height + WAYTATOR_TIMELINE_RAIL_GAP / 2.0)
       hit->rail = i;
   }

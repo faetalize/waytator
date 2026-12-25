@@ -97,6 +97,21 @@ waytator_video_lanes_compare(gconstpointer a,
   return first->ids[0] < second->ids[0] ? -1 : first->ids[0] > second->ids[0];
 }
 
+//a longer chip goes under a shorter one, which it would cover whole
+static gint
+waytator_video_lanes_compare_lengths(gconstpointer a,
+                                     gconstpointer b)
+{
+  const WaytatorVideoChip *first = a;
+  const WaytatorVideoChip *second = b;
+  const gint64 first_length = first->end - first->start;
+  const gint64 second_length = second->end - second->start;
+
+  if (first_length != second_length)
+    return first_length > second_length ? -1 : 1;
+  return waytator_video_lanes_compare(a, b);
+}
+
 //the first lane with nothing on it for as long as the chip lasts, or the last one there can be
 static guint
 waytator_video_lanes_find_lane(const GArray            *chips,
@@ -158,6 +173,7 @@ waytator_video_lanes_new(const GArray             *objects,
     g_array_append_vals(chips, chip, 1);
   }
 
+  g_array_sort(chips, waytator_video_lanes_compare_lengths);
   lanes->n_chips = chips->len;
   lanes->chips = (WaytatorVideoChip *) g_array_free(g_steal_pointer(&chips), FALSE);
   return lanes;
@@ -208,6 +224,83 @@ waytator_video_lanes_get_row(guint   n_lanes,
 
   *y = top;
   *height = MAX(bottom - top, 1.0);
+}
+
+//puts a chip under the pieces there are, on what they leave free
+static void
+waytator_video_lanes_slide_under(GArray                       *pieces,
+                                 const WaytatorVideoLanePiece *chip,
+                                 guint                         index)
+{
+  double left = chip->left;
+
+  for (guint i = 0; i <= pieces->len && left < chip->right; i++) {
+    const WaytatorVideoLanePiece *next = i < pieces->len ? &g_array_index(pieces, WaytatorVideoLanePiece, i) : NULL;
+    const double right = next != NULL ? MIN(next->left, chip->right) : chip->right;
+    const double after = next != NULL ? next->right : chip->right;
+
+    if (right > left) {
+      const WaytatorVideoLanePiece piece = { index, left, right, FALSE };
+
+      g_array_insert_val(pieces, i, piece);
+      i++;
+    }
+    left = MAX(left, after);
+  }
+}
+
+//lends a chip the end of the longest stretch it lies under, unless it shows enough of itself. the end, as a chip has its
+//icon at its start
+static void
+waytator_video_lanes_lend(GArray                       *pieces,
+                          const WaytatorVideoLanePiece *chip,
+                          guint                         index,
+                          double                        least)
+{
+  double own = 0;
+  double longest = 0;
+  guint lender = 0;
+  WaytatorVideoLanePiece lent = { .chip = index, .lent = TRUE };
+  WaytatorVideoLanePiece rest;
+
+  for (guint i = 0; i < pieces->len; i++) {
+    const WaytatorVideoLanePiece *piece = &g_array_index(pieces, WaytatorVideoLanePiece, i);
+    const double length = MIN(piece->right, chip->right) - MAX(piece->left, chip->left);
+
+    if (piece->chip == index) {
+      own = MAX(own, length);
+    } else if (length > longest) {
+      longest = length;
+      lender = i;
+    }
+  }
+  if (own >= MIN(least, chip->right - chip->left) || own >= longest / 2)
+    return;
+
+  rest = g_array_index(pieces, WaytatorVideoLanePiece, lender);
+  lent.right = MIN(rest.right, chip->right);
+  lent.left = lent.right - MIN(least, longest / 2);
+  g_array_index(pieces, WaytatorVideoLanePiece, lender).right = lent.left;
+  g_array_insert_val(pieces, lender + 1, lent);
+  if (rest.right > lent.right) {
+    rest.left = lent.right;
+    g_array_insert_val(pieces, lender + 2, rest);
+  }
+}
+
+GArray *
+waytator_video_lanes_get_pieces(const WaytatorVideoLanePiece *chips,
+                                guint                         n_chips,
+                                double                        least)
+{
+  GArray *pieces = g_array_new(FALSE, FALSE, sizeof(WaytatorVideoLanePiece));
+
+  for (guint i = n_chips; i-- > 0;)
+    waytator_video_lanes_slide_under(pieces, &chips[i], i);
+  //the shortest first, it has the least to choose from
+  for (guint i = n_chips; i-- > 0;)
+    waytator_video_lanes_lend(pieces, &chips[i], i, least);
+  return pieces;
 }
 
 gint64

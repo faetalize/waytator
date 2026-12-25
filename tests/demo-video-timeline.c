@@ -898,6 +898,196 @@ demo_chip_tells(Demo       *demo,
   return g_strcmp0(told, expected) == 0;
 }
 
+//the timeline as it is drawn, in pixels of its own coordinates
+static guchar *
+demo_picture(Demo *demo,
+             int  *stride)
+{
+  GtkWidget *widget = GTK_WIDGET(demo->timeline);
+  const int width = gtk_widget_get_width(widget);
+  const int height = gtk_widget_get_height(widget);
+  GtkSnapshot *snapshot = gtk_snapshot_new();
+  g_autoptr(GskRenderNode) node = NULL;
+  g_autoptr(GskRenderer) renderer = gsk_cairo_renderer_new();
+  g_autoptr(GdkTexture) texture = NULL;
+  guchar *pixels = g_malloc_n(height, width * 4);
+
+  gtk_snapshot_append_color(snapshot, &(GdkRGBA) { 0.13f, 0.13f, 0.15f, 1 }, &GRAPHENE_RECT_INIT(0, 0, width, height));
+  waytator_video_timeline_snapshot(widget, snapshot);
+  node = gtk_snapshot_free_to_node(snapshot);
+  gsk_renderer_realize_for_display(renderer, gtk_widget_get_display(widget), NULL);
+  texture = gsk_renderer_render_texture(renderer, node, &GRAPHENE_RECT_INIT(0, 0, width, height));
+  gdk_texture_download(texture, pixels, width * 4);
+  gsk_renderer_unrealize(renderer);
+  *stride = width * 4;
+  return pixels;
+}
+
+//how much more red than green there is at a point, from -1 to 1
+static double
+demo_redness(const guchar *pixels,
+             int           stride,
+             double        x,
+             double        y)
+{
+  const guint32 pixel = *(const guint32 *) (pixels + (int) y * stride + (int) x * 4);
+
+  return ((int) (pixel >> 16 & 0xff) - (int) (pixel >> 8 & 0xff)) / 255.0;
+}
+
+//whether there is anything in the accent color at a point
+static gboolean
+demo_is_accent(Demo         *demo,
+               const guchar *pixels,
+               int           stride,
+               double        x,
+               double        y)
+{
+  const guint32 pixel = *(const guint32 *) (pixels + (int) y * stride + (int) x * 4);
+  GdkRGBA accent;
+
+  gtk_widget_get_color(demo->timeline->accent, &accent);
+  return fabs((pixel >> 16 & 0xff) / 255.0 - accent.red) < 0.1
+      && fabs((pixel >> 8 & 0xff) / 255.0 - accent.green) < 0.1
+      && fabs((pixel & 0xff) / 255.0 - accent.blue) < 0.1;
+}
+
+//whether a press somewhere on the rail gets to each chip, whatever is selected
+static gboolean
+demo_reaches_all(Demo *demo)
+{
+  WaytatorVideoTimeline *timeline = demo->timeline;
+  const double width = gtk_widget_get_width(GTK_WIDGET(timeline));
+  g_autoptr(GHashTable) reached = g_hash_table_new(NULL, NULL);
+
+  for (guint lane = 0; lane < timeline->lanes->n_lanes; lane++) {
+    const double y = demo_lane_y(demo, lane);
+
+    for (double x = timeline->gutter; x < width; x += 0.25) {
+      WaytatorTimelineHit hit;
+
+      waytator_video_timeline_hit(timeline, x, y, FALSE, &hit);
+      if (hit.object != 0)
+        g_hash_table_add(reached, GUINT_TO_POINTER(hit.object));
+    }
+  }
+
+  return g_hash_table_size(reached) == timeline->lanes->n_chips;
+}
+
+//more at the same time than there are lanes
+static void
+demo_check_shared_lane(Demo *demo)
+{
+  WaytatorVideoTimeline *timeline = demo->timeline;
+  WaytatorVideoEdit *edit = demo->edit;
+  g_autoptr(GRand) random = g_rand_new_with_seed(7);
+  g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(guint));
+  guint n_missed = 0;
+  guint n_shared = 0;
+  guint brief;
+  guint lasting;
+
+  waytator_video_timeline_zoom_fit(timeline);
+  waytator_video_timeline_set_playhead(timeline, 0);
+
+  //a short one that begins before a long one on the same lane
+  for (guint i = 0; i < WAYTATOR_VIDEO_MAX_LANES - 1; i++)
+    demo_add_object(edit, WAYTATOR_TOOL_ARROW, 10, 90, 0x000000ff, NULL);
+  brief = demo_add_object(edit, WAYTATOR_TOOL_LINE, 30, 45, 0xff0000ff, NULL);
+  lasting = demo_add_object(edit, WAYTATOR_TOOL_LINE, 35, 80, 0x00ff00ff, NULL);
+  demo_rail_height(demo);
+  for (int selected = 0; selected < 2; selected++) {
+    const double y = demo_lane_y(demo, WAYTATOR_VIDEO_MAX_LANES - 1);
+    g_autofree guchar *pixels = NULL;
+    WaytatorTimelineHit on_brief;
+    WaytatorTimelineHit on_lasting;
+    int stride;
+
+    waytator_video_timeline_set_selected_objects(timeline, &lasting, selected);
+    pixels = demo_picture(demo, &stride);
+    demo_expect(demo, demo_redness(pixels, stride, demo_x(demo, 40), y) > 0.05
+                      && demo_redness(pixels, stride, demo_x(demo, 60), y) < -0.05,
+                selected ? "with the long one selected too" : "the shorter of two chips on a lane is drawn on top");
+    waytator_video_timeline_hit(timeline, demo_x(demo, 40), y, FALSE, &on_brief);
+    waytator_video_timeline_hit(timeline, demo_x(demo, 60), y, FALSE, &on_lasting);
+    demo_expect(demo, on_brief.object == brief && on_lasting.object == lasting, "and a press gets the one that is seen");
+    demo_expect(demo, demo_is_accent(demo, pixels, stride, demo_x(demo, 40), demo_chip(demo, lasting).origin.y) == selected,
+                selected ? "the ring of what is selected goes all around it, over the other" : "which has no ring yet");
+  }
+
+  //on its way over the other one it is on top, and under it again once it is put back
+  for (int held = 1; held >= 0; held--) {
+    const double y = demo_lane_y(demo, WAYTATOR_VIDEO_MAX_LANES - 1);
+    g_autofree guchar *pixels = NULL;
+    g_autoptr(GArray) pieces = NULL;
+    int stride;
+
+    if (held)
+      demo_drag(demo, demo_x(demo, 60), y, demo_x(demo, 58), 0, FALSE);
+    else
+      waytator_video_timeline_escape(timeline);
+    pixels = demo_picture(demo, &stride);
+    demo_expect(demo, demo_redness(pixels, stride, demo_x(demo, 40), y) * (held ? -1 : 1) > 0.05,
+                held ? "a chip that is dragged is over the others" : "and under them again when it is put back");
+    pieces = waytator_video_timeline_lane_pieces(timeline, WAYTATOR_VIDEO_MAX_LANES - 1);
+    demo_expect(demo, pieces->len == (held ? 1 : 2), held ? "without the others making way for it" : "each where it shows");
+  }
+  while (waytator_video_state_get_objects(timeline->state)->len > 0)
+    waytator_video_edit_undo(edit);
+
+  //one just like it, which it would be hidden under
+  for (guint i = 0; i < WAYTATOR_VIDEO_MAX_LANES - 1; i++)
+    demo_add_object(edit, WAYTATOR_TOOL_ARROW, 10, 90, 0x000000ff, NULL);
+  brief = demo_add_object(edit, WAYTATOR_TOOL_LINE, 30, 60, 0xff0000ff, NULL);
+  lasting = demo_add_object(edit, WAYTATOR_TOOL_LINE, 30, 60, 0x00ff00ff, NULL);
+  {
+    const graphene_rect_t chip = demo_chip(demo, brief);
+    const double y = demo_lane_y(demo, WAYTATOR_VIDEO_MAX_LANES - 1);
+    const double x = chip.origin.x + chip.size.width - WAYTATOR_TIMELINE_CHIP_LENT / 2.0;
+    g_autofree guchar *pixels = NULL;
+    WaytatorTimelineHit hit;
+    int stride;
+
+    pixels = demo_picture(demo, &stride);
+    waytator_video_timeline_hit(timeline, x, y, FALSE, &hit);
+    demo_expect(demo, demo_redness(pixels, stride, x, y) > 0.05 && hit.object == brief
+                      && demo_redness(pixels, stride, x - 40, y) < -0.05,
+                "a chip that is hidden under another shows and is pressed at the end of that one");
+  }
+  while (waytator_video_state_get_objects(timeline->state)->len > 0)
+    waytator_video_edit_undo(edit);
+
+  for (int layout = 0; layout < 400; layout++) {
+    const int n = g_rand_int_range(random, 1, 20);
+    double start = 0;
+    double length = 3;
+
+    g_array_set_size(ids, 0);
+    for (int i = 0; i < n; i++) {
+      guint id;
+
+      //a third of them for just as long as the one before
+      if (g_rand_int_range(random, 0, 3) > 0) {
+        static const double lengths[] = { 0.1, 1, 3, 3, 3, 12, 40, 100 };
+
+        start = g_rand_double_range(random, 0, layout % 2 == 0 ? 99 : 20);
+        length = lengths[g_rand_int_range(random, 0, G_N_ELEMENTS(lengths))];
+      }
+      id = demo_add_object(edit, WAYTATOR_TOOL_ARROW, start, MIN(start + length, 102), 0xe01b24ff, NULL);
+      if (g_rand_boolean(random) && layout % 3 > 0)
+        g_array_append_val(ids, id);
+    }
+    waytator_video_timeline_set_selected_objects(timeline, (const guint *) ids->data, ids->len);
+    n_shared += timeline->lanes->n_lanes == WAYTATOR_VIDEO_MAX_LANES;
+    n_missed += !demo_reaches_all(demo);
+    while (waytator_video_state_get_objects(timeline->state)->len > 0)
+      waytator_video_edit_undo(edit);
+  }
+  g_print("     %u of 400 layouts share a lane, %u have a chip nothing gets to\n", n_shared, n_missed);
+  demo_expect(demo, n_shared > 100 && n_missed == 0, "whatever is on the rail, every chip has a place to press it");
+}
+
 static void
 demo_check_objects(Demo *demo)
 {
@@ -1336,6 +1526,23 @@ demo_check_objects(Demo *demo)
   waytator_video_edit_undo(edit);
   demo_expect(demo, demo_is_at(demo, arrow, 10, 13) && demo_is_at(demo, word[2], 70, 76), "in one step");
 
+  //two side by side, both with handles that would reach over the other
+  {
+    const guint left = demo_add_object(edit, WAYTATOR_TOOL_LINE, 40, 50, 0x3584e4ff, NULL);
+    const guint right = demo_add_object(edit, WAYTATOR_TOOL_LINE, 50, 58, 0xff7800ff, NULL);
+    WaytatorTimelineHit hit;
+
+    waytator_video_timeline_set_selected_objects(timeline, (guint[]) { left, right }, 2);
+    waytator_video_timeline_hit(timeline, demo_x(demo, 50) + 3, demo_lane_y(demo, 0), FALSE, &hit);
+    demo_expect(demo, hit.kind == WAYTATOR_TIMELINE_HIT_CHIP_END && hit.object == right && hit.at_start,
+                "of two selected ones each is held by its own side of the edge between them");
+    waytator_video_timeline_set_selected_objects(timeline, &left, 1);
+    waytator_video_timeline_hit(timeline, demo_x(demo, 50) + 3, demo_lane_y(demo, 0), FALSE, &hit);
+    demo_expect(demo, hit.kind == WAYTATOR_TIMELINE_HIT_CHIP_END && hit.object == left && !hit.at_start,
+                "and by both sides when only one is selected");
+    waytator_video_edit_remove_objects(edit, (guint[]) { left, right }, 2);
+  }
+
   //a chip of a few pixels
   {
     const guint small = demo_add_object(edit, WAYTATOR_TOOL_LINE, 49.5, 49.6, 0x3584e4ff, NULL);
@@ -1566,6 +1773,7 @@ demo_start(gpointer data)
       return G_SOURCE_CONTINUE;
     demo_check(demo);
     demo_check_objects(demo);
+    demo_check_shared_lane(demo);
     g_print("%s\n", demo->failures == 0 ? "all good" : "some checks failed");
     demo_quit(demo);
     return G_SOURCE_REMOVE;
