@@ -141,8 +141,20 @@ waytator_window_video_opened(GObject      *source_object,
     return;
   }
 
-  if (!self->disposed)
-    waytator_window_sync_state(self);
+  if (self->disposed)
+    return;
+
+  waytator_window_sync_state(self);
+  if (self->copy_once_open)
+    waytator_window_video_save(self, WAYTATOR_VIDEO_COPY);
+}
+
+void
+waytator_window_copy_video_once_open(WaytatorWindow *self)
+{
+  g_return_if_fail(WAYTATOR_IS_WINDOW(self));
+
+  self->copy_once_open = waytator_window_is_video(self);
 }
 
 //starts opening the video and shows it loading, a video that can't be opened says so in the window
@@ -150,6 +162,7 @@ gboolean
 waytator_window_open_video(WaytatorWindow *self,
                            GFile          *file)
 {
+  self->copy_once_open = FALSE;
   waytator_video_editor_open_async(WAYTATOR_VIDEO_EDITOR(self->video_editor),
                                    file,
                                    NULL,
@@ -165,6 +178,7 @@ waytator_window_open_video_stream(WaytatorWindow *self,
                                   GBytes         *head,
                                   const char     *display_name)
 {
+  self->copy_once_open = FALSE;
   waytator_video_editor_open_stream_async(WAYTATOR_VIDEO_EDITOR(self->video_editor),
                                           stream,
                                           head,

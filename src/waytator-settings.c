@@ -32,6 +32,12 @@ waytator_settings_screenshot_autosaves(const WaytatorSettings *settings)
   return settings->screenshot_autosave && *settings->screenshot_save_dir != '\0';
 }
 
+gboolean
+waytator_settings_recording_shows_shortcuts(const WaytatorSettings *settings)
+{
+  return settings->recording_show_shortcuts && settings->recording_shortcuts[0] != NULL;
+}
+
 char *
 waytator_settings_path(void)
 {

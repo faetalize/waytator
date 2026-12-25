@@ -30,6 +30,8 @@ void waytator_window_open_capture(WaytatorWindow *self,
                                   GdkTexture     *texture,
                                   const char     *display_name,
                                   gboolean        to_folder);
+//for the video that is on its way in this window: it is copied as soon as it is there, the way Copy does it but staying open
+void waytator_window_copy_video_once_open(WaytatorWindow *self);
 gboolean waytator_window_is_empty(WaytatorWindow *self);
 WaytatorWindow *waytator_window_for_new_image(GtkApplication *app);
 //takes early, which may be NULL, and lets it go if the capture has to wait for something after all

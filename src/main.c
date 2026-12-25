@@ -397,13 +397,15 @@ app_edit_screenshot(GdkTexture *texture,
 //what the end of a recording leads to: Edit on its notification, or right away without --notify
 static void
 app_edit_recording(GFile   *file,
+                   gboolean copy,
                    gpointer user_data)
 {
   AppOverrides *overrides = user_data;
   WaytatorWindow *window;
   g_autoptr(GError) error = NULL;
 
-  //once a newer version has taken over, it opens the recording, without the overrides
+  //once a newer version has taken over, it opens the recording, without the overrides. one that has yet to be copied opens as
+  //soon as it is saved, and nothing takes over before that
   if (waytator_instance_open_in_newer(file))
     return;
 
@@ -415,6 +417,8 @@ app_edit_recording(GFile   *file,
     return;
   }
 
+  if (copy)
+    waytator_window_copy_video_once_open(window);
   gtk_window_present(GTK_WINDOW(window));
 }
 

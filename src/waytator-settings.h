@@ -53,6 +53,8 @@ typedef struct {
 
 //whether a capture is written to the screenshot folder as soon as it is taken
 gboolean waytator_settings_screenshot_autosaves(const WaytatorSettings *settings);
+//whether a recording has the shortcuts on it that are pressed meanwhile, which takes a list of them
+gboolean waytator_settings_recording_shows_shortcuts(const WaytatorSettings *settings);
 char *waytator_settings_path(void);
 void waytator_settings_init(WaytatorSettings *settings);
 void waytator_settings_clear(WaytatorSettings *settings);

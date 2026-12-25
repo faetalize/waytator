@@ -629,6 +629,33 @@ test_shortcut_listener = executable(
 )
 test('shortcut-listener', test_shortcut_listener, depends: shortcut_test_helper)
 
+#a recording with those shortcuts on it, from the prompt to the clipboard, and the preferences and the overlay's button for it.
+#the whole app on a Broadway display of the test's own, with stand-ins for the recorder, the helper, pkexec and wl-copy
+test_recording_shortcuts = executable(
+  'test-recording-shortcuts',
+  'test-recording-shortcuts.c',
+  'window-test.c',
+  include_directories: waytator_include,
+  c_args: [waytator_c_args, '-DTEST_SHORTCUT_HELPER="@0@"'.format(shortcut_test_helper.full_path())],
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+  link_args: [
+    '-Wl,--wrap=g_subprocess_launcher_spawnv',
+    '-Wl,--wrap=gdk_display_map_keycode',
+    '-Wl,--wrap=gdk_display_map_keyval',
+    '-Wl,--wrap=waytator_recorder_begin',
+    '-Wl,--wrap=waytator_recorder_free',
+    '-Wl,--wrap=waytator_recorder_get_start_time',
+    '-Wl,--wrap=waytator_recorder_open_async',
+    '-Wl,--wrap=waytator_recorder_open_finish',
+    '-Wl,--wrap=waytator_recorder_set_ended_func',
+    '-Wl,--wrap=waytator_recorder_set_keys',
+    '-Wl,--wrap=waytator_recorder_stop_async',
+    '-Wl,--wrap=waytator_recorder_stop_finish',
+  ],
+)
+test('recording-shortcuts', test_recording_shortcuts, depends: shortcut_test_helper, timeout: 180)
+
 #the shortcuts of a recording as text and back, and whatever else a file can say in their place
 test_recorded_keys = executable(
   'test-recorded-keys',

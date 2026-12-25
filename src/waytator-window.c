@@ -2320,6 +2320,7 @@ waytator_window_new_recordings_page(WaytatorWindow *self)
   adw_preferences_group_add(after_group, GTK_WIDGET(editor_row));
   adw_preferences_page_add(page, file_group);
   adw_preferences_page_add(page, while_group);
+  adw_preferences_page_add(page, waytator_window_new_recorded_shortcuts_group(self));
   adw_preferences_page_add(page, after_group);
   return page;
 }
@@ -5709,6 +5710,7 @@ waytator_window_capture_action(GtkWidget  *widget,
 //the finished recording opens in a window of its own, the one that asked for it may be busy with something else
 static void
 waytator_window_recording_edit(GFile   *file,
+                               gboolean copy,
                                gpointer user_data)
 {
   WaytatorWindow *window = waytator_window_for_new_image(GTK_APPLICATION(user_data));
@@ -5722,6 +5724,8 @@ waytator_window_recording_edit(GFile   *file,
     return;
   }
 
+  if (copy)
+    waytator_window_copy_video_once_open(window);
   gtk_window_present(GTK_WINDOW(window));
 }
 
@@ -5747,12 +5751,14 @@ waytator_window_recording_toast_edit(AdwToast       *toast,
                                      WaytatorWindow *self)
 {
   waytator_window_recording_edit(g_object_get_data(G_OBJECT(toast), "file"),
+                                 FALSE,
                                  gtk_window_get_application(GTK_WINDOW(self)));
 }
 
 //with the editor switched off the window that asked says where it went, and once it is closed nothing does
 static void
 waytator_window_recording_done(GFile   *file,
+                               gboolean copy,
                                gpointer user_data)
 {
   WaytatorWindowRecording *recording = user_data;
@@ -5760,7 +5766,7 @@ waytator_window_recording_done(GFile   *file,
   AdwToast *toast;
 
   if (recording->open_editor) {
-    waytator_window_recording_edit(file, recording->app);
+    waytator_window_recording_edit(file, copy, recording->app);
     return;
   }
 

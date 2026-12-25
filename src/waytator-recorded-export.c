@@ -1,0 +1,104 @@
+#include "waytator-recorded-export.h"
+
+#include "waytator-recorded-objects.h"
+#include "waytator-recorder.h"
+#include "waytator-video-edit.h"
+#include "waytator-video-export.h"
+#include "waytator-video-source.h"
+
+static void
+waytator_recorded_export_exported(GObject      *source_object,
+                                  GAsyncResult *result,
+                                  gpointer      user_data)
+{
+  g_autoptr(GTask) task = user_data;
+  g_autoptr(GError) error = NULL;
+
+  (void) source_object;
+
+  if (waytator_video_export_finish(result, &error))
+    g_task_return_boolean(task, TRUE);
+  else
+    g_task_return_error(task, g_steal_pointer(&error));
+}
+
+static void
+waytator_recorded_export_opened(GObject      *source_object,
+                                GAsyncResult *result,
+                                gpointer      user_data)
+{
+  g_autoptr(GTask) task = user_data;
+  GCancellable *cancellable = g_task_get_cancellable(task);
+  g_autoptr(GError) error = NULL;
+  g_autoptr(WaytatorVideoSource) source = waytator_video_source_open_finish(result, &error);
+  g_autoptr(GArray) objects = NULL;
+  g_autoptr(WaytatorVideoEdit) edit = NULL;
+  g_autoptr(WaytatorVideoState) state = NULL;
+  GFile *file = g_task_get_task_data(task);
+  //what a recording is made with, see waytator-record-writer.c. the name only shows in errors
+  WaytatorVideoProfile profile = {
+    .id = (char *) "recording",
+    .name = (char *) "Recording",
+    .codec = WAYTATOR_VIDEO_CODEC_H264,
+    .encoder = WAYTATOR_VIDEO_ENCODER_AUTO,
+    .quality = WAYTATOR_RECORDER_QUALITY,
+    .sound = WAYTATOR_VIDEO_SOUND_AAC,
+    .sound_bitrate = 192,
+  };
+
+  (void) source_object;
+
+  if (source == NULL) {
+    g_task_return_error(task, g_steal_pointer(&error));
+    return;
+  }
+
+  objects = waytator_recorded_objects_new(waytator_video_source_get_recorded_keys(source),
+                                          waytator_video_source_get_frames(source),
+                                          waytator_video_source_get_width(source),
+                                          waytator_video_source_get_height(source));
+  if (objects->len == 0) {
+    g_task_return_boolean(task, TRUE);
+    return;
+  }
+
+  edit = waytator_video_edit_new_with_objects(waytator_video_source_get_frames(source),
+                                              waytator_video_source_get_width(source),
+                                              waytator_video_source_get_height(source),
+                                              waytator_video_source_has_audio(source),
+                                              objects);
+  state = waytator_video_edit_get_state(edit);
+  waytator_video_export_async(source,
+                              state,
+                              &profile,
+                              file,
+                              NULL,
+                              cancellable,
+                              NULL,
+                              NULL,
+                              waytator_recorded_export_exported,
+                              g_steal_pointer(&task));
+}
+
+void
+waytator_recorded_export_async(GFile              *file,
+                               GCancellable       *cancellable,
+                               GAsyncReadyCallback callback,
+                               gpointer            user_data)
+{
+  GTask *task = g_task_new(NULL, cancellable, callback, user_data);
+  g_autofree char *path = g_file_get_path(file);
+
+  g_task_set_source_tag(task, waytator_recorded_export_async);
+  g_task_set_task_data(task, g_object_ref(file), g_object_unref);
+  waytator_video_source_open_async(path, cancellable, waytator_recorded_export_opened, task);
+}
+
+gboolean
+waytator_recorded_export_finish(GAsyncResult *result,
+                                GError      **error)
+{
+  g_return_val_if_fail(g_task_is_valid(result, NULL), FALSE);
+
+  return g_task_propagate_boolean(G_TASK(result), error);
+}

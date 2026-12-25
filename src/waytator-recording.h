@@ -17,8 +17,10 @@ typedef struct {
   gboolean notify;
 } WaytatorRecordingRequest;
 
-//opens the editor on a finished recording
+//opens the editor on a finished recording. with copy it goes on the clipboard from there once it is open: it has shortcuts
+//in it, which only the editor puts on the picture
 typedef void (*WaytatorRecordingEditFunc)(GFile   *file,
+                                          gboolean copy,
                                           gpointer user_data);
 
 //starts a recording as asked, or stops the one under way, so one key does both. a recording still waiting
