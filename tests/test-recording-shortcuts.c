@@ -15,10 +15,13 @@
 #include "waytator-config.h"
 #include "waytator-record-writer.h"
 #include "waytator-recorded-keys.h"
+#include "waytator-recorded-objects.h"
 #include "waytator-recorder.h"
 #include "waytator-recording.h"
+#include "waytator-stroke.h"
 #include "waytator-video-editor.h"
 #include "waytator-video-source.h"
+#include "waytator-video-view.h"
 #include "window-test.h"
 
 #define WIDTH 640
@@ -132,11 +135,13 @@ struct _WaytatorRecorder {
   GTask *stop_task;
 };
 
-//what the recorder did, and whether the folder can't be written to any more once the recording is in it
+//what the recorder did, whether the folder can't be written to any more once the recording is in it, and whether it is of a
+//screen where nothing moves
 static struct {
   guint opened;
   guint begun;
   gboolean lock_folder;
+  gboolean still;
 } recorder_did;
 
 void __wrap_waytator_recorder_open_async(const WaytatorRecorderOptions *options, GCancellable *cancellable,
@@ -219,7 +224,9 @@ __wrap_waytator_recorder_begin(WaytatorRecorder *recorder,
   recorder->writer = waytator_record_writer_new(&options, NULL, NULL, NULL, error);
   g_assert_nonnull(recorder->writer);
   add_picture(recorder);
-  recorder->picture_id = g_timeout_add(33, add_picture, recorder);
+  //a compositor only sends a picture when there is something new in it
+  if (!recorder_did.still)
+    recorder->picture_id = g_timeout_add(33, add_picture, recorder);
   recorder_did.begun++;
   return TRUE;
 }
@@ -327,11 +334,23 @@ write_settings(gboolean    show,
   g_autofree char *directory = g_path_get_dirname(path);
   g_autofree char *folder = in_folder("recordings");
   g_autofree char *text = g_strdup_printf("[preferences]\nrecording_show_shortcuts=%s\nrecording_shortcuts=%s\n"
-                                          "recording_open_editor=%s\nrecording_save_dir=%s\n",
+                                          "recording_open_editor=%s\nrecording_save_dir=%s\nrecording_rate=30\n",
                                           show ? "true" : "false", shortcuts, open_editor ? "true" : "false", folder);
 
   g_assert_cmpint(g_mkdir_with_parents(directory, 0700), ==, 0);
   g_assert_true(g_file_set_contents(path, text, -1, NULL));
+}
+
+static void
+write_copy_setting(gboolean copy)
+{
+  g_autofree char *path = waytator_settings_path();
+  g_autofree char *text = NULL;
+  g_autofree char *longer = NULL;
+
+  g_assert_true(g_file_get_contents(path, &text, NULL, NULL));
+  longer = g_strconcat(text, "recording_copy=", copy ? "true" : "false", "\n", NULL);
+  g_assert_true(g_file_set_contents(path, longer, -1, NULL));
 }
 
 static void
@@ -421,13 +440,26 @@ has_window_exported(void)
 }
 
 static void
+start_with(Fixture                  *fixture,
+           WaytatorRecordingEditFunc func,
+           guint                     delay,
+           gboolean                  notify)
+{
+  const WaytatorRecordingRequest request = {
+    .mode = WAYTATOR_CAPTURE_SCREEN,
+    .delay_seconds = delay,
+    .notify = notify,
+  };
+
+  waytator_recording_toggle(G_APPLICATION(test_app), &request, func, fixture, over);
+}
+
+static void
 start(Fixture                  *fixture,
       WaytatorRecordingEditFunc func,
       guint                     delay)
 {
-  const WaytatorRecordingRequest request = { .mode = WAYTATOR_CAPTURE_SCREEN, .delay_seconds = delay };
-
-  waytator_recording_toggle(G_APPLICATION(test_app), &request, func, fixture, over);
+  start_with(fixture, func, delay, FALSE);
 }
 
 //has the helper press its shortcut
@@ -522,6 +554,308 @@ assert_caps(const char *path,
     g_assert_cmpfloat(then.low, >, 0.02);
   else
     g_assert_cmpfloat(then.low, ==, 0.0);
+}
+
+//----- from the press to the picture, every way a recording can go
+
+#define SHORTCUT "Super+T: Open terminal"
+//as far as a press and what shows of it may be apart: a frame, and what the helper and this take to tell each other
+#define APART (80 * G_TIME_SPAN_MILLISECOND)
+
+//the box the caps of a shortcut have on a picture of this size
+static graphene_rect_t
+get_caps_box(const char                *text,
+             const WaytatorVideoFrames *frames)
+{
+  g_autoptr(GArray) keys = waytator_recorded_keys_new();
+  g_autoptr(GArray) objects = NULL;
+  double left;
+  double top;
+  double right;
+  double bottom;
+
+  waytator_recorded_keys_add(keys, 0, text);
+  objects = waytator_recorded_objects_new(keys, frames, WIDTH, HEIGHT);
+  g_assert_cmpuint(objects->len, ==, 1);
+  g_assert_true(waytator_stroke_get_bounds(waytator_video_object_get_stroke(waytator_video_objects_get(objects, 0)->object),
+                                           &left, &top, &right, &bottom));
+  return GRAPHENE_RECT_INIT((float) left, (float) top, (float) (right - left), (float) (bottom - top));
+}
+
+//what isn't the grey of the recording, as a box in its pixels, and how much of the right end of that is the white of letters
+typedef struct {
+  int left;
+  int top;
+  int right;
+  int bottom;
+  double white;
+} Caps;
+
+//levels has one byte for each pixel, step bytes apart. scale is how many of them one pixel of the recording takes
+static Caps
+find_caps(const guint8 *levels,
+          int           step,
+          int           stride,
+          int           grey,
+          double        x,
+          double        y,
+          double        scale)
+{
+  Caps caps = { WIDTH, HEIGHT, 0, 0, 0.0 };
+  guint white = 0;
+
+#define LEVEL(column, row) \
+  levels[(int) (y + ((row) + 0.5) * scale) * stride + (int) (x + ((column) + 0.5) * scale) * step]
+  for (int row = 0; row < HEIGHT; row++) {
+    for (int column = 0; column < WIDTH; column++) {
+      if (ABS(LEVEL(column, row) - grey) < 24)
+        continue;
+      caps.left = MIN(caps.left, column);
+      caps.top = MIN(caps.top, row);
+      caps.right = MAX(caps.right, column + 1);
+      caps.bottom = MAX(caps.bottom, row + 1);
+    }
+  }
+
+  //a third of it is all label
+  for (int row = caps.top; row < caps.bottom; row++) {
+    for (int column = caps.right - (caps.right - caps.left) / 3; column < caps.right; column++)
+      white += LEVEL(column, row) > 200;
+  }
+#undef LEVEL
+  if (caps.right > caps.left)
+    caps.white = white / ((caps.right - caps.left) / 3.0 * (caps.bottom - caps.top));
+  g_test_message("%d to %d across, %d to %d down, %.3f white", caps.left, caps.right, caps.top, caps.bottom, caps.white);
+  return caps;
+}
+
+//the caps are where the Keys tool puts them, as wide as with the label and with letters in its place
+static void
+assert_labelled(const Caps                *caps,
+                const WaytatorVideoFrames *frames)
+{
+  const graphene_rect_t box = get_caps_box(SHORTCUT, frames);
+  const graphene_rect_t bare = get_caps_box("Super+T", frames);
+
+  g_assert_cmpfloat(box.size.width, >, bare.size.width * 1.5);
+  g_assert_cmpfloat_with_epsilon(caps->left, box.origin.x, 2.0);
+  g_assert_cmpfloat_with_epsilon(caps->right, box.origin.x + box.size.width, 2.0);
+  g_assert_cmpfloat_with_epsilon(caps->top, box.origin.y, 2.0);
+  g_assert_cmpfloat_with_epsilon(caps->bottom, box.origin.y + box.size.height, 2.0);
+  g_assert_cmpfloat(caps->white, >, 0.04);
+}
+
+//every frame of a finished file: nothing before the press, the labelled caps from then on. it lasts for less than they do
+static void
+assert_file_shows(const char *path,
+                  gint64      pressed)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(path, NULL, &error);
+  g_autoptr(WaytatorVideoDecoder) decoder = NULL;
+  const WaytatorVideoFrames *frames;
+  gint64 shows = -1;
+
+  g_assert_no_error(error);
+  frames = waytator_video_source_get_frames(source);
+  //or the caps would be on it twice
+  g_assert_cmpuint(waytator_video_source_get_recorded_keys(source)->len, ==, 0);
+  g_assert_cmpint(waytator_video_source_get_width(source), ==, WIDTH);
+  g_assert_cmpint(waytator_video_source_get_height(source), ==, HEIGHT);
+  //no more pictures a second than the recording was made with
+  g_assert_cmpint(frames->n_frames, <=, frames->duration * 30 / G_USEC_PER_SEC + 2);
+  decoder = waytator_video_decoder_new(source, WAYTATOR_VIDEO_DECODER_MEMORY, &error);
+  g_assert_no_error(error);
+  for (guint i = 0; i < frames->n_frames; i++) {
+    g_autoptr(WaytatorVideoFrame) frame = waytator_video_decoder_get(decoder, i, NULL, &error);
+    const AVFrame *picture;
+    Caps caps;
+
+    g_assert_no_error(error);
+    picture = waytator_video_frame_get_av_frame(frame);
+    caps = find_caps(picture->data[0], 1, picture->linesize[0], 126, 0, 0, 1);
+    if (caps.right == 0) {
+      g_assert_cmpint(shows, ==, -1);
+      continue;
+    }
+    if (shows < 0)
+      shows = frames->pts[i];
+    assert_labelled(&caps, frames);
+  }
+  g_test_message("%s: pressed at %.3f, shows at %.3f", path, pressed / 1e6, shows / 1e6);
+  g_assert_cmpint(shows, >=, 0);
+  g_assert_cmpint(ABS(shows - pressed), <=, APART);
+}
+
+//what the editor has on its screen. without a picture all of it is wrong
+static Caps
+look_at_view(WaytatorVideoView *view)
+{
+  const int width = gtk_widget_get_width(GTK_WIDGET(view));
+  const int height = gtk_widget_get_height(GTK_WIDGET(view));
+  GtkSnapshot *snapshot = gtk_snapshot_new();
+  g_autoptr(GskRenderNode) node = NULL;
+  g_autoptr(GskRenderer) renderer = gsk_cairo_renderer_new();
+  g_autoptr(GdkTexture) texture = NULL;
+  g_autofree guint8 *pixels = g_malloc0((gsize) width * height * 4);
+  WaytatorVideoPlace place;
+  double x = 0;
+  double y = 0;
+
+  GTK_WIDGET_GET_CLASS(view)->snapshot(GTK_WIDGET(view), snapshot);
+  node = gtk_snapshot_free_to_node(snapshot);
+  if (node == NULL)
+    return (Caps) { 0, 0, WIDTH, HEIGHT, 0.0 };
+  g_assert_true(gsk_renderer_realize_for_display(renderer, gdk_display_get_default(), NULL));
+  texture = gsk_renderer_render_texture(renderer, node, &GRAPHENE_RECT_INIT(0, 0, width, height));
+  gdk_texture_download(texture, pixels, (gsize) width * 4);
+  gsk_renderer_unrealize(renderer);
+  g_assert_true(waytator_video_view_get_place(view, &place));
+  waytator_video_place_point_to_target(&place, &x, &y);
+  return find_caps(pixels + 1, 4, width * 4, GREY, x, y, waytator_video_place_get_scale(&place));
+}
+
+static WaytatorVideoView *
+get_view(void)
+{
+  return WAYTATOR_VIDEO_VIEW(gtk_widget_get_template_child(ended.window->video_editor, WAYTATOR_TYPE_VIDEO_EDITOR, "view"));
+}
+
+//both come from threads of their own, the picture and what is drawn on it
+static gboolean
+view_shows_picture(void)
+{
+  g_usleep(20000);
+  return look_at_view(get_view()).right == 0;
+}
+
+static gboolean
+view_shows_caps(void)
+{
+  Caps caps;
+
+  g_usleep(20000);
+  caps = look_at_view(get_view());
+  return caps.right > 0 && caps.right < WIDTH;
+}
+
+static gboolean
+has_window_opened(void)
+{
+  return waytator_video_editor_get_edit(WAYTATOR_VIDEO_EDITOR(ended.window->video_editor)) != NULL
+      && gtk_widget_get_width(GTK_WIDGET(get_view())) > 0;
+}
+
+//the recording in its editor: one annotation of the Keys tool from the press on, drawn with its label, that was always there
+static void
+assert_editor_shows(gint64 pressed)
+{
+  WaytatorVideoEditor *editor = WAYTATOR_VIDEO_EDITOR(ended.window->video_editor);
+  WaytatorVideoEdit *video_edit = waytator_video_editor_get_edit(editor);
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(video_edit);
+  const GArray *objects = waytator_video_state_get_objects(state);
+  const WaytatorVideoPlacedObject *placed;
+  const WaytatorStroke *stroke;
+  Caps caps;
+
+  g_assert_cmpuint(objects->len, ==, 1);
+  placed = waytator_video_objects_get(objects, 0);
+  stroke = waytator_video_object_get_stroke(placed->object);
+  g_assert_cmpint(stroke->tool, ==, WAYTATOR_TOOL_KEYS);
+  g_assert_cmpstr(stroke->text, ==, SHORTCUT);
+  g_test_message("pressed at %.3f, from %.3f to %.3f", pressed / 1e6, placed->start / 1e6, placed->end / 1e6);
+  g_assert_cmpint(ABS(placed->start - pressed), <=, APART);
+  g_assert_cmpint(placed->end, ==, waytator_video_state_get_duration(state));
+  g_assert_false(waytator_video_edit_can_undo(video_edit));
+  g_assert_false(waytator_video_editor_has_unsaved_changes(editor));
+
+  wait_until(view_shows_picture);
+  g_assert_true(waytator_video_editor_handle_key(editor, GDK_KEY_End, 0));
+  wait_until(view_shows_caps);
+  caps = look_at_view(get_view());
+  assert_labelled(&caps, waytator_video_state_get_frames(state));
+}
+
+typedef struct {
+  const char *name;
+  gboolean editor;
+  gboolean notify;
+  gboolean copy;
+  gboolean still;
+} Way;
+
+static const Way ways[] = {
+  { "editor", .editor = TRUE, .copy = TRUE },
+  { "editor-without-copy", .editor = TRUE },
+  { "no-editor", .copy = TRUE },
+  { "no-editor-without-copy", .copy = FALSE },
+  { "notify", .notify = TRUE, .copy = TRUE },
+  { "notify-without-copy", .notify = TRUE },
+  //the press is where it was made and not at the closest picture, of which there are only two
+  { "editor-still", .editor = TRUE, .copy = TRUE, .still = TRUE },
+  { "no-editor-still", .copy = TRUE, .still = TRUE },
+};
+
+static void
+test_whole_way(Fixture      *fixture,
+               gconstpointer data)
+{
+  const Way *way = data;
+  g_autoptr(GFile) file = g_file_new_for_path(fixture->path);
+  g_autoptr(GError) error = NULL;
+  gint64 pressed;
+
+  //whether an editor opens is asked of --notify first
+  write_settings(TRUE, SHORTCUT ";", way->editor || way->notify);
+  write_copy_setting(way->copy);
+  recorder_did.still = way->still;
+  start_with(fixture, way->editor || way->notify ? edit : NULL, 0, way->notify);
+  wait_until(is_recording);
+  run_for(450);
+  pressed = g_get_monotonic_time() - waytator_recording_get_start_time();
+  press(fixture);
+  run_for(650);
+  waytator_recording_end();
+  wait_until(is_over);
+
+  if (!way->editor) {
+    g_assert_cmpuint(ended.edits, ==, 0);
+    assert_file_shows(fixture->path, pressed);
+    g_assert_cmpint(is_copied(), ==, way->copy);
+    if (way->copy)
+      assert_file_shows(fixture->copied, pressed);
+    //where it went, and nothing about shortcuts that are missing. whoever asked for neither is told nothing
+    if (way->notify)
+      g_assert_nonnull(strstr(said->str, way->copy ? "/recordings and copied to the clipboard.\n" : "/recordings.\n"));
+    else
+      g_assert_cmpstr(said->str, ==, "");
+    g_assert_null(strstr(said->str, "shortcuts"));
+    return;
+  }
+
+  g_assert_cmpuint(ended.edits, ==, 1);
+  g_assert_cmpint(ended.copy, ==, way->copy);
+  g_assert_false(is_copied());
+  ended.window = waytator_window_new(test_app);
+  g_assert_true(waytator_window_open_file(ended.window, file, &error));
+  if (ended.copy)
+    waytator_window_copy_video_once_open(ended.window);
+  gtk_window_present(GTK_WINDOW(ended.window));
+  wait_until(has_window_opened);
+  if (way->copy)
+    wait_until(has_window_exported);
+  assert_editor_shows(pressed);
+
+  //without that Copy is there for it, and the recording itself stays as it was either way
+  if (!way->copy) {
+    run_for(500);
+    g_assert_false(is_copied());
+    waytator_window_video_save(ended.window, WAYTATOR_VIDEO_COPY);
+    wait_until(has_window_exported);
+  }
+  assert_file_shows(fixture->copied, pressed);
+  g_assert_cmpuint(look_at(fixture->path, 0).n_keys, ==, 1);
+  assert_caps(fixture->path, FALSE);
 }
 
 //with the editor switched off the caps are on the picture before anybody gets the file, and aren't kept in it a second time
@@ -1023,6 +1357,12 @@ add_tests(void)
   add_program("wl-copy", wl_copy);
   said = g_string_new(NULL);
   g_set_printerr_handler(hear);
+
+  for (guint i = 0; i < G_N_ELEMENTS(ways); i++) {
+    g_autofree char *name = g_strconcat("/recording-shortcuts/whole-way/", ways[i].name, NULL);
+
+    g_test_add(name, Fixture, &ways[i], set_up, test_whole_way, tear_down);
+  }
 
 #define ADD(name, func) g_test_add("/recording-shortcuts/" name, Fixture, NULL, set_up, func, tear_down)
   ADD("no-editor", test_no_editor);

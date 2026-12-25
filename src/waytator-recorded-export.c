@@ -6,6 +6,20 @@
 #include "waytator-video-export.h"
 #include "waytator-video-source.h"
 
+typedef struct {
+  GFile *file;
+  int rate;
+} WaytatorRecordedExport;
+
+static void
+waytator_recorded_export_free(gpointer data)
+{
+  WaytatorRecordedExport *export = data;
+
+  g_object_unref(export->file);
+  g_free(export);
+}
+
 static void
 waytator_recorded_export_exported(GObject      *source_object,
                                   GAsyncResult *result,
@@ -34,7 +48,7 @@ waytator_recorded_export_opened(GObject      *source_object,
   g_autoptr(GArray) objects = NULL;
   g_autoptr(WaytatorVideoEdit) edit = NULL;
   g_autoptr(WaytatorVideoState) state = NULL;
-  GFile *file = g_task_get_task_data(task);
+  WaytatorRecordedExport *export = g_task_get_task_data(task);
   //what a recording is made with, see waytator-record-writer.c. the name only shows in errors
   WaytatorVideoProfile profile = {
     .id = (char *) "recording",
@@ -44,6 +58,8 @@ waytator_recorded_export_opened(GObject      *source_object,
     .quality = WAYTATOR_RECORDER_QUALITY,
     .sound = WAYTATOR_VIDEO_SOUND_AAC,
     .sound_bitrate = 192,
+    //what the file says about it is a guess
+    .max_rate = export->rate,
   };
 
   (void) source_object;
@@ -71,7 +87,7 @@ waytator_recorded_export_opened(GObject      *source_object,
   waytator_video_export_async(source,
                               state,
                               &profile,
-                              file,
+                              export->file,
                               NULL,
                               cancellable,
                               NULL,
@@ -82,15 +98,19 @@ waytator_recorded_export_opened(GObject      *source_object,
 
 void
 waytator_recorded_export_async(GFile              *file,
+                               int                 rate,
                                GCancellable       *cancellable,
                                GAsyncReadyCallback callback,
                                gpointer            user_data)
 {
   GTask *task = g_task_new(NULL, cancellable, callback, user_data);
   g_autofree char *path = g_file_get_path(file);
+  WaytatorRecordedExport *export = g_new0(WaytatorRecordedExport, 1);
 
+  export->file = g_object_ref(file);
+  export->rate = rate;
   g_task_set_source_tag(task, waytator_recorded_export_async);
-  g_task_set_task_data(task, g_object_ref(file), g_object_unref);
+  g_task_set_task_data(task, export, waytator_recorded_export_free);
   waytator_video_source_open_async(path, cancellable, waytator_recorded_export_opened, task);
 }
 

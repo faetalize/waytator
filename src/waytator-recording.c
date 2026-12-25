@@ -411,7 +411,7 @@ waytator_recording_stopped(GObject      *source_object,
     waytator_notification_post(rec->notification,
                                "Saving the recording",
                                "The shortcuts you pressed are being put on it.");
-  waytator_recorded_export_async(rec->file, NULL, waytator_recording_exported, rec);
+  waytator_recorded_export_async(rec->file, rec->settings.recording_rate, NULL, waytator_recording_exported, rec);
 }
 
 //the shortcuts that were pressed while it was recorded go in the file. it listens from before the countdown on, and what was
