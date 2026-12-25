@@ -628,6 +628,73 @@ test_strip_fits(void)
   }
 }
 
+//every key shown in a widget lies inside the button it is for. gives how many there are
+static guint
+test_assert_keys_inside(GtkWidget *widget,
+                        GtkWidget *button)
+{
+  guint n = 0;
+
+  if (!gtk_widget_get_mapped(widget))
+    return 0;
+  if (GTK_IS_BUTTON(widget))
+    button = widget;
+  if (gtk_widget_has_css_class(widget, "tool-shortcut-hint")) {
+    graphene_rect_t bounds;
+    graphene_rect_t room;
+
+    g_assert_nonnull(button);
+    g_assert_true(gtk_widget_compute_bounds(widget, button, &bounds));
+    g_assert_true(gtk_widget_compute_bounds(button, button, &room));
+    g_test_message("%s: %.1f from the right and %.1f from the bottom of %.0f by %.0f",
+                   gtk_widget_get_tooltip_text(button) != NULL ? gtk_widget_get_tooltip_text(button) : "a menu",
+                   room.origin.x + room.size.width - bounds.origin.x - bounds.size.width,
+                   room.origin.y + room.size.height - bounds.origin.y - bounds.size.height,
+                   room.size.width,
+                   room.size.height);
+    g_assert_true(graphene_rect_contains_rect(&room, &bounds));
+    //in the corner, not over the icon in the middle
+    g_assert_cmpfloat(bounds.origin.x, >, room.origin.x + room.size.width / 2.0f);
+    g_assert_cmpfloat(bounds.origin.y, >, room.origin.y + room.size.height / 2.0f);
+    return 1;
+  }
+  for (GtkWidget *child = gtk_widget_get_first_child(widget); child != NULL; child = gtk_widget_get_next_sibling(child))
+    n += test_assert_keys_inside(child, button);
+  return n;
+}
+
+//in the strip, its menu of shapes and the options, however far the strip is closed up. none makes a tool any bigger
+static void
+test_keys_sit_in_their_buttons(void)
+{
+  static const int widths[] = { 1120, 700, 367 };
+
+  for (guint i = 0; i < G_N_ELEMENTS(widths); i++) {
+    g_autoptr(TestEditor) test = test_editor_new(NULL, widths[i], 760);
+    WaytatorWindow *window = test->window;
+    GtkWidget *tools = test_child(test, "tools_group");
+    int height;
+
+    gtk_widget_measure(tools, GTK_ORIENTATION_VERTICAL, -1, NULL, &height, NULL, NULL);
+    g_assert_cmpint(height, ==, 40);
+
+    test_press_key(test, GDK_KEY_b, 0);
+    test_lay_out(window);
+    gtk_widget_measure(tools, GTK_ORIENTATION_VERTICAL, -1, NULL, &height, NULL, NULL);
+    g_assert_cmpint(height, ==, 40);
+    g_assert_cmpuint(test_assert_keys_inside(tools, NULL), ==, 6);
+    g_assert_cmpuint(test_assert_keys_inside(window->settings_group, NULL), >, 0);
+
+    //O and L are the video's own, so two of the four have none
+    gtk_menu_button_popup(window->shapes_tool_button);
+    test_wait(gtk_widget_get_mapped(GTK_WIDGET(window->shapes_popover)));
+    test_lay_out(window);
+    g_assert_cmpuint(test_assert_keys_inside(GTK_WIDGET(window->shapes_popover), NULL), ==, 2);
+    gtk_menu_button_popdown(window->shapes_tool_button);
+    test_wait(!gtk_widget_get_mapped(GTK_WIDGET(window->shapes_popover)));
+  }
+}
+
 //a short window has room for a picture to draw on, and drawing on it never changes its size
 static void
 test_short_windows_leave_a_picture(void)
@@ -1838,6 +1905,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/a-tool-gives-the-keyboard-back", test_a_tool_gives_the_keyboard_back);
   g_test_add_func("/video-editor/selects-all", test_selects_all);
   g_test_add_func("/video-editor/strip-fits", test_strip_fits);
+  g_test_add_func("/video-editor/keys-sit-in-their-buttons", test_keys_sit_in_their_buttons);
   g_test_add_func("/video-editor/short-windows-leave-a-picture", test_short_windows_leave_a_picture);
   g_test_add_func("/video-editor/draws-and-undoes", test_draws_and_undoes);
   g_test_add_func("/video-editor/a-click-takes-up-an-object", test_a_click_takes_up_an_object);

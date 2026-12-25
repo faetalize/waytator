@@ -797,10 +797,19 @@ videotimeline > accent {
   padding: 0;
 }
 
-/* the editor sets how wide these are, and closes them up in a narrow window like the image tools' dock */
+/* like a tool in the image tools' dock, there is room around the icon for the key in the corner, and with it these are
+   as tall as every other button in the strip. the editor sets how wide they are, and closes them up in a narrow window
+   like that dock */
 .video-editor .video-tools button.flat,
 .video-editor .video-tools menubutton > button {
-  min-width: 28px;
+  min-width: 20px;
+  min-height: 22px;
+  padding: 5px 4px;
+}
+
+/* the same as over an image */
+.video-editor .video-tools popover button.flat.shape-choice {
+  padding: 4px;
 }
 
 .video-editor button.video-text-button {
