@@ -8,12 +8,22 @@
 
 G_BEGIN_DECLS
 
-//the pictures' cells made for the frame shown last, so drawing it again renders nothing. starts out all zero
+//the cells of one size in the part of a picture that has blurs of it
+typedef struct {
+  //which ones, counted across and down the picture
+  cairo_rectangle_int_t area;
+  //that part of the picture at a size that averages down to them, or the whole frame itself where its size will do
+  GdkTexture *picture;
+  //a pixel for each, only made where something needs it
+  GdkTexture *texture;
+} WaytatorVideoBlurCells;
+
+//what was made for the frame shown last, so drawing it again renders nothing. starts out all zero
 typedef struct {
   //held, so another frame can't come to lie at its address and be taken for it
   GdkTexture *frame;
-  //one for each blur level a Pixelate has been drawn at
-  GdkTexture *cells[8];
+  //by blur level
+  WaytatorVideoBlurCells levels[8];
 } WaytatorVideoBlurCache;
 
 //lets go of the frame and its cells. call it when the video closes or the renderer goes

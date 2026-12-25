@@ -9,6 +9,9 @@
 
 #include "waytator-video-blur.h"
 
+//how far from a true average a cell may be, of 255. every halving rounds once more
+#define TEST_AVERAGE_OFF 4.0
+
 typedef struct {
   const char *name;
   GskRenderer *renderer;
@@ -314,6 +317,161 @@ test_covers(gconstpointer data)
   }
 }
 
+//rows of every shade in no order, each three pixels high
+static guint32
+test_stripes(int column,
+             int row)
+{
+  (void) column;
+
+  return test_any_color(0, row / 3);
+}
+
+static guint32
+test_stripes_down(int column,
+                  int row)
+{
+  return test_stripes(row, column);
+}
+
+//lines as thin as those of a letter, a pixel lower in every column, so that there is one at each height of a cell
+static guint32
+test_stairs(int column,
+            int row)
+{
+  return (row + column / 20) % 24 < 2 ? 0xffffffff : 0xff000000;
+}
+
+//how much of each pixel along one side of a picture belongs to which cell
+static double
+test_share(int pixel,
+           int cell,
+           double size)
+{
+  return MAX(0.0, MIN(pixel + 1.0, (cell + 1) * size) - MAX((double) pixel, cell * size));
+}
+
+//what every cell of a picture comes to, worked out from each of its pixels. three channels to a cell
+static double *
+test_average(guint32 (*color)(int column, int row),
+             int       width,
+             int       height,
+             int       columns,
+             int       rows)
+{
+  const double across = (double) width / columns;
+  const double down = (double) height / rows;
+  double *cells = g_new0(double, (gsize) columns * rows * 3);
+
+  for (int y = 0; y < height; y++) {
+    for (int x = 0; x < width; x++) {
+      const guint32 pixel = color(x, y);
+
+      for (int row = (int) (y / down); row < rows && row * down < y + 1; row++) {
+        for (int column = (int) (x / across); column < columns && column * across < x + 1; column++) {
+          const double share = test_share(x, column, across) * test_share(y, row, down) / (across * down);
+
+          for (int i = 0; i < 3; i++)
+            cells[(row * columns + column) * 3 + i] += share * (pixel >> (8 * i) & 0xff);
+        }
+      }
+    }
+  }
+  return cells;
+}
+
+//every cell is the average of all of its pixels, at any size of picture and whatever the way they are shrunk: a line of
+//text that counts for more than the next one, or not at all, isn't what the export makes of it and flickers when it
+//scrolls. compared all over the picture with an average worked out one pixel at a time
+static void
+test_true_averages(gconstpointer data)
+{
+  const TestRenderer *test = data;
+  static const int sizes[][2] = {
+    { 1920, 1080 }, { 1366, 768 }, { 1280, 720 }, { 3840, 2160 }, { 1367, 769 }, { 853, 479 }, { 1080, 1919 },
+  };
+  static guint32 (*const patterns[])(int column, int row) = { test_stripes, test_stripes_down, test_stairs };
+
+  if (test->renderer == NULL) {
+    g_test_skip("no display with such a renderer");
+    return;
+  }
+
+  for (guint size = 0; size < G_N_ELEMENTS(sizes); size++) {
+    const int width = sizes[size][0];
+    const int height = sizes[size][1];
+
+    for (guint pattern = 0; pattern < G_N_ELEMENTS(patterns); pattern++) {
+      g_autoptr(GdkTexture) frame = test_frame_new(width, height, 1, patterns[pattern]);
+      const TestPicture picture = { .frame = frame, .width = width, .height = height, .scale = 1.0 };
+      WaytatorVideoBlurCache cache = { 0 };
+
+      for (guint level = 4; level < 7; level++) {
+        int columns;
+        int rows;
+        g_autofree double *cells = NULL;
+
+        waytator_video_blur_get_cells(level, width, height, &columns, &rows);
+        cells = test_average(patterns[pattern], width, height, columns, rows);
+        for (int blur_type = 0; blur_type < 2; blur_type++) {
+          g_autoptr(GArray) objects = waytator_video_objects_new();
+          g_auto(TestDrawn) drawn = { 0 };
+          double worst = 0.0;
+          double total = 0.0;
+          guint n = 0;
+
+          test_add_blur(objects, 1 << level, blur_type, 0, 0, width, height);
+          drawn = test_draw(test->renderer, &picture, &cache, objects, &(GdkRGBA) { 1, 0, 0, 1 });
+          //steps that share nothing with a cell, so they come by every place in one
+          for (int y = 1; y < height; y += 7) {
+            for (int x = 1; x < width; x += 11) {
+              const double column = (x + 0.5) * columns / width;
+              const double row = (y + 0.5) * rows / height;
+              const double smooth_column = CLAMP(column - 0.5, 0, columns - 1);
+              const double smooth_row = CLAMP(row - 0.5, 0, rows - 1);
+              const int first_column = (int) smooth_column;
+              const int first_row = (int) smooth_row;
+
+              //right at the edge of a cell either side will do
+              if (blur_type == 1
+                  && (fabs(column - round(column)) * width / columns < 1.1
+                      || fabs(row - round(row)) * height / rows < 1.1))
+                continue;
+
+              for (int i = 0; i < 3; i++) {
+                double expected = 0.0;
+                double off;
+
+                if (blur_type == 1) {
+                  expected = cells[((int) row * columns + (int) column) * 3 + i];
+                } else {
+                  for (int part = 0; part < 4; part++) {
+                    const int next_column = MIN(first_column + part % 2, columns - 1);
+                    const int next_row = MIN(first_row + part / 2, rows - 1);
+                    const double right = smooth_column - first_column;
+                    const double below = smooth_row - first_row;
+
+                    expected += cells[(next_row * columns + next_column) * 3 + i]
+                              * (part % 2 == 1 ? right : 1.0 - right) * (part / 2 == 1 ? below : 1.0 - below);
+                  }
+                }
+                off = fabs((drawn.pixels[(gsize) y * width + x] >> (8 * i) & 0xff) - expected);
+                worst = MAX(worst, off);
+                total += off;
+                n++;
+              }
+            }
+          }
+          g_test_message("%dx%d pattern %u cells of %d type %d: %.2f off, %.1f at most",
+                         width, height, pattern, 1 << level, blur_type, total / n, worst);
+          g_assert_cmpfloat(worst, <=, TEST_AVERAGE_OFF);
+        }
+      }
+      waytator_video_blur_cache_clear(&cache);
+    }
+  }
+}
+
 static guint32
 test_cell_color(int column,
                 int row)
@@ -491,6 +649,53 @@ test_coarsest_shows(gconstpointer data)
   }
 }
 
+//a box dragged over a paused video shows wherever it goes what a blur of the whole picture shows there, right up to its
+//edges
+static void
+test_moves_on_a_frame(gconstpointer data)
+{
+  const TestRenderer *test = data;
+  const int width = 1000;
+  const int height = 562;
+  static const double places[][2] = { { 400, 200 }, { 395, 190 }, { 100, 60 }, { 700, 400 }, { 0, 0 } };
+
+  if (test->renderer == NULL) {
+    g_test_skip("no display with such a renderer");
+    return;
+  }
+
+  for (int blur_type = 0; blur_type < 2; blur_type++) {
+    g_autoptr(GdkTexture) frame = test_frame_new(width, height, 3, test_any_color);
+    const TestPicture picture = { .frame = frame, .width = width, .height = height, .scale = 1.0 };
+    const GdkRGBA black = { 0, 0, 0, 1 };
+    g_autoptr(GArray) everywhere = waytator_video_objects_new();
+    WaytatorVideoBlurCache cache = { 0 };
+    WaytatorVideoBlurCache other = { 0 };
+    g_auto(TestDrawn) expected = { 0 };
+
+    test_add_blur(everywhere, 32, blur_type, 0, 0, width, height);
+    expected = test_draw(test->renderer, &picture, &other, everywhere, &black);
+    waytator_video_blur_cache_clear(&other);
+
+    for (guint i = 0; i < G_N_ELEMENTS(places); i++) {
+      g_autoptr(GArray) objects = waytator_video_objects_new();
+      g_auto(TestDrawn) moved = { 0 };
+
+      //two of them, so what is ready for the one that stays has to grow
+      test_add_blur(objects, 32, blur_type, 420, 220, 500, 300);
+      test_add_blur(objects, 32, blur_type, places[i][0], places[i][1], places[i][0] + 210, places[i][1] + 130);
+      moved = test_draw(test->renderer, &picture, &cache, objects, &black);
+      for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+          if (MAX(test_depth(objects, 0, x + 0.5, y + 0.5), test_depth(objects, 1, x + 0.5, y + 0.5)) > 0.0)
+            g_assert_cmpint(test_difference(moved.pixels[y * width + x], expected.pixels[y * width + x]), <=, 2);
+        }
+      }
+    }
+    waytator_video_blur_cache_clear(&cache);
+  }
+}
+
 //a frame drawn again uses the cells it has, and the next one lets go of it, also when nothing is blurred by then
 static void
 test_holds_one_frame(gconstpointer data)
@@ -517,15 +722,16 @@ test_holds_one_frame(gconstpointer data)
 
   test_add_blur(objects, 16, 1, 10, 10, 200, 200);
   drawn = test_draw(test->renderer, &picture, &cache, objects, &black);
-  cells = cache.cells[4];
+  cells = cache.levels[4].texture;
   g_assert_nonnull(cells);
   again = test_draw(test->renderer, &picture, &cache, objects, &black);
-  g_assert_true(cache.cells[4] == cells);
+  g_assert_true(cache.levels[4].texture == cells);
 
   g_object_unref(frame);
   picture.frame = next;
   after = test_draw(test->renderer, &picture, &cache, nothing, &black);
-  g_assert_null(cache.cells[4]);
+  g_assert_null(cache.levels[4].texture);
+  g_assert_null(cache.levels[4].picture);
   g_assert_true(cache.frame == next);
   g_assert_null(frame);
 
@@ -592,9 +798,11 @@ main(int    argc,
   } tests[] = {
     { "covers", test_covers },
     { "cells-belong-to-the-picture", test_cells_belong_to_the_picture },
+    { "true-averages", test_true_averages },
     { "hides", test_hides },
     { "smooth-or-flat", test_smooth_or_flat },
     { "coarsest-shows", test_coarsest_shows },
+    { "moves-on-a-frame", test_moves_on_a_frame },
     { "holds-one-frame", test_holds_one_frame },
     { "warm-up", test_warm_up },
   };
