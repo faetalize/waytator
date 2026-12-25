@@ -298,9 +298,10 @@ gboolean waytator_video_edit_raise_objects(WaytatorVideoEdit *self,
 void waytator_video_edit_begin_group(WaytatorVideoEdit *self);
 void waytator_video_edit_end_group(WaytatorVideoEdit *self);
 //ends a group in place of waytator_video_edit_end_group and takes back what was done in it, for a drag that is called
-//off. TRUE when there was something to take back, and then "changed" is emitted once, after the history is back as it was. only
-//ends it when there is nothing of its own to take back: inside another group, on a locked edit, or after an undo in the
-//middle of it. whatever drags has to have let go before it calls either of these, since it hears that "changed" too
+//off. TRUE when there was something to take back, and then "changed" is emitted once, after the history is back as it
+//was. only ends it when there is nothing of its own to take back: inside another group, on a locked edit, or after an
+//undo in the middle of it. whatever drags has to have let go before it calls either of these, since it hears that
+//"changed" too
 gboolean waytator_video_edit_cancel_group(WaytatorVideoEdit *self);
 
 gboolean waytator_video_edit_can_undo(WaytatorVideoEdit *self);
