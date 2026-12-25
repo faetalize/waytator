@@ -105,7 +105,7 @@ gboolean waytator_video_annotate_restyle(WaytatorVideoAnnotate            *self,
                                          WaytatorVideoAnnotateField        fields);
 //where the selection is on the view, handles included, for the buttons beside it, see waytator_select_place_actions.
 //FALSE when they shouldn't show: nothing selected is showing, it is being dragged, drawn over or written, or a pen or
-//highlighter just drew it and the next stroke may start where they would be
+//highlighter just drew it or it was just typed, and the next stroke or line may start where they would be
 gboolean waytator_video_annotate_get_selection_area(WaytatorVideoAnnotate *self,
                                                     WaytatorSelectArea    *area);
 
@@ -130,11 +130,12 @@ gboolean waytator_video_annotate_escape(WaytatorVideoAnnotate *self);
 void waytator_video_annotate_cancel(WaytatorVideoAnnotate *self);
 
 //a text and keys are typed in a popover of the owner's, and show on the video as they are typed. they are written from
-//a press on the video, which with the tool for them changes the one it lands on, or from one of the first two below, until the owner finishes it or something calls it off. a press
-//beside it and another tool finish it too, and keep it
+//a press on the video, which with the tool for them changes the one it lands on, or from one of the first two below,
+//until the owner finishes it or something calls it off. a press beside it and another tool finish it too, and keep it
 
 //with Text or Keys as the tool, begins a new one where the last one of that tool was put, or low in the middle of the
-//picture the first time. FALSE with any other tool, or when one is already being written
+//picture the first time. one of that tool that is there already and begins at the same moment is changed instead. FALSE
+//with any other tool, or when one is already being written
 gboolean waytator_video_annotate_write_new(WaytatorVideoAnnotate *self);
 //begins changing the words of a text or the shortcut of keys that are in the edit, asking for the playhead first when
 //they aren't showing. FALSE for any other object

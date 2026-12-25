@@ -940,6 +940,30 @@ test_select_takes_the_topmost(void)
   g_assert_cmpuint(test_n_objects(test), ==, 4);
 }
 
+//a click on one of several that are selected leaves just that one, while pulling it takes them all along. the strokes of
+//a word are one thing here too
+static void
+test_a_click_picks_one_of_several(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+  const guint line = test_add_showing(test, WAYTATOR_TOOL_LINE, 200, 300, 300, 300);
+  guint ids[] = { line, 0, 0 };
+
+  ids[1] = test_add(test, WAYTATOR_TOOL_BRUSH, 280, 150, 280, 180, TEST_SECOND, 5 * TEST_SECOND);
+  ids[2] = test_add(test, WAYTATOR_TOOL_BRUSH, 300, 150, 300, 180, TEST_SECOND, 5 * TEST_SECOND);
+  test_set_tool(test, WAYTATOR_TOOL_SELECT);
+  waytator_video_annotate_set_selected(test->annotate, ids, G_N_ELEMENTS(ids));
+  test_drag(test, 250, 300, 250, 320);
+  test_assert_selected(test, 3, ids[0], ids[1], ids[2]);
+  test_assert_point(test, 1, 0, 280, 170);
+
+  test_press_and_release(test, 250, 320);
+  test_assert_selected(test, 1, line);
+  waytator_video_annotate_set_selected(test->annotate, ids, G_N_ELEMENTS(ids));
+  test_press_and_release(test, 280, 190);
+  test_assert_selected(test, 2, ids[1], ids[2]);
+}
+
 //a word written by hand moves as one, in one step to undo, and keeps its shape
 static void
 test_a_word_moves_as_one(void)
@@ -1696,6 +1720,7 @@ test_writes_with_the_keyboard(void)
     waytator_video_annotate_finish_writing(test->annotate, TRUE);
 
     //the next one is in the middle too, though it is shorter
+    test_seek(test, 5 * TEST_SECOND + TEST_SECOND / 2, FALSE);
     g_assert_true(waytator_video_annotate_write_new(test->annotate));
     waytator_video_annotate_set_text(test->annotate, "A");
     waytator_video_annotate_get_writing(test->annotate, NULL, NULL, &next);
@@ -1710,15 +1735,73 @@ test_writes_with_the_keyboard(void)
               next.y + next.height / 2 - 100);
     test->state = 0;
     test_set_tool(test, tool);
-    test_seek(test, 6 * TEST_SECOND, FALSE);
+    test_seek(test, TEST_SECOND, FALSE);
     g_assert_true(waytator_video_annotate_write_new(test->annotate));
     waytator_video_annotate_set_text(test->annotate, "A");
     waytator_video_annotate_get_writing(test->annotate, NULL, NULL, &area);
     g_assert_cmpint(ABS(area.x - next.x - 30), <=, 1);
     g_assert_cmpint(ABS(area.y - next.y + 100), <=, 1);
     waytator_video_annotate_finish_writing(test->annotate, TRUE);
-    g_assert_cmpint(test_object(test, 2)->start, ==, 6 * TEST_SECOND);
+    g_assert_cmpint(test_object(test, 2)->start, ==, TEST_SECOND);
     test_seek(test, 2 * TEST_SECOND, FALSE);
+  }
+}
+
+//where one already shows, it is opened instead of another being put on top of it
+static void
+test_the_keyboard_opens_what_is_there(void)
+{
+  static const WaytatorTool tools[] = { WAYTATOR_TOOL_KEYS, WAYTATOR_TOOL_TEXT };
+
+  for (guint i = 0; i < G_N_ELEMENTS(tools); i++) {
+    g_autoptr(TestVideo) test = test_video_new();
+    const char *text;
+
+    test_set_tool(test, tools[i]);
+    for (guint known = 0; known < 2; known++) {
+      if (known)
+        test_press_and_release(test, 200, 200);
+      else
+        g_assert_true(waytator_video_annotate_write_new(test->annotate));
+      waytator_video_annotate_set_text(test->annotate, "A");
+      waytator_video_annotate_finish_writing(test->annotate, TRUE);
+      waytator_video_annotate_set_selected(test->annotate, NULL, 0);
+
+      g_assert_true(waytator_video_annotate_write_new(test->annotate));
+      g_assert_true(waytator_video_annotate_get_writing(test->annotate, NULL, &text, NULL));
+      g_assert_cmpstr(text, ==, "A");
+      waytator_video_annotate_finish_writing(test->annotate, FALSE);
+      g_assert_cmpuint(test_n_objects(test), ==, known + 1);
+    }
+
+    //a moment later the next one begins, though the one before still shows
+    test_seek(test, 3 * TEST_SECOND, FALSE);
+    g_assert_true(waytator_video_annotate_write_new(test->annotate));
+    g_assert_true(waytator_video_annotate_get_writing(test->annotate, NULL, &text, NULL));
+    g_assert_cmpstr(text, ==, "");
+    waytator_video_annotate_finish_writing(test->annotate, FALSE);
+  }
+}
+
+//the next line of a caption goes close under the one before, where the buttons beside that would be
+static void
+test_the_next_line_stays_clear(void)
+{
+  static const WaytatorTool tools[] = { WAYTATOR_TOOL_KEYS, WAYTATOR_TOOL_TEXT };
+
+  for (guint i = 0; i < G_N_ELEMENTS(tools); i++) {
+    g_autoptr(TestVideo) test = test_video_new();
+    WaytatorSelectArea area;
+
+    test_set_tool(test, tools[i]);
+    test_press_and_release(test, 200, 200);
+    waytator_video_annotate_set_text(test->annotate, "A");
+    waytator_video_annotate_finish_writing(test->annotate, TRUE);
+    test_assert_selected(test, 1, test_object(test, 0)->id);
+    g_assert_false(waytator_video_annotate_get_selection_area(test->annotate, &area));
+    test_set_tool(test, WAYTATOR_TOOL_SELECT);
+    test_assert_selected(test, 1, test_object(test, 0)->id);
+    g_assert_true(waytator_video_annotate_get_selection_area(test->annotate, &area));
   }
 }
 
@@ -1838,13 +1921,13 @@ test_a_plate_is_part_of_the_text(void)
     g_assert_cmpfloat_with_epsilon(plate.fill_color.alpha, 0.8, 0.001);
 
     //the box and the buttons go around it
+    test_set_tool(test, WAYTATOR_TOOL_SELECT);
     g_assert_true(waytator_video_annotate_get_selection_area(test->annotate, &area));
     g_assert_cmpfloat(area.left, <, writing.x);
     g_assert_cmpfloat(area.right, >, writing.x + writing.width);
     g_assert_cmpfloat(area.bottom, >, writing.y + writing.height);
 
     //a corner of it, clear of any letter, takes hold of it
-    test_set_tool(test, WAYTATOR_TOOL_SELECT);
     waytator_video_annotate_set_selected(test->annotate, NULL, 0);
     with = test_get_picture(test);
     test_press_and_release(test, writing.x + 4, writing.y + writing.height - 4);
@@ -2531,6 +2614,7 @@ test_add_all(void)
   g_test_add_func("/video-annotate/two-fingers-draw-nothing", test_two_fingers_draw_nothing);
   g_test_add_func("/video-annotate/palm-rejection", test_palm_rejection);
   g_test_add_func("/video-annotate/select-takes-the-topmost", test_select_takes_the_topmost);
+  g_test_add_func("/video-annotate/a-click-picks-one-of-several", test_a_click_picks_one_of_several);
   g_test_add_func("/video-annotate/a-word-moves-as-one", test_a_word_moves_as_one);
   g_test_add_func("/video-annotate/resizes", test_resizes);
   g_test_add_func("/video-annotate/turns", test_turns);
@@ -2549,6 +2633,8 @@ test_add_all(void)
   g_test_add_func("/video-annotate/writes-a-text", test_writes_a_text);
   g_test_add_func("/video-annotate/empty-and-unchanged-words", test_empty_and_unchanged_words);
   g_test_add_func("/video-annotate/writes-with-the-keyboard", test_writes_with_the_keyboard);
+  g_test_add_func("/video-annotate/the-keyboard-opens-what-is-there", test_the_keyboard_opens_what_is_there);
+  g_test_add_func("/video-annotate/the-next-line-stays-clear", test_the_next_line_stays_clear);
   g_test_add_func("/video-annotate/big-words-stay-on-the-picture", test_big_words_stay_on_the_picture);
   g_test_add_func("/video-annotate/keys-are-written-one-way", test_keys_are_written_one_way);
   g_test_add_func("/video-annotate/clicks-open-words", test_clicks_open_words);

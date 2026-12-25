@@ -359,7 +359,9 @@ waytator_video_annotate_get_selection_area(WaytatorVideoAnnotate *self,
 
   g_return_val_if_fail(WAYTATOR_IS_VIDEO_ANNOTATE(self), FALSE);
 
+  //what was just typed is marked like anything else, but the next line goes close under it, right where the buttons are
   if (!waytator_video_annotate_shows_selection(self)
+      || (self->just_drawn && waytator_video_annotate_is_words(self->style.tool))
       || self->edit == NULL
       || self->selected->len == 0
       || waytator_video_annotate_is_busy(self)
@@ -1343,6 +1345,30 @@ static void waytator_video_annotate_begin_writing(WaytatorVideoAnnotate *self,
 
 //let go of without having moved. a second click on a text or keys opens it, as does a first one with the tool it was
 //made with
+//of several that are selected a click means the one it lands on, or the word that is a stroke of. what is selected isn't
+//let go of any sooner, since the same press can begin to pull all of it along
+static void
+waytator_video_annotate_pick_one(WaytatorVideoAnnotate    *self,
+                                 const WaytatorVideoState *state,
+                                 const WaytatorVideoPlace *place)
+{
+  g_autoptr(GArray) showing = waytator_video_annotate_get_showing(self, state);
+  g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(guint));
+  const WaytatorSelectMetrics metrics = waytator_annotate_get_metrics(waytator_video_place_get_scale(place),
+                                                                      self->press_is_touch);
+  const WaytatorVideoPlacedObject *picked;
+  double x = self->press_x;
+  double y = self->press_y;
+
+  waytator_video_place_point_to_source(place, &x, &y);
+  picked = waytator_video_annotate_pick(showing, WAYTATOR_TOOL_SELECT, x, y, metrics.reach);
+  if (picked == NULL)
+    return;
+
+  waytator_video_annotate_add_chip(state, picked->id, ids);
+  waytator_video_annotate_select(self, (const guint *) ids->data, ids->len);
+}
+
 static void
 waytator_video_annotate_clicked(WaytatorVideoAnnotate *self,
                                 guint32                time)
@@ -1406,6 +1432,8 @@ waytator_video_annotate_end_press(WaytatorVideoAnnotate *self,
     waytator_video_annotate_refresh(self);
   } else {
     waytator_video_annotate_drop_press(self);
+    if (self->style.tool == WAYTATOR_TOOL_SELECT && self->selected->len > 1)
+      waytator_video_annotate_pick_one(self, state, &place);
     waytator_video_annotate_refresh(self);
     waytator_video_annotate_clicked(self, time);
   }
@@ -2483,8 +2511,13 @@ gboolean
 waytator_video_annotate_write_new(WaytatorVideoAnnotate *self)
 {
   g_autoptr(WaytatorVideoAnnotate) alive = NULL;
+  g_autoptr(WaytatorVideoState) state = NULL;
+  g_autoptr(GArray) showing = NULL;
+  const WaytatorVideoPlacedObject *there;
   const WaytatorVideoSpot *spot;
   WaytatorVideoPlace place;
+  gint64 start;
+  gint64 end;
   double x;
   double y;
 
@@ -2506,9 +2539,29 @@ waytator_video_annotate_write_new(WaytatorVideoAnnotate *self)
     return FALSE;
 
   spot = waytator_video_annotate_get_spot(self, self->style.tool);
-  x = place.x + place.width * spot->across;
-  y = place.y + place.height * spot->down;
+  //low in the middle until there is one, which is where waytator_video_annotate_lay_out_writing centers it
+  x = place.x + place.width * (spot->known ? spot->across : 0.5);
+  y = place.y + place.height * (spot->known ? spot->down : WAYTATOR_VIDEO_ANNOTATE_LOW);
   waytator_video_place_point_to_source(&place, &x, &y);
+
+  //another one at the same place and moment would only hide it. one from a little earlier is let be, though it still shows:
+  //shortcuts pressed one after the other are often closer together than they stay. a text begins on its baseline, right at
+  //the edge of its ink, so it takes some reach to find the one it was the spot of
+  state = waytator_video_annotate_get_state(self);
+  showing = waytator_video_annotate_get_showing(self, state);
+  waytator_video_state_get_new_object_times(state,
+                                            self->style.tool,
+                                            waytator_video_view_get_position(self->view),
+                                            &start,
+                                            &end);
+  there = waytator_video_annotate_pick(showing,
+                                       self->style.tool,
+                                       x,
+                                       y,
+                                       waytator_annotate_get_metrics(waytator_video_place_get_scale(&place), FALSE).reach);
+  if (there != NULL && there->start == start)
+    return waytator_video_annotate_write_object(self, there->id);
+
   waytator_video_annotate_begin_writing(self, x, y, !spot->known);
   return TRUE;
 }
