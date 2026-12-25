@@ -589,6 +589,37 @@ test_draws_and_undoes(void)
   g_assert_cmpuint(test_n_selected(test), ==, 0);
 }
 
+//in the middle of a drag or a stroke undo is about that, and not about the step before it
+static void
+test_undo_calls_off_a_drag(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkWidget *view = test_child(test, "view");
+  double x;
+  double y;
+
+  test_press_key(test, GDK_KEY_r, 0);
+  test_drag(test, 0.2, 0.3, 0.4, 0.5);
+  for (int drawing = 0; drawing < 2; drawing++) {
+    g_autoptr(WaytatorStroke) before = waytator_stroke_copy(test_stroke(test, 0));
+
+    //the outline, and beside it
+    test_get_point(test, drawing ? 0.6 : 0.3, 0.3, &x, &y);
+    test_pointer(test, TEST_WIRE_MOVE, view, x, y);
+    test_pointer(test, TEST_WIRE_PRESS, view, x, y);
+    test_pointer(test, TEST_WIRE_MOVE, view, x + 40, y + 20);
+    gtk_widget_activate_action(GTK_WIDGET(test->window), "win.undo", NULL);
+    test_pointer(test, TEST_WIRE_MOVE, view, x + 60, y + 30);
+    test_pointer(test, TEST_WIRE_RELEASE, view, x + 60, y + 30);
+    g_assert_cmpuint(test_n_objects(test), ==, 1);
+    g_assert_true(waytator_stroke_equal(before, test_stroke(test, 0)));
+    g_assert_false(gtk_widget_get_sensitive(GTK_WIDGET(test->window->redo_button)));
+    test_clock += 1000;
+  }
+  gtk_widget_activate_action(GTK_WIDGET(test->window), "win.undo", NULL);
+  g_assert_cmpuint(test_n_objects(test), ==, 0);
+}
+
 //a button beside what is selected copies it to right after, where the playhead goes to show it
 static void
 test_duplicates(void)
@@ -1393,6 +1424,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/strip-swaps", test_strip_swaps);
   g_test_add_func("/video-editor/strip-fits", test_strip_fits);
   g_test_add_func("/video-editor/draws-and-undoes", test_draws_and_undoes);
+  g_test_add_func("/video-editor/undo-calls-off-a-drag", test_undo_calls_off_a_drag);
   g_test_add_func("/video-editor/duplicates", test_duplicates);
   g_test_add_func("/video-editor/options-follow-the-selection", test_options_follow_the_selection);
   g_test_add_func("/video-editor/a-slider-is-one-step", test_a_slider_is_one_step);

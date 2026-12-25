@@ -2102,6 +2102,12 @@ waytator_video_editor_undo(WaytatorVideoEditor *self)
 {
   g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
 
+  //the newest thing done is the drag or the stroke that is still going on
+  if (self->annotate != NULL && waytator_video_annotate_is_busy(self->annotate)) {
+    waytator_video_annotate_cancel(self->annotate);
+    return;
+  }
+
   waytator_video_editor_settle_changes(self);
   if (self->edit != NULL)
     waytator_video_edit_undo(self->edit);
