@@ -79,7 +79,8 @@ const guint *waytator_video_annotate_get_selected(WaytatorVideoAnnotate *self,
                                                   guint                 *n_ids);
 //selects these and nothing else, showing or not, for the rail. ids the edit doesn't have are passed over. nothing is
 //emitted when they already are what is selected, in whatever order, so this and the rail can each follow the other's
-//signal without going round in circles
+//signal without going round in circles. outside of "selection-changed" it still means they were chosen by hand, so what
+//had just been drawn stays selected from then on
 void waytator_video_annotate_set_selected(WaytatorVideoAnnotate *self,
                                           const guint           *ids,
                                           guint                  n_ids);
@@ -120,7 +121,8 @@ gboolean waytator_video_annotate_escape(WaytatorVideoAnnotate *self);
 void waytator_video_annotate_cancel(WaytatorVideoAnnotate *self);
 
 //a text and keys are typed in a popover of the owner's, and show on the video as they are typed. they are written from
-//a press on the video, or from one of the first two below, until the owner finishes it or something calls it off
+//a press on the video, or from one of the first two below, until the owner finishes it or something calls it off. a press
+//beside it and another tool finish it too, and keep it
 
 //with Text or Keys as the tool, begins a new one where the last one of that tool was put, or low in the middle of the
 //picture the first time. FALSE with any other tool, or when one is already being written
