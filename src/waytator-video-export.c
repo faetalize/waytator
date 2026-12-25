@@ -13,6 +13,7 @@
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/opt.h>
+#include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 #include <math.h>
 #include <sys/stat.h>
@@ -779,6 +780,7 @@ waytator_export_new_video_encoder(WaytatorExporter  *exporter,
 {
   const WaytatorExportPlan *plan = &exporter->plan;
   const WaytatorVideoProfile *profile = exporter->profile;
+  const AVPixFmtDescriptor *format = av_pix_fmt_desc_get(source_frame->format);
   AVCodecContext *encoder = avcodec_alloc_context3(codec);
   AVBufferRef *frames;
 
@@ -802,6 +804,13 @@ waytator_export_new_video_encoder(WaytatorExporter  *exporter,
   encoder->color_primaries = source_frame->color_primaries;
   encoder->color_trc = source_frame->color_trc;
   encoder->colorspace = source_frame->colorspace;
+  //a source in red, green and blue, like a GIF, is made this by the scale filter, whatever the source says of itself
+  if (profile->codec != WAYTATOR_VIDEO_CODEC_GIF
+      && format != NULL
+      && (format->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)) != 0) {
+    encoder->color_range = AVCOL_RANGE_MPEG;
+    encoder->colorspace = AVCOL_SPC_SMPTE170M;
+  }
   //older Mesa hangs on B-frames from h264_vaapi
   if (g_str_equal(codec->name, "h264_vaapi") && waytator_video_encoder_device_hangs_on_b_frames(exporter->choice.device))
     encoder->max_b_frames = 0;

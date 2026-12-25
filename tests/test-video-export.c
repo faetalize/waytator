@@ -1118,18 +1118,26 @@ test_annotated_colours(gconstpointer data)
 {
   const WaytatorVideoEncoder encoder = GPOINTER_TO_INT(data);
   static const struct {
+    TestVideo video;
+    //what the export says about its colours
     enum AVColorSpace space;
     enum AVColorRange range;
     int white[3];
     int red[3];
   } tests[] = {
-    { AVCOL_SPC_BT709, AVCOL_RANGE_MPEG, { 235, 128, 128 }, { 63, 102, 240 } },
-    { AVCOL_SPC_UNSPECIFIED, AVCOL_RANGE_UNSPECIFIED, { 235, 128, 128 }, { 81, 90, 240 } },
-    { AVCOL_SPC_BT709, AVCOL_RANGE_JPEG, { 255, 128, 128 }, { 54, 99, 255 } },
+    { { .space = AVCOL_SPC_BT709, .range = AVCOL_RANGE_MPEG },
+      AVCOL_SPC_BT709, AVCOL_RANGE_MPEG, { 235, 128, 128 }, { 63, 102, 240 } },
+    { { .turns = 0 },
+      AVCOL_SPC_UNSPECIFIED, AVCOL_RANGE_UNSPECIFIED, { 235, 128, 128 }, { 81, 90, 240 } },
+    { { .space = AVCOL_SPC_BT709, .range = AVCOL_RANGE_JPEG },
+      AVCOL_SPC_BT709, AVCOL_RANGE_JPEG, { 255, 128, 128 }, { 54, 99, 255 } },
+    //one in red, green and blue is made YUV on the way, and doesn't say it is still the former
+    { { .lossless = TRUE, .rgb = TRUE, .range = AVCOL_RANGE_JPEG },
+      AVCOL_SPC_SMPTE170M, AVCOL_RANGE_MPEG, { 235, 128, 128 }, { 81, 90, 240 } },
   };
 
   for (guint i = 0; i < G_N_ELEMENTS(tests); i++) {
-    g_autofree char *input = make_video_with(&(TestVideo) { .space = tests[i].space, .range = tests[i].range });
+    g_autofree char *input = make_video_with(&tests[i].video);
     g_autoptr(GError) error = NULL;
     g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(input, NULL, &error);
     g_autoptr(WaytatorVideoEdit) edit = NULL;
@@ -1140,8 +1148,8 @@ test_annotated_colours(gconstpointer data)
 
     g_assert_no_error(error);
     edit = waytator_video_edit_new(waytator_video_source_get_frames(source), WIDTH, HEIGHT, FALSE);
-    add_box(edit, WAYTATOR_TOOL_RECTANGLE, (GdkRGBA) { 1, 1, 1, 1 }, white_box, 0, G_USEC_PER_SEC);
-    add_box(edit, WAYTATOR_TOOL_RECTANGLE, (GdkRGBA) { 1, 0, 0, 1 }, black_box, 0, G_USEC_PER_SEC);
+    add_box(edit, WAYTATOR_TOOL_RECTANGLE, (GdkRGBA) { 1, 1, 1, 1 }, white_box, 0, 2 * G_USEC_PER_SEC);
+    add_box(edit, WAYTATOR_TOOL_RECTANGLE, (GdkRGBA) { 1, 0, 0, 1 }, black_box, 0, 2 * G_USEC_PER_SEC);
     state = waytator_video_edit_get_state(edit);
     profile->encoder = encoder;
     profile->quality = 95;
@@ -1156,6 +1164,7 @@ test_annotated_colours(gconstpointer data)
         g_assert_cmpint(yuv->format, ==, AV_PIX_FMT_YUV420P);
       if (tests[i].range != AVCOL_RANGE_UNSPECIFIED)
         g_assert_cmpint(yuv->color_range, ==, tests[i].range);
+      g_assert_cmpint(yuv->colorspace, ==, tests[i].space);
       for (int plane = 0; plane < 3; plane++) {
         const int sub = plane > 0 ? 2 : 1;
         const guint8 white = yuv->data[plane][50 / sub * yuv->linesize[plane] + 70 / sub];
