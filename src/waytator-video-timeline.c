@@ -31,6 +31,8 @@
 #define WAYTATOR_TIMELINE_LANES_BAR_ZONE 20
 #define WAYTATOR_TIMELINE_LANES_BAR_WIDTH 10
 #define WAYTATOR_TIMELINE_LANES_BAR_MIN_THUMB 18
+//what the arrow at either end of that bar takes, which the thumb stays off
+#define WAYTATOR_TIMELINE_LANES_BAR_ARROW 9
 //over how much of it the chips fade out toward more of them
 #define WAYTATOR_TIMELINE_LANES_FADE 10
 #define WAYTATOR_TIMELINE_GUTTER 30
@@ -2463,8 +2465,15 @@ waytator_video_timeline_draw_scrollbar(WaytatorVideoTimeline         *self,
                                          &thumb);
 }
 
-//where the bar beside the lanes is, and its thumb on it
-static void
+//a rail one lane high has room for the arrows alone. the bar is dragged and pressed there like any other
+static gboolean
+waytator_video_timeline_lanes_bar_has_thumb(const graphene_rect_t *track)
+{
+  return track->size.height >= 2 * WAYTATOR_TIMELINE_LANES_BAR_ARROW + WAYTATOR_TIMELINE_LANES_BAR_MIN_THUMB;
+}
+
+//where the bar beside the lanes is, and its thumb between the arrows. gives how far the thumb can go
+static double
 waytator_video_timeline_get_lanes_bar(WaytatorVideoTimeline *self,
                                       graphene_rect_t       *track,
                                       graphene_rect_t       *thumb)
@@ -2472,23 +2481,28 @@ waytator_video_timeline_get_lanes_bar(WaytatorVideoTimeline *self,
   const graphene_rect_t *rail = &self->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS];
   const double x = waytator_video_timeline_chips_end(self)
                  + (WAYTATOR_TIMELINE_LANES_BAR_ZONE - WAYTATOR_TIMELINE_LANES_BAR_WIDTH) / 2.0;
+  double arrow;
+  double way;
   double y;
   double height;
 
   *track = GRAPHENE_RECT_INIT(x, rail->origin.y + 1, WAYTATOR_TIMELINE_LANES_BAR_WIDTH, rail->size.height - 2);
+  arrow = waytator_video_timeline_lanes_bar_has_thumb(track) ? WAYTATOR_TIMELINE_LANES_BAR_ARROW : 0;
+  way = track->size.height - 2 * arrow;
   waytator_video_lanes_get_thumb(self->lanes->n_lanes,
                                  rail->size.height,
                                  self->scrolled,
-                                 track->size.height,
-                                 //in the lowest rail there still has to be somewhere for it to go
-                                 MIN(WAYTATOR_TIMELINE_LANES_BAR_MIN_THUMB, track->size.height / 2),
+                                 way,
+                                 //on a low rail there still has to be somewhere for it to go
+                                 MIN(WAYTATOR_TIMELINE_LANES_BAR_MIN_THUMB, way / 2),
                                  &y,
                                  &height);
-  *thumb = GRAPHENE_RECT_INIT(x, track->origin.y + y, track->size.width, height);
+  *thumb = GRAPHENE_RECT_INIT(x, track->origin.y + arrow + y, track->size.width, height);
+  return way - height;
 }
 
-//always there while there are more lanes than the rail shows, on a track that has an arrow wherever there is more. the
-//thumb is over the arrow at the end where there isn't
+//always there while there are more lanes than the rail shows, on a track that has an arrow wherever there is more, be it
+//a pixel
 static void
 waytator_video_timeline_draw_lanes_bar(WaytatorVideoTimeline         *self,
                                        GtkSnapshot                   *snapshot,
@@ -2509,17 +2523,14 @@ waytator_video_timeline_draw_lanes_bar(WaytatorVideoTimeline         *self,
   waytator_video_timeline_get_lanes_bar(self, &track, &thumb);
   waytator_video_timeline_append_rounded(snapshot, &track, track.size.width / 2, &track_color);
   for (int below = 0; below < 2; below++) {
-    const double room = below
-                      ? track.origin.y + track.size.height - thumb.origin.y - thumb.size.height
-                      : thumb.origin.y - track.origin.y;
     const double x = track.origin.x + track.size.width / 2;
-    const double y = below ? track.origin.y + track.size.height - 4 : track.origin.y + 4;
+    const double y = below ? track.origin.y + track.size.height - 3.5 : track.origin.y + 3.5;
     const double back = below ? -3 : 3;
     GskPathBuilder *builder;
     GskPath *path;
     GskStroke *stroke;
 
-    if (room < 9)
+    if (below ? self->scrolled >= waytator_video_timeline_farthest(self) : self->scrolled <= 0)
       continue;
     builder = gsk_path_builder_new();
     gsk_path_builder_move_to(builder, x - 3, y + back);
@@ -2533,7 +2544,8 @@ waytator_video_timeline_draw_lanes_bar(WaytatorVideoTimeline         *self,
     gsk_stroke_free(stroke);
     gsk_path_unref(path);
   }
-  waytator_video_timeline_append_rounded(snapshot, &thumb, thumb.size.width / 2, &thumb_color);
+  if (waytator_video_timeline_lanes_bar_has_thumb(&track))
+    waytator_video_timeline_append_rounded(snapshot, &thumb, thumb.size.width / 2, &thumb_color);
 }
 
 //the handle on an edge: a bracket hugging the block a trim changes, [ on its start and ] on its end, or a
@@ -2949,6 +2961,16 @@ waytator_video_timeline_size_allocate(GtkWidget *widget,
     waytator_video_timeline_update_view(self);
   waytator_video_timeline_invalidate(self);
   waytator_video_timeline_queue_thumbnails(self);
+  //turning annotating on, which picking something on the video does, can leave the rail fewer lanes. what was picked is
+  //kept in view then, unless it was scrolled away from
+  if (self->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS].size.height < before[WAYTATOR_TIMELINE_RAIL_OBJECTS].size.height
+      && self->wanted == NULL
+      && waytator_video_lanes_scroll_to(self->lanes,
+                                        (const guint *) self->selected->data,
+                                        self->selected->len,
+                                        before[WAYTATOR_TIMELINE_RAIL_OBJECTS].size.height,
+                                        self->scrolled) == self->scrolled)
+    waytator_video_timeline_want(self, self->selected);
   waytator_video_timeline_scroll_lanes(self, self->scrolled);
   waytator_video_timeline_scroll_to_wanted(self);
 }
@@ -3389,12 +3411,21 @@ waytator_video_timeline_press(WaytatorVideoTimeline *self,
     graphene_rect_t track;
     graphene_rect_t thumb;
 
-    waytator_video_timeline_get_lanes_bar(self, &track, &thumb);
-    if (y < thumb.origin.y || y > thumb.origin.y + thumb.size.height)
+    const double way = waytator_video_timeline_get_lanes_bar(self, &track, &thumb);
+    //without a thumb between them the arrows share the bar
+    const double arrow = waytator_video_timeline_lanes_bar_has_thumb(&track)
+                       ? WAYTATOR_TIMELINE_LANES_BAR_ARROW
+                       : track.size.height / 2;
+
+    if (y < track.origin.y + arrow)
+      waytator_video_timeline_scroll_lanes(self, self->scrolled - WAYTATOR_VIDEO_LANE_STEP);
+    else if (y > track.origin.y + track.size.height - arrow)
+      waytator_video_timeline_scroll_lanes(self, self->scrolled + WAYTATOR_VIDEO_LANE_STEP);
+    else if (y < thumb.origin.y || y > thumb.origin.y + thumb.size.height)
       waytator_video_timeline_scroll_lanes(self,
-                                           (y - thumb.size.height / 2 - track.origin.y)
-                                           / (track.size.height - thumb.size.height)
-                                           * waytator_video_timeline_farthest(self));
+                                           self->scrolled
+                                           + (y - thumb.origin.y - thumb.size.height / 2) / way
+                                             * waytator_video_timeline_farthest(self));
     self->drag.mode = WAYTATOR_TIMELINE_DRAG_LANES_BAR;
     self->drag.start_scrolled = self->scrolled;
     break;
@@ -3574,11 +3605,12 @@ waytator_video_timeline_drag_apply(WaytatorVideoTimeline *self)
     graphene_rect_t track;
     graphene_rect_t thumb;
 
-    waytator_video_timeline_get_lanes_bar(self, &track, &thumb);
+    const double way = waytator_video_timeline_get_lanes_bar(self, &track, &thumb);
+
     waytator_video_timeline_scroll_lanes(self,
                                          self->drag.start_scrolled
                                          + (self->drag.y - self->drag.start_y) * waytator_video_timeline_farthest(self)
-                                           / (track.size.height - thumb.size.height));
+                                           / way);
     break;
   }
   case WAYTATOR_TIMELINE_DRAG_LANES:

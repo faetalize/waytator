@@ -1177,7 +1177,7 @@ demo_check_bar(Demo *demo)
     on_track = demo_brightness(pixels, stride, track.origin.x + 1, thumb.origin.y + thumb.size.height + 4);
     demo_expect(demo, on_thumb > 0.5 && on_track > backdrop + 0.08 && on_track < on_thumb - 0.3,
                 "with a fourth there is one, its thumb plain to see on its track");
-    demo_expect(demo, thumb.size.width >= 8 && fabs(thumb.size.height / track.size.height - 64.0 / 86) < 0.01,
+    demo_expect(demo, thumb.size.width >= 8 && fabs(thumb.size.height / (track.size.height - 18) - 64.0 / 86) < 0.01,
                 "that says how much of the lanes is in view");
   }
 
@@ -1211,9 +1211,48 @@ demo_check_bar(Demo *demo)
                            : place == 1 ? "in the middle both ways" : "and at the end above");
     demo_expect(demo, thumb.size.height >= 14 && track.origin.y >= rail->origin.y
                       && fabs(thumb.origin.y + thumb.size.height * place / 2.0
-                              - track.origin.y - track.size.height * place / 2.0) < (place == 1 ? 2 : 0.01),
+                              - track.origin.y - 9 - (track.size.height - 18) * place / 2.0) < (place == 1 ? 2 : 0.01),
                 "with the thumb where it belongs");
   }
+
+  //however little there is, on a rail of any height
+  {
+    static const struct { int height; gboolean annotating; } rails[] = { { 0, FALSE }, { 110, TRUE }, { 110, FALSE } };
+    gboolean told = TRUE;
+
+    for (guint i = 0; i < G_N_ELEMENTS(rails); i++) {
+      waytator_video_timeline_set_annotating(timeline, rails[i].annotating);
+      demo_rail_height_at(demo, rails[i].height > 0 ? rails[i].height : demo_natural_height(demo));
+      for (int end = 0; end < 2; end++) {
+        g_autofree guchar *pixels = NULL;
+        gboolean arrows[2] = { FALSE, FALSE };
+
+        waytator_video_timeline_scroll_lanes(timeline, end ? waytator_video_timeline_farthest(timeline) - 22 : 22);
+        pixels = demo_picture(demo, &stride);
+        waytator_video_timeline_get_lanes_bar(timeline, &track, &thumb);
+        //beside the middle of the bar, where the arrows are but the round end of the thumb would be too
+        for (int y = 2; y < 8; y++) {
+          arrows[0] |= demo_brightness(pixels, stride, x, track.origin.y + y) > 0.6;
+          arrows[1] |= demo_brightness(pixels, stride, x, track.origin.y + track.size.height - y) > 0.6;
+        }
+        told &= arrows[0] && arrows[1];
+        if (rails[i].height == 0)
+          told &= thumb.origin.y >= track.origin.y + 9
+               && thumb.origin.y + thumb.size.height <= track.origin.y + track.size.height - 9;
+      }
+    }
+    waytator_video_timeline_set_annotating(timeline, FALSE);
+    demo_rail_height(demo);
+    demo_expect(demo, told, "a single lane more in a direction has its arrow, clear of the thumb");
+  }
+  waytator_video_timeline_scroll_lanes(timeline, 5 * 22);
+  waytator_video_timeline_get_lanes_bar(timeline, &track, &thumb);
+  waytator_video_timeline_press(timeline, x, track.origin.y + 3, 0, FALSE);
+  waytator_video_timeline_release(timeline, x, track.origin.y + 3);
+  demo_expect(demo, timeline->scrolled == 4 * 22, "pressing an arrow goes up a lane");
+  waytator_video_timeline_press(timeline, x, track.origin.y + track.size.height - 3, 0, FALSE);
+  waytator_video_timeline_release(timeline, x, track.origin.y + track.size.height - 3);
+  demo_expect(demo, timeline->scrolled == 5 * 22, "or down one");
 
   //dragged from end to end, and past it, and pressed beside the thumb
   waytator_video_timeline_scroll_lanes(timeline, 0);
@@ -1221,7 +1260,7 @@ demo_check_bar(Demo *demo)
   waytator_video_timeline_press(timeline, x, thumb.origin.y + 3, 0, FALSE);
   demo_expect(demo, timeline->drag.mode == WAYTATOR_TIMELINE_DRAG_LANES_BAR && timeline->scrolled == 0,
               "pressing the thumb holds it where it is");
-  waytator_video_timeline_motion(timeline, x - 300, thumb.origin.y + 3 + (track.size.height - thumb.size.height) / 2);
+  waytator_video_timeline_motion(timeline, x - 300, thumb.origin.y + 3 + (track.size.height - 18 - thumb.size.height) / 2);
   demo_expect(demo, fabs(timeline->scrolled - 17 * 22 / 2.0) < 0.01, "half way down the track is half way down the lanes");
   waytator_video_timeline_motion(timeline, x, thumb.origin.y + 300);
   demo_expect(demo, timeline->scrolled == 17 * 22, "and it stops at the end");
@@ -1465,6 +1504,20 @@ demo_check_in_view(Demo *demo)
   waytator_video_timeline_scroll_lanes(timeline, 0);
   waytator_video_timeline_show_selected_objects(timeline);
   demo_expect(demo, demo_in_view(demo, ids[11]), "and it is scrolled back to when it is pressed on the video again");
+
+  //picked in a short window, which then has less room for the rail
+  waytator_video_timeline_set_selected_objects(timeline, NULL, 0);
+  demo_rail_height(demo);
+  waytator_video_timeline_scroll_lanes(timeline, 0);
+  waytator_video_timeline_set_selected_objects(timeline, &ids[4], 1);
+  waytator_video_timeline_set_annotating(timeline, TRUE);
+  demo_expect(demo, demo_rail_height_at(demo, 110) == 42 && demo_in_view(demo, ids[4]),
+              "what was picked stays in view when the rail gets lower");
+  demo_rail_height(demo);
+  waytator_video_timeline_scroll_lanes(timeline, 0);
+  demo_expect(demo, demo_rail_height_at(demo, 110) == 42 && timeline->scrolled == 0, "but isn't brought back when it was scrolled away from");
+  waytator_video_timeline_set_annotating(timeline, FALSE);
+  demo_rail_height(demo);
 
   //drawn, or a copy: selected right after it was added
   waytator_video_timeline_scroll_lanes(timeline, 0);
