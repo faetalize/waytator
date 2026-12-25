@@ -7,6 +7,65 @@ test_video_edit = executable(
 )
 test('video-edit', test_video_edit)
 
+#which chips and lanes the objects of a video get on their rail
+test_video_lanes = executable(
+  'test-video-lanes',
+  'test-video-lanes.c',
+  files('../src/waytator-video-lanes.c'),
+  waytator_video_edit_sources,
+  include_directories: waytator_include,
+  dependencies: [gobject_dep, m_dep],
+)
+test('video-lanes', test_video_lanes)
+
+#where a point of the source ends up through every crop, turn and flip, and back
+test_video_place = executable(
+  'test-video-place',
+  'test-video-place.c',
+  waytator_stroke_sources,
+  waytator_video_edit_sources,
+  waytator_video_overlay_sources,
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('video-place', test_video_place)
+
+#the objects of a video drawn as pictures, offscreen
+test_video_overlay = executable(
+  'test-video-overlay',
+  'test-video-overlay.c',
+  waytator_stroke_sources,
+  waytator_video_edit_sources,
+  waytator_video_overlay_sources,
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('video-overlay', test_video_overlay)
+
+#those pictures and the blurs put on made up frames of every format an export has them in
+test_video_compose = executable(
+  'test-video-compose',
+  'test-video-compose.c',
+  waytator_stroke_sources,
+  waytator_video_edit_sources,
+  waytator_video_overlay_sources,
+  waytator_video_compose_sources,
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep, video_deps],
+)
+test('video-compose', test_video_compose)
+
+#the blurs of the preview, drawn offscreen
+test_video_blur = executable(
+  'test-video-blur',
+  'test-video-blur.c',
+  files('../src/waytator-video-blur.c'),
+  waytator_video_edit_sources,
+  include_directories: waytator_include,
+  dependencies: [gio_unix_dep, gtk_dep, m_dep, video_deps],
+)
+test('video-blur', test_video_blur, timeout: 120)
+
 #makes its own videos to read, and draws frames offscreen when there is a display to draw on
 test_video_source = executable(
   'test-video-source',
@@ -26,7 +85,10 @@ test('video-source', test_video_source, timeout: 120)
 executable(
   'demo-video-timeline',
   'demo-video-timeline.c',
+  files('../src/waytator-video-lanes.c'),
   waytator_resources,
+  waytator_stroke_sources,
+  waytator_annotate_sources,
   waytator_video_edit_sources,
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep],
@@ -115,7 +177,10 @@ test_video_export = executable(
     '../src/waytator-video-profile.c',
     '../src/waytator-video-source.c',
   ),
+  waytator_stroke_sources,
   waytator_video_edit_sources,
+  waytator_video_overlay_sources,
+  waytator_video_compose_sources,
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep, video_deps],
   #lets the test break an encoder, see broken_encoder there
@@ -371,6 +436,18 @@ test_window_trash = executable(
 )
 test('window-trash', test_window_trash, timeout: 60)
 
+#drawing on a video and changing what was drawn, set up the same way
+test_video_annotate = executable(
+  'test-video-annotate',
+  'test-video-annotate.c',
+  'window-test.c',
+  include_directories: waytator_include,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+)
+test('video-annotate', test_video_annotate, timeout: 60)
+
 #the pen's dot cursor, drawn for the screen's scale
 test_dot_cursor = executable(
   'test-dot-cursor',
@@ -435,13 +512,46 @@ test('stroke', test_stroke)
 test_select = executable(
   'test-select',
   'test-select.c',
-  files('../src/waytator-select.c'),
+  waytator_stroke_types_sources,
+  waytator_stroke_sources,
+  waytator_annotate_sources,
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('select', test_select)
+
+#what annotating an image and a video share: the tools' sizes, snapping while drawing, and how a selection looks
+test_annotate = executable(
+  'test-annotate',
+  'test-annotate.c',
+  waytator_stroke_types_sources,
+  waytator_stroke_sources,
+  waytator_annotate_sources,
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('annotate', test_annotate)
+
+#a shortcut as it is typed, pressed on different layouts and written down
+test_keys = executable(
+  'test-keys',
+  'test-keys.c',
+  files('../src/waytator-keys.c'),
+  include_directories: waytator_include,
+  dependencies: [gtk_dep],
+)
+test('keys', test_keys)
+
+#the same drawn as key caps, offscreen
+test_keycaps = executable(
+  'test-keycaps',
+  'test-keycaps.c',
   waytator_stroke_types_sources,
   waytator_stroke_sources,
   include_directories: waytator_include,
   dependencies: [gtk_dep, adw_dep, m_dep],
 )
-test('select', test_select)
+test('keycaps', test_keycaps)
 
 #what a selection over the frozen screens takes in, on one screen and across several
 test_capture_area = executable(

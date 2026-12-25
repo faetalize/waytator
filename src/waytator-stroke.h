@@ -28,15 +28,15 @@ double waytator_stroke_point_width(const WaytatorStroke *stroke,
 void waytator_stroke_set_last_point(WaytatorStroke *stroke,
                                     double          x,
                                     double          y);
-//the box around a stroke before it is turned: the ink of a text or a freehand line, the two points of a shape
-//without its outline. FALSE when there is nothing to put a box around
+//the box around a stroke before it is turned: the ink of a text, of key caps or of a freehand line, the two points of a
+//shape without its outline. FALSE when there is nothing to put a box around
 gboolean waytator_stroke_get_bounds(const WaytatorStroke *stroke,
                                     double               *left,
                                     double               *top,
                                     double               *right,
                                     double               *bottom);
-//the point a stroke turns about: where a text starts, so that changing the text leaves it in place, and the middle
-//of the bounds of everything else
+//the point a stroke turns about: where a text starts, so that changing the text leaves it in place, the middle of key
+//caps, which is their one point for the same reason, and the middle of the bounds of everything else
 void waytator_stroke_get_pivot(const WaytatorStroke *stroke,
                                double               *x,
                                double               *y);
@@ -71,7 +71,7 @@ gboolean waytator_stroke_intersects_segment(const WaytatorStroke *stroke,
                                             double                x1,
                                             double                y1,
                                             double                radius);
-//a press within radius of the stroke's ink, or anywhere inside a filled shape
+//a press within radius of the stroke's ink, or anywhere inside a filled shape or a blur
 gboolean waytator_stroke_hit(const WaytatorStroke *stroke,
                              double                x,
                              double                y,

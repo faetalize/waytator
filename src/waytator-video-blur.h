@@ -1,0 +1,38 @@
+#pragma once
+
+//the blurs of a video in the preview, on the GPU. main thread only, inside a widget's snapshot
+
+#include <gtk/gtk.h>
+
+#include "waytator-video-object.h"
+
+G_BEGIN_DECLS
+
+//the pictures' cells made for the frame shown last, so drawing it again renders nothing. starts out all zero
+typedef struct {
+  //held, so another frame can't come to lie at its address and be taken for it
+  GdkTexture *frame;
+  //one for each blur level a Pixelate has been drawn at
+  GdkTexture *cells[8];
+} WaytatorVideoBlurCache;
+
+//lets go of the frame and its cells. call it when the video closes or the renderer goes
+void waytator_video_blur_cache_clear(WaytatorVideoBlurCache *cache);
+
+//covers the boxes of the blurs among objects and passes over the rest, so it takes what waytator_video_state_objects_at
+//gives. the snapshot has to be in pixels of the upright source picture, with the frame already drawn over all of its
+//width and height. frame is that same texture as it was decoded, of any size, and orientation the quarter turns
+//clockwise it needs to be upright. renderer is the window's, realized. a box is always covered whole, up to the edges of
+//the picture
+void waytator_video_blur_snapshot(GtkSnapshot            *snapshot,
+                                  GskRenderer            *renderer,
+                                  WaytatorVideoBlurCache *cache,
+                                  GdkTexture             *frame,
+                                  int                     width,
+                                  int                     height,
+                                  int                     orientation,
+                                  const GArray           *objects);
+//gets the GPU ready for Pixelate, whose first picture takes longer than a frame has. for an idle once Blur is picked
+void waytator_video_blur_warm_up(GskRenderer *renderer);
+
+G_END_DECLS

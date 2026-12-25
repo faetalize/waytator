@@ -1,5 +1,7 @@
 #include "waytator-stroke.h"
 
+#include "waytator-keycaps.h"
+
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -215,6 +217,9 @@ waytator_stroke_get_bounds(const WaytatorStroke *stroke,
   if (len == 0)
     return FALSE;
 
+  if (stroke->tool == WAYTATOR_TOOL_KEYS)
+    return waytator_keycaps_get_bounds(stroke, left, top, right, bottom);
+
   if (stroke->tool == WAYTATOR_TOOL_TEXT) {
     const WaytatorPoint *point = &g_array_index(stroke->points, WaytatorPoint, 0);
     cairo_text_extents_t extents;
@@ -273,7 +278,7 @@ waytator_stroke_get_pivot(const WaytatorStroke *stroke,
   if (stroke->points->len == 0)
     return;
 
-  if (stroke->tool == WAYTATOR_TOOL_TEXT) {
+  if (stroke->tool == WAYTATOR_TOOL_TEXT || stroke->tool == WAYTATOR_TOOL_KEYS) {
     *x = g_array_index(stroke->points, WaytatorPoint, 0).x;
     *y = g_array_index(stroke->points, WaytatorPoint, 0).y;
     return;
@@ -520,6 +525,11 @@ waytator_stroke_render_unturned(cairo_t              *cr,
 
   if (len == 0)
     return;
+
+  if (stroke->tool == WAYTATOR_TOOL_KEYS) {
+    waytator_keycaps_render(cr, stroke);
+    return;
+  }
 
   cairo_new_path(cr);
   cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
@@ -1010,13 +1020,14 @@ waytator_segment_intersects_rect(double x0,
   return TRUE;
 }
 
+//a text and key caps are taken hold of anywhere in their box, the gaps in them are too small to miss on purpose
 static gboolean
-waytator_text_intersects_segment(const WaytatorStroke *stroke,
-                                 double                x0,
-                                 double                y0,
-                                 double                x1,
-                                 double                y1,
-                                 double                radius)
+waytator_box_intersects_segment(const WaytatorStroke *stroke,
+                                double                x0,
+                                double                y0,
+                                double                x1,
+                                double                y1,
+                                double                radius)
 {
   double left;
   double top;
@@ -1050,8 +1061,8 @@ waytator_stroke_intersects_segment(const WaytatorStroke *stroke,
   waytator_stroke_from_image(stroke, &x0, &y0);
   waytator_stroke_from_image(stroke, &x1, &y1);
 
-  if (stroke->tool == WAYTATOR_TOOL_TEXT)
-    return waytator_text_intersects_segment(stroke, x0, y0, x1, y1, radius);
+  if (stroke->tool == WAYTATOR_TOOL_TEXT || stroke->tool == WAYTATOR_TOOL_KEYS)
+    return waytator_box_intersects_segment(stroke, x0, y0, x1, y1, radius);
 
   if (waytator_tool_is_shape(stroke->tool) && stroke->points->len >= 2) {
     const WaytatorPoint *start = &g_array_index(stroke->points, WaytatorPoint, 0);

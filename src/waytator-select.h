@@ -37,7 +37,8 @@ typedef struct {
   double reach;
 } WaytatorSelectMetrics;
 
-//everything but a blur, which is merged into the image as soon as it is drawn
+//what waytator_select_pick can pick: everything but a blur, which is merged into the image as soon as it is drawn. on a
+//video a blur stays an object of its own, so all the rest here works on one too, as on a rectangle that doesn't turn
 gboolean waytator_select_can_select(const WaytatorStroke *stroke);
 //the box around the stroke itself, see waytator_stroke_get_bounds, with padding added all round
 gboolean waytator_select_get_box(const WaytatorStroke *stroke,

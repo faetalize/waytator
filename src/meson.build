@@ -4,7 +4,16 @@ waytator_conf.set_quoted('WAYTATOR_VERSION', meson.project_version())
 #the lists below never name the same file twice between them, so a test can take any of them together
 waytator_stroke_types_sources = files('waytator-stroke-types.c')
 #drawing and measuring a stroke
-waytator_stroke_sources = files('waytator-stroke.c')
+waytator_stroke_sources = files(
+  'waytator-keycaps.c',
+  'waytator-keys.c',
+  'waytator-stroke.c',
+)
+#what the image editor's and the video editor's tools have in common
+waytator_annotate_sources = files(
+  'waytator-annotate.c',
+  'waytator-select.c',
+)
 
 #the edit model has no gtk in it, so the tests build it on its own
 waytator_video_edit_sources = [
@@ -15,10 +24,17 @@ waytator_video_edit_sources = [
     'waytator-video-object.c',
   ),
 ]
+#the objects of an edit as pictures, on their own and put on the frames of an export
+waytator_video_overlay_sources = files(
+  'waytator-video-overlay.c',
+  'waytator-video-place.c',
+)
+waytator_video_compose_sources = files('waytator-video-compose.c')
 waytator_include = include_directories('.')
 
 #everything but main.c, so the tests can open a real window
 waytator_sources = files(
+  'waytator-annotate.h',
   'waytator-canvas-input.c',
   'waytator-canvas-layout.c',
   'waytator-canvas-render.c',
@@ -56,6 +72,8 @@ waytator_sources = files(
   'waytator-incoming.c',
   'waytator-key-hint.c',
   'waytator-key-hint.h',
+  'waytator-keycaps.h',
+  'waytator-keys.h',
   'waytator-incoming.h',
   'waytator-instance.c',
   'waytator-instance.h',
@@ -103,7 +121,6 @@ waytator_sources = files(
   'waytator-render.h',
   'waytator-screenshot.c',
   'waytator-screenshot.h',
-  'waytator-select.c',
   'waytator-select.h',
   'waytator-settings.c',
   'waytator-settings.h',
@@ -114,11 +131,16 @@ waytator_sources = files(
   'waytator-transform.c',
   'waytator-transform.h',
   'waytator-types.h',
+  'waytator-video-annotate.c',
+  'waytator-video-annotate.h',
   'waytator-video-audio.c',
   'waytator-video-audio-output.c',
   'waytator-video-audio.h',
+  'waytator-video-blur.c',
+  'waytator-video-blur.h',
   'waytator-video-cache.c',
   'waytator-video-cache.h',
+  'waytator-video-compose.h',
   'waytator-video-copy.c',
   'waytator-video-copy.h',
   'waytator-video-edit.h',
@@ -129,7 +151,11 @@ waytator_sources = files(
   'waytator-video-export.c',
   'waytator-video-export.h',
   'waytator-video-frames.h',
+  'waytator-video-lanes.c',
+  'waytator-video-lanes.h',
   'waytator-video-object.h',
+  'waytator-video-overlay.h',
+  'waytator-video-place.h',
   'waytator-video-player.c',
   'waytator-video-player.h',
   'waytator-video-profile.c',
@@ -206,7 +232,10 @@ waytator_app = static_library(
   waytator_commit,
   waytator_resources,
   waytator_stroke_sources,
+  waytator_annotate_sources,
   waytator_video_edit_sources,
+  waytator_video_overlay_sources,
+  waytator_video_compose_sources,
   wayland_protocol_sources,
   c_args: waytator_c_args,
   dependencies: waytator_deps,
