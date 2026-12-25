@@ -1037,6 +1037,25 @@ demo_check_objects(Demo *demo)
               "an object that is gone is selected no more");
   waytator_video_edit_undo(edit);
 
+  //everything there is, right after it was added too
+  waytator_video_timeline_set_selection(timeline, S(5), S(8), WAYTATOR_VIDEO_RAIL_VIDEO);
+  count = demo->objects_changes;
+  waytator_video_timeline_select_all_objects(timeline);
+  demo_expect(demo, demo_has_selected(demo, 5, arrow) && demo_has_selected(demo, 5, text) && demo_has_selected(demo, 5, word[2])
+                    && demo->objects_changes == count + 1 && waytator_video_timeline_get_n_ranges(timeline) == 0,
+              "selecting all takes every object and lets go of the footage");
+  waytator_video_timeline_select_all_objects(timeline);
+  demo_expect(demo, demo->objects_changes == count + 1, "a second time it says nothing");
+  {
+    g_autoptr(WaytatorVideoEdit) empty = demo_make_edit();
+
+    waytator_video_timeline_set_edit(timeline, empty);
+    waytator_video_timeline_set_selection(timeline, S(5), S(8), WAYTATOR_VIDEO_RAIL_VIDEO);
+    waytator_video_timeline_select_all_objects(timeline);
+    demo_expect(demo, waytator_video_timeline_get_n_ranges(timeline) == 1, "without objects it leaves the footage selected");
+    waytator_video_timeline_set_edit(timeline, edit);
+  }
+
   //moving, over another chip and in one step to undo. the first one isn't let to catch on anything
   waytator_video_timeline_set_playhead(timeline, S(90));
   demo_drag_chip(demo, arrow, 0.5, 21.5, 0, FALSE);

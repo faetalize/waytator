@@ -4213,6 +4213,27 @@ waytator_video_timeline_set_selected_objects(WaytatorVideoTimeline *self,
 }
 
 void
+waytator_video_timeline_select_all_objects(WaytatorVideoTimeline *self)
+{
+  g_autoptr(WaytatorVideoState) state = NULL;
+  g_autoptr(GArray) ids = NULL;
+  const GArray *objects;
+
+  g_return_if_fail(WAYTATOR_IS_VIDEO_TIMELINE(self));
+
+  state = self->edit != NULL ? waytator_video_edit_get_state(self->edit) : NULL;
+  if (state == NULL)
+    return;
+
+  objects = waytator_video_state_get_objects(state);
+  ids = g_array_sized_new(FALSE, FALSE, sizeof(guint), objects->len);
+  for (guint i = 0; i < objects->len; i++)
+    g_array_append_val(ids, waytator_video_objects_get(objects, i)->id);
+  if (ids->len > 0)
+    waytator_video_timeline_take_objects(self, ids);
+}
+
+void
 waytator_video_timeline_set_annotating(WaytatorVideoTimeline *self,
                                        gboolean               annotating)
 {

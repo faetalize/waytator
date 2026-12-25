@@ -90,6 +90,8 @@ const guint *waytator_video_timeline_get_selected_objects(WaytatorVideoTimeline 
 void waytator_video_timeline_set_selected_objects(WaytatorVideoTimeline *self,
                                                   const guint           *ids,
                                                   guint                  n_ids);
+//selects every object of the edit, for a key like Ctrl+A. leaves everything as it is when there is none
+void waytator_video_timeline_select_all_objects(WaytatorVideoTimeline *self);
 //keeps the objects' rail as high as it is with objects on it, with a hint while it has none
 void waytator_video_timeline_set_annotating(WaytatorVideoTimeline *self,
                                             gboolean               annotating);
