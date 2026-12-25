@@ -924,9 +924,19 @@ test_writes_a_text(void)
   test_wait(test_find_entry(test) == NULL);
   g_assert_true(gtk_root_get_focus(GTK_ROOT(test->window)) == test_child(test, "view"));
 
+  //what is selected is what Enter opens, and once the playhead has gone on, and that is let go of, it begins the next one
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(test_find_entry(test))), ==, "One");
+  g_signal_emit_by_name(test_find_entry(test), "activate");
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+  test_wait(test_find_entry(test) == NULL);
+  test_press_key(test, GDK_KEY_Right, 0);
+
   //clicking away keeps what was typed, and so does whatever else closes it
   test_send_key(GDK_KEY_Return, 0);
   test_wait(test_find_entry(test) != NULL);
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(test_find_entry(test))), ==, "");
   gtk_editable_set_text(GTK_EDITABLE(test_find_entry(test)), "Two");
   gtk_popover_popdown(GTK_POPOVER(gtk_widget_get_ancestor(test_find_entry(test), GTK_TYPE_POPOVER)));
   g_assert_cmpuint(test_n_objects(test), ==, 2);
@@ -1017,6 +1027,7 @@ test_records_a_shortcut(void)
   g_assert_cmpint(test_stroke(test, 0)->tool, ==, WAYTATOR_TOOL_KEYS);
 
   //a new one without any is none
+  test_press_key(test, GDK_KEY_Right, 0);
   test_send_key(GDK_KEY_Return, 0);
   test_wait(test_find_entry(test) != NULL);
   test_listen_key(popover, "key-pressed", GDK_KEY_Shift_L, 0);

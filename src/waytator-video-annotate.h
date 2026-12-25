@@ -122,7 +122,7 @@ gboolean waytator_video_annotate_escape(WaytatorVideoAnnotate *self);
 void waytator_video_annotate_cancel(WaytatorVideoAnnotate *self);
 
 //a text and keys are typed in a popover of the owner's, and show on the video as they are typed. they are written from
-//a press on the video, or from one of the first two below, until the owner finishes it or something calls it off. a press
+//a press on the video, which with the tool for them changes the one it lands on, or from one of the first two below, until the owner finishes it or something calls it off. a press
 //beside it and another tool finish it too, and keep it
 
 //with Text or Keys as the tool, begins a new one where the last one of that tool was put, or low in the middle of the

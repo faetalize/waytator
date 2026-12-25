@@ -2739,6 +2739,23 @@ waytator_video_editor_escape(WaytatorVideoEditor *self)
   return FALSE;
 }
 
+//the words that are selected, or new ones where the last were. a second one right on top of the first is never meant
+static gboolean
+waytator_video_editor_write(WaytatorVideoEditor *self)
+{
+  guint n;
+  const guint *ids;
+
+  if (!self->annotating)
+    return FALSE;
+
+  ids = waytator_video_annotate_get_selected(self->annotate, &n);
+  if (n == 1 && !waytator_video_annotate_is_busy(self->annotate)
+      && waytator_video_annotate_write_object(self->annotate, ids[0]))
+    return TRUE;
+  return waytator_video_annotate_write_new(self->annotate);
+}
+
 gboolean
 waytator_video_editor_handle_key(WaytatorVideoEditor *self,
                                  guint                keyval,
@@ -2755,7 +2772,7 @@ waytator_video_editor_handle_key(WaytatorVideoEditor *self,
   if (waytator_video_editor_nudge(self, keyval, modifiers))
     return TRUE;
   if (modifiers == 0 && (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter))
-    return self->annotating && waytator_video_annotate_write_new(self->annotate);
+    return waytator_video_editor_write(self);
   if (!waytator_video_editor_claims_key(keyval, state))
     return FALSE;
 

@@ -552,17 +552,20 @@ waytator_video_annotate_is_inside(const WaytatorVideoPlace *place,
   return x >= place->x && x <= place->x + place->width && y >= place->y && y <= place->y + place->height;
 }
 
-//the topmost object with its ink within reach of a point of the source. everything that shows can be picked, a blur too
+//the topmost object with its ink within reach of a point of the source. everything that shows can be picked, a blur too.
+//tool is the only one whose objects count, or Select for all of them
 static const WaytatorVideoPlacedObject *
 waytator_video_annotate_pick(const GArray *showing,
+                             WaytatorTool  tool,
                              double        x,
                              double        y,
                              double        reach)
 {
   for (guint i = showing->len; i > 0; i--) {
     const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(showing, i - 1);
+    const WaytatorStroke *stroke = waytator_video_object_get_stroke(placed->object);
 
-    if (waytator_stroke_hit(waytator_video_object_get_stroke(placed->object), x, y, reach))
+    if ((tool == WAYTATOR_TOOL_SELECT || tool == stroke->tool) && waytator_stroke_hit(stroke, x, y, reach))
       return placed;
   }
   return NULL;
@@ -634,6 +637,19 @@ waytator_video_annotate_find(WaytatorVideoAnnotate    *self,
           handle = WAYTATOR_HANDLE_MOVE;
       }
     }
+    //a text or keys with the tool for them, or a new one would come to lie on top of it
+    if (handle == WAYTATOR_HANDLE_NONE && waytator_video_annotate_is_words(self->style.tool)) {
+      picked = waytator_video_annotate_pick(showing,
+                                            self->style.tool,
+                                            source_x,
+                                            source_y,
+                                            WAYTATOR_VIDEO_ANNOTATE_INK_REACH / scale);
+      if (picked == NULL)
+        return WAYTATOR_HANDLE_NONE;
+      if (ids != NULL)
+        g_array_append_val(ids, picked->id);
+      return WAYTATOR_HANDLE_MOVE;
+    }
     if (ids != NULL)
       g_array_append_vals(ids, self->selected->data, self->selected->len);
     return handle;
@@ -647,7 +663,7 @@ waytator_video_annotate_find(WaytatorVideoAnnotate    *self,
     return handle;
   }
 
-  picked = waytator_video_annotate_pick(showing, source_x, source_y, metrics.reach);
+  picked = waytator_video_annotate_pick(showing, WAYTATOR_TOOL_SELECT, source_x, source_y, metrics.reach);
   if (picked != NULL && !waytator_video_annotate_ids_have(self->selected, picked->id)) {
     if (ids != NULL)
       waytator_video_annotate_add_chip(state, picked->id, ids);
@@ -716,15 +732,16 @@ waytator_video_annotate_update_cursor(WaytatorVideoAnnotate *self)
     //a hand for what would be selected first, as it is in the image editor
     waytator_video_place_point_to_source(&place, &x, &y);
     picked = handle == WAYTATOR_HANDLE_MOVE
+             && (self->style.tool == WAYTATOR_TOOL_SELECT || waytator_video_annotate_is_words(self->style.tool))
            ? waytator_video_annotate_pick(showing,
+                                          self->style.tool,
                                           x,
                                           y,
                                           waytator_annotate_get_metrics(waytator_video_place_get_scale(&place),
                                                                         FALSE).reach)
            : NULL;
     waytator_video_annotate_set_cursor_name(self,
-                                            self->style.tool == WAYTATOR_TOOL_SELECT
-                                            && picked != NULL
+                                            picked != NULL
                                             && !waytator_video_annotate_ids_have(self->selected, picked->id)
                                               ? "pointer"
                                               : waytator_annotate_get_cursor_name(handle, FALSE));
@@ -1074,12 +1091,18 @@ waytator_video_annotate_begin_press(WaytatorVideoAnnotate *self,
   self->last_y = y;
 
   if (handle != WAYTATOR_HANDLE_NONE) {
+    const gboolean selected = ids->len > 0 && waytator_video_annotate_ids_equal(ids, self->selected);
+
     waytator_video_annotate_select(self, (const guint *) ids->data, ids->len);
     if (!self->active || self->edit == NULL)
       return;
     //with a drawing tool it is only being put right, and the next thing is still what the tool is for
-    if (self->style.tool == WAYTATOR_TOOL_SELECT)
+    if (self->style.tool == WAYTATOR_TOOL_SELECT) {
       self->just_drawn = FALSE;
+    } else if (!selected) {
+      self->just_drawn = TRUE;
+      self->drawn_at = waytator_video_view_get_position(self->view);
+    }
     waytator_video_annotate_begin_drag(self, &place, handle);
   } else if (self->style.tool == WAYTATOR_TOOL_SELECT || !waytator_video_annotate_is_inside(&place, x, y)) {
     waytator_video_annotate_select(self, NULL, 0);

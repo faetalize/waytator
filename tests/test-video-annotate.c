@@ -1785,6 +1785,59 @@ test_clicks_open_words(void)
   g_assert_false(waytator_video_annotate_write_object(test->annotate, 999));
 }
 
+//with the tool for it a text is taken hold of whether it is selected or not, or the new one would end up on top of it.
+//another tool draws over it, and so do the keys' over a text
+static void
+test_a_words_tool_takes_its_own(void)
+{
+  static const struct {
+    WaytatorTool tool;
+    const char *first;
+    const char *second;
+  } kinds[] = { { WAYTATOR_TOOL_TEXT, "One", "Two" }, { WAYTATOR_TOOL_KEYS, "A", "B" } };
+
+  for (guint i = 0; i < G_N_ELEMENTS(kinds); i++) {
+    g_autoptr(TestVideo) test = test_video_new();
+    const char *text;
+    guint first;
+
+    test_set_tool(test, kinds[i].tool);
+    test_press_and_release(test, 200, 200);
+    waytator_video_annotate_set_text(test->annotate, kinds[i].first);
+    waytator_video_annotate_finish_writing(test->annotate, TRUE);
+    first = test_object(test, 0)->id;
+    test_press_and_release(test, 400, 200);
+    waytator_video_annotate_set_text(test->annotate, kinds[i].second);
+    waytator_video_annotate_finish_writing(test->annotate, TRUE);
+    test_assert_selected(test, 1, test_object(test, 1)->id);
+
+    test_move(test, 204, 196);
+    g_assert_cmpstr(test_cursor_name(test), ==, "pointer");
+    test_press_and_release(test, 204, 196);
+    g_assert_true(waytator_video_annotate_get_writing(test->annotate, NULL, &text, NULL));
+    g_assert_cmpstr(text, ==, kinds[i].first);
+    test_assert_selected(test, 1, first);
+    waytator_video_annotate_finish_writing(test->annotate, TRUE);
+    g_assert_cmpuint(test_n_objects(test), ==, 2);
+
+    //what is in hand is still the tool for the next one, which begins wherever the playhead goes
+    test_seek(test, 3 * TEST_SECOND, FALSE);
+    test_assert_selected(test, 0);
+
+    //pulled along instead of clicked it moves
+    test_drag(test, 204, 196, 204, 296);
+    g_assert_false(waytator_video_annotate_get_writing(test->annotate, NULL, NULL, NULL));
+    g_assert_cmpuint(test_n_objects(test), ==, 2);
+    test_assert_point(test, 0, 0, 200, 300);
+
+    test_set_tool(test, kinds[1 - i].tool);
+    test_press_and_release(test, 404, 196);
+    g_assert_true(waytator_video_annotate_get_writing(test->annotate, NULL, &text, NULL));
+    g_assert_cmpstr(text, ==, "");
+    waytator_video_annotate_finish_writing(test->annotate, FALSE);
+  }
+}
+
 //typed words aren't lost to a press beside them or to another tool
 static void
 test_words_are_kept(void)
@@ -2391,6 +2444,7 @@ test_add_all(void)
   g_test_add_func("/video-annotate/big-words-stay-on-the-picture", test_big_words_stay_on_the_picture);
   g_test_add_func("/video-annotate/keys-are-written-one-way", test_keys_are_written_one_way);
   g_test_add_func("/video-annotate/clicks-open-words", test_clicks_open_words);
+  g_test_add_func("/video-annotate/a-words-tool-takes-its-own", test_a_words_tool_takes_its_own);
   g_test_add_func("/video-annotate/words-are-kept", test_words_are_kept);
   g_test_add_func("/video-annotate/everything-can-be-cut-short", test_everything_can_be_cut_short);
   g_test_add_func("/video-annotate/another-button-ends-a-drag", test_another_button_ends_a_drag);
