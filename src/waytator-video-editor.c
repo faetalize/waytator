@@ -16,6 +16,7 @@
 #include "waytator-video-export.h"
 #include "waytator-video-player.h"
 #include "waytator-video-proxy.h"
+#include "waytator-video-reach.h"
 #include "waytator-settings.h"
 #include "waytator-video-source.h"
 #include "waytator-video-thumbnails.h"
@@ -633,7 +634,8 @@ waytator_video_format_length(gint64 length)
   return g_strdup_printf("%s s", text);
 }
 
-//the objects selected on the rail and when they show, live while they are dragged there. NULL for none
+//the objects selected on the rail and when they show, live while they are dragged there. NULL for none. that they are
+//outside the picture comes right after what they are, as a narrow window cuts the end off
 static char *
 waytator_video_editor_describe_objects(WaytatorVideoEditor *self,
                                        WaytatorVideoState  *state)
@@ -644,13 +646,24 @@ waytator_video_editor_describe_objects(WaytatorVideoEditor *self,
   gint64 start = 0;
   gint64 end = 0;
   guint found = 0;
+  guint n_outside = 0;
+  int width;
+  int height;
+  WaytatorVideoPlace place;
   guint n;
   const guint *ids = waytator_video_timeline_get_selected_objects(self->timeline, &n);
+  const gboolean dragged = self->annotate != NULL && waytator_video_annotate_is_busy(self->annotate);
   g_autofree char *what = NULL;
   g_autofree char *length = NULL;
   g_autofree char *from = NULL;
   g_autofree char *to = NULL;
 
+  if (n == 0)
+    return NULL;
+
+  //the flips of a segment and how big it is shown make no difference to what is in the picture
+  waytator_video_state_get_output_size(state, &width, &height);
+  place = waytator_video_place_new_output(state, NULL, 0, 0, width, height);
   for (guint i = 0; i < n; i++) {
     const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(waytator_video_state_get_objects(state), ids[i]);
     WaytatorTool tool;
@@ -669,6 +682,9 @@ waytator_video_editor_describe_objects(WaytatorVideoEditor *self,
              && placed->start == first->start && placed->end == first->end;
     start = MIN(start, placed->start);
     end = MAX(end, placed->end);
+    //a drag on the video brings them in, though the edit only hears of it once it ends
+    if (!dragged && !waytator_video_reach_shows(&place, waytator_video_object_get_stroke(placed->object)))
+      n_outside++;
     found++;
   }
   if (found == 0)
@@ -678,6 +694,13 @@ waytator_video_editor_describe_objects(WaytatorVideoEditor *self,
     what = g_strdup(waytator_annotate_get_tool_name(waytator_video_object_get_stroke(first->object)->tool));
   else
     what = g_strdup_printf("%u %s", found, one_word ? "strokes" : "annotations");
+  if (n_outside > 0) {
+    char *inside = what;
+
+    what = n_outside == found ? g_strdup_printf("%s outside the picture", inside)
+                              : g_strdup_printf("%s, %u outside the picture", inside, n_outside);
+    g_free(inside);
+  }
   length = waytator_video_format_length(end - start);
   from = waytator_video_format_time(start, duration);
   to = waytator_video_format_time(end, duration);
@@ -1301,6 +1324,17 @@ waytator_video_editor_video_selection_changed(WaytatorVideoAnnotate *annotate,
 
 //the rail can have been scrolled away from it since it was selected
 static void
+waytator_video_editor_busy_changed(WaytatorVideoAnnotate *annotate,
+                                   GParamSpec            *pspec,
+                                   gpointer               user_data)
+{
+  (void) annotate;
+  (void) pspec;
+
+  waytator_video_editor_update_controls(WAYTATOR_VIDEO_EDITOR(user_data));
+}
+
+static void
 waytator_video_editor_object_pressed(WaytatorVideoAnnotate *annotate,
                                      gpointer               user_data)
 {
@@ -1594,6 +1628,7 @@ waytator_video_editor_make_annotate(WaytatorVideoEditor *self)
 
   g_signal_connect(self->annotate, "selection-changed", G_CALLBACK(waytator_video_editor_video_selection_changed), self);
   g_signal_connect(self->annotate, "area-changed", G_CALLBACK(waytator_video_editor_area_changed), self);
+  g_signal_connect(self->annotate, "notify::busy", G_CALLBACK(waytator_video_editor_busy_changed), self);
   g_signal_connect(self->annotate, "pressed", G_CALLBACK(waytator_video_editor_object_pressed), self);
   g_signal_connect(self->annotate, "pause", G_CALLBACK(waytator_video_editor_annotate_pause), self);
   g_signal_connect(self->annotate, "seek", G_CALLBACK(waytator_video_editor_annotate_seek), self);

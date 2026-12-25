@@ -953,6 +953,21 @@ test_undo_calls_off_a_drag(void)
 }
 
 //a button beside what is selected copies it to right after, where the playhead goes to show it
+//the last of the buttons beside what is selected: Edit, which a rectangle has no use for, Duplicate and Delete
+static GtkWidget *
+test_find_delete_button(TestEditor *test)
+{
+  GtkWidget *delete = NULL;
+  GtkWidget *overlay = test_child(test, "picture_overlay");
+
+  for (GtkWidget *child = gtk_widget_get_first_child(overlay); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+    if (gtk_widget_has_css_class(child, "overlay-action-group"))
+      delete = gtk_widget_get_last_child(child);
+  }
+  g_assert_nonnull(delete);
+  return delete;
+}
+
 static void
 test_duplicates(void)
 {
@@ -966,15 +981,8 @@ test_duplicates(void)
   test_drag(test, 0.2, 0.3, 0.3, 0.3);
   g_assert_cmpuint(test_n_selected(test), ==, 1);
   {
-    GtkWidget *delete = NULL;
-    GtkWidget *overlay = test_child(test, "picture_overlay");
+    GtkWidget *delete = test_find_delete_button(test);
 
-    //Edit, which a rectangle has no use for, Duplicate and Delete
-    for (GtkWidget *child = gtk_widget_get_first_child(overlay); child != NULL; child = gtk_widget_get_next_sibling(child)) {
-      if (gtk_widget_has_css_class(child, "overlay-action-group"))
-        delete = gtk_widget_get_last_child(child);
-    }
-    g_assert_nonnull(delete);
     test_wait(gtk_widget_get_mapped(delete));
     g_assert_false(gtk_widget_get_mapped(gtk_widget_get_first_child(gtk_widget_get_parent(delete))));
     test_click_on(test, gtk_widget_get_prev_sibling(delete));
@@ -1448,6 +1456,62 @@ test_many_at_once(void)
   test_touch(test, timeline, 2, 300, chips_y + 20 - 44);
   test_click_lane(test, 0);
   g_assert_cmpuint(test_selected(test), ==, ids[2]);
+}
+
+//a crop leaves annotations where they are and says so, and one that is picked on the rail can be pulled back in
+static void
+test_comes_back_from_outside(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorVideoEdit *edit = waytator_video_editor_get_edit(test->editor);
+  const WaytatorVideoCrop crop = { 160, 90, 160, 90 };
+  GtkWidget *view = test_child(test, "view");
+  double at_x;
+  double at_y;
+  double x;
+
+  test_press_key(test, GDK_KEY_r, 0);
+  test_drag(test, 0.1, 0.1, 0.2, 0.2);
+  x = g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x;
+  test_press_key(test, GDK_KEY_Escape, 0);
+  test_press_key(test, GDK_KEY_Escape, 0);
+  waytator_video_edit_set_crop(edit, &crop);
+  test_lay_out(test->window);
+  g_assert_cmpfloat(g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x, ==, x);
+
+  test_click_lane(test, 0);
+  g_assert_cmpstr(test_scope(test), ==, "Rectangle outside the picture, 3.00 s, 0:00.00 to 0:03.00");
+  //it says so as soon as it is, and Escape leaves it where it was
+  test_get_point(test, 0.3, 0.3, &at_x, &at_y);
+  test_lay_out(test->window);
+  test_pointer(test, TEST_WIRE_MOVE, view, at_x, at_y);
+  test_pointer(test, TEST_WIRE_PRESS, view, at_x, at_y);
+  g_assert_cmpstr(test_scope(test), ==, "Rectangle outside the picture, 3.00 s, 0:00.00 to 0:03.00");
+  test_pointer(test, TEST_WIRE_MOVE, view, at_x + 20, at_y);
+  g_assert_cmpstr(test_scope(test), ==, "Rectangle, 3.00 s, 0:00.00 to 0:03.00");
+  test_press_key(test, GDK_KEY_Escape, 0);
+  test_pointer(test, TEST_WIRE_RELEASE, view, at_x + 20, at_y);
+  g_assert_cmpstr(test_scope(test), ==, "Rectangle outside the picture, 3.00 s, 0:00.00 to 0:03.00");
+  test_clock += 1000;
+  test_drag(test, 0.3, 0.3, 0.33, 0.33);
+  g_assert_cmpfloat(g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x, >, x);
+  g_assert_cmpstr(test_scope(test), ==, "Rectangle, 3.00 s, 0:00.00 to 0:03.00");
+
+  //and with the keys
+  gtk_widget_activate_action(GTK_WIDGET(test->window), "win.undo", NULL);
+  g_assert_cmpfloat(g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x, ==, x);
+  test_click_lane(test, 0);
+  test_press_key(test, GDK_KEY_Right, GDK_ALT_MASK);
+  g_assert_cmpstr(test_scope(test), ==, "Rectangle, 3.00 s, 0:00.00 to 0:03.00");
+
+  //a copy comes to where it can be seen, the one it was made from stays outside
+  gtk_widget_activate_action(GTK_WIDGET(test->window), "win.undo", NULL);
+  test_click_lane(test, 0);
+  test_wait(gtk_widget_get_mapped(test_find_delete_button(test)));
+  test_click_on(test, gtk_widget_get_prev_sibling(test_find_delete_button(test)));
+  g_assert_cmpstr(test_scope(test), ==, "Rectangle, 3.00 s, 0:03.00 to 0:06.00");
+  test_press_key(test, GDK_KEY_a, GDK_CONTROL_MASK);
+  g_assert_cmpstr(test_scope(test), ==, "2 annotations, 1 outside the picture, 6.00 s, 0:00.00 to 0:06.00");
 }
 
 static void
@@ -1973,6 +2037,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/escape-one-level-at-a-time", test_escape_goes_back_one_level_at_a_time);
   g_test_add_func("/video-editor/delete-leaves-the-footage", test_delete_leaves_the_footage);
   g_test_add_func("/video-editor/many-at-once", test_many_at_once);
+  g_test_add_func("/video-editor/comes-back-from-outside", test_comes_back_from_outside);
   g_test_add_func("/video-editor/nudges", test_nudges);
   g_test_add_func("/video-editor/writes-a-text", test_writes_a_text);
   g_test_add_func("/video-editor/records-a-shortcut", test_records_a_shortcut);
