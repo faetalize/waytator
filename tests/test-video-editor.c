@@ -1427,6 +1427,11 @@ test_records_again_and_again(void)
   g_assert_true(test_is_listening(GTK_WIDGET(entry)));
   g_assert_true(gtk_widget_is_sensitive(again));
 
+  //a whole one counts before it was let go of
+  test_listen_key(popover, "key-pressed", GDK_KEY_d, 0);
+  test_click(again);
+  g_assert_cmpstr(gtk_editable_get_text(entry), ==, "");
+
   //what is half pressed is forgotten
   test_listen_key(popover, "key-pressed", GDK_KEY_Control_L, 0);
   g_assert_cmpstr(gtk_editable_get_text(entry), ==, "Ctrl+");
@@ -1435,7 +1440,7 @@ test_records_again_and_again(void)
   g_assert_true(test_is_listening(GTK_WIDGET(entry)));
   //and without another whole one, the last whole one is there again
   gtk_popover_popdown(GTK_POPOVER(popover));
-  g_assert_cmpstr(test_stroke(test, 0)->text, ==, "C");
+  g_assert_cmpstr(test_stroke(test, 0)->text, ==, "D");
 }
 
 //a compositor can take the keyboard while a key is down, and that it came up is never heard. it listens on as if it had

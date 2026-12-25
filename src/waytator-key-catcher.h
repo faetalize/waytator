@@ -27,5 +27,7 @@ void waytator_key_catcher_listen(WaytatorKeyCatcher *catcher);
 //without a word to func
 void waytator_key_catcher_stop(WaytatorKeyCatcher *catcher);
 gboolean waytator_key_catcher_is_listening(const WaytatorKeyCatcher *catcher);
+//it is listening and there is a whole shortcut, which only has to be let go of
+gboolean waytator_key_catcher_has_caught(const WaytatorKeyCatcher *catcher);
 
 G_END_DECLS

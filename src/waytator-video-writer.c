@@ -1,5 +1,6 @@
 #include "waytator-video-writer.h"
 
+#include "waytator-key-catcher.h"
 #include "waytator-keys.h"
 
 struct _WaytatorVideoWriter {
@@ -16,14 +17,10 @@ struct _WaytatorVideoWriter {
 
   //set while the entry is filled, which types nothing
   gboolean filling;
-  //every key goes into the shortcut, until a whole one was pressed and all of it let go of
-  gboolean listening;
-  //the whole one, NULL until there is one
-  char *caught;
-  //what was written before, for when listening ends without one
+  //made with the popover, and goes with it
+  WaytatorKeyCatcher *catcher;
+  //what was written before it listened, for when that ends without a shortcut
   char *before;
-  //the keys that went down while listening, by their keycodes
-  GArray *held;
 };
 
 static gboolean
@@ -53,12 +50,10 @@ waytator_video_writer_show(WaytatorVideoWriter *self,
 }
 
 static void
-waytator_video_writer_set_listening(WaytatorVideoWriter *self,
-                                    gboolean             listening)
+waytator_video_writer_show_listening(WaytatorVideoWriter *self)
 {
-  self->listening = listening;
-  g_clear_pointer(&self->caught, g_free);
-  g_array_set_size(self->held, 0);
+  const gboolean listening = waytator_key_catcher_is_listening(self->catcher);
+
   gtk_entry_set_placeholder_text(GTK_ENTRY(self->entry), listening ? "Press a shortcut" : NULL);
   gtk_stack_set_visible_child_name(self->hints, listening ? "listening" : "typing");
 }
@@ -78,190 +73,49 @@ waytator_video_writer_show_pressed(WaytatorVideoWriter *self,
   waytator_video_writer_show(self, text != NULL ? text : shortcut);
 }
 
-//every key press is taken from here on, whatever it would do otherwise. nothing in the popover but the popover itself has
-//the keyboard meanwhile, or the entry would type them too. again while it listens starts over, and the button for it is
-//never insensitive: GTK gives a button that was no clicks until the pointer moves
+static void
+waytator_video_writer_caught(const char *text,
+                             gboolean    done,
+                             gpointer    user_data)
+{
+  WaytatorVideoWriter *self = user_data;
+
+  waytator_video_writer_show_pressed(self, text);
+  if (!done)
+    return;
+
+  waytator_video_writer_show_listening(self);
+  gtk_widget_grab_focus(GTK_WIDGET(self->entry));
+  //all of it selected would be typed over by the next key
+  gtk_editable_set_position(self->entry, -1);
+}
+
+//every key press is taken from here on, whatever it would do otherwise. again while it listens starts over, and the button
+//for it is never insensitive: GTK gives a button that was no clicks until the pointer moves
 static void
 waytator_video_writer_listen(WaytatorVideoWriter *self)
 {
   //half a shortcut is nothing to come back to
-  if (!self->listening || self->caught != NULL) {
+  if (!waytator_key_catcher_is_listening(self->catcher) || waytator_key_catcher_has_caught(self->catcher)) {
     g_free(self->before);
     self->before = g_strdup(gtk_editable_get_text(self->entry));
   }
   waytator_video_writer_show(self, "");
-  waytator_video_writer_set_listening(self, TRUE);
-  gtk_widget_grab_focus(self->content);
+  waytator_key_catcher_listen(self->catcher);
+  waytator_video_writer_show_listening(self);
 }
 
 //without a whole shortcut what was there before comes back
 static void
 waytator_video_writer_stop_listening(WaytatorVideoWriter *self)
 {
-  if (!self->listening)
+  if (!waytator_key_catcher_is_listening(self->catcher))
     return;
 
-  if (self->caught == NULL)
+  if (!waytator_key_catcher_has_caught(self->catcher))
     waytator_video_writer_show(self, self->before);
-  waytator_video_writer_set_listening(self, FALSE);
-}
-
-static void
-waytator_video_writer_caught(WaytatorVideoWriter *self)
-{
-  waytator_video_writer_stop_listening(self);
-  gtk_widget_grab_focus(GTK_WIDGET(self->entry));
-  //all of it selected would be typed over by the next key
-  gtk_editable_set_position(self->entry, -1);
-}
-
-static gboolean
-waytator_video_writer_find_held(WaytatorVideoWriter *self,
-                                guint                keycode,
-                                guint               *index)
-{
-  for (guint i = 0; i < self->held->len; i++) {
-    if (g_array_index(self->held, guint, i) == keycode) {
-      *index = i;
-      return TRUE;
-    }
-  }
-  return FALSE;
-}
-
-//what a modifier's own key adds to the state, which an event only has from before it, 0 for any other key
-static GdkModifierType
-waytator_video_writer_get_modifier(guint keyval)
-{
-  switch (keyval) {
-  case GDK_KEY_Super_L:
-  case GDK_KEY_Super_R:
-    return GDK_SUPER_MASK;
-  case GDK_KEY_Control_L:
-  case GDK_KEY_Control_R:
-    return GDK_CONTROL_MASK;
-  //with Shift down Alt is Meta on many layouts
-  case GDK_KEY_Alt_L:
-  case GDK_KEY_Alt_R:
-  case GDK_KEY_Meta_L:
-  case GDK_KEY_Meta_R:
-    return GDK_ALT_MASK;
-  case GDK_KEY_Shift_L:
-  case GDK_KEY_Shift_R:
-    return GDK_SHIFT_MASK;
-  default:
-    return 0;
-  }
-}
-
-//the modifiers show as they go down and come up, before there is a whole shortcut
-static void
-waytator_video_writer_show_modifiers(WaytatorVideoWriter *self,
-                                     GdkModifierType      state)
-{
-  static const struct {
-    GdkModifierType modifier;
-    const char *name;
-  } modifiers[] = {
-    { GDK_SUPER_MASK, "Super+" }, { GDK_CONTROL_MASK, "Ctrl+" }, { GDK_ALT_MASK, "Alt+" }, { GDK_SHIFT_MASK, "Shift+" },
-  };
-  g_autoptr(GString) text = g_string_new(NULL);
-
-  for (guint i = 0; i < G_N_ELEMENTS(modifiers); i++) {
-    if ((state & modifiers[i].modifier) != 0)
-      g_string_append(text, modifiers[i].name);
-  }
-  waytator_video_writer_show_pressed(self, text->str);
-}
-
-static gboolean
-waytator_video_writer_listen_pressed(GtkEventControllerKey *controller,
-                                     guint                  keyval,
-                                     guint                  keycode,
-                                     GdkModifierType        state,
-                                     gpointer               user_data)
-{
-  WaytatorVideoWriter *self = user_data;
-  GdkEvent *event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
-  g_autofree GdkKeymapKey *keys = NULL;
-  g_autofree guint *keyvals = NULL;
-  guint index;
-  int n_entries = 0;
-
-  if (!self->listening)
-    return FALSE;
-
-  if (!waytator_video_writer_find_held(self, keycode, &index))
-    g_array_append_val(self->held, keycode);
-  //the first whole one counts, not what is pressed on top of it
-  if (self->caught != NULL)
-    return TRUE;
-
-  gdk_display_map_keycode(gtk_widget_get_display(self->popover), keycode, &keys, &keyvals, &n_entries);
-  self->caught = waytator_keys_from_press(keyval,
-                                          state,
-                                          event != NULL ? (int) gdk_key_event_get_layout(event) : 0,
-                                          keys,
-                                          keyvals,
-                                          n_entries);
-  if (self->caught != NULL)
-    waytator_video_writer_show_pressed(self, self->caught);
-  else
-    waytator_video_writer_show_modifiers(self, state | waytator_video_writer_get_modifier(keyval));
-  return TRUE;
-}
-
-static void
-waytator_video_writer_listen_released(GtkEventControllerKey *controller,
-                                      guint                  keyval,
-                                      guint                  keycode,
-                                      GdkModifierType        state,
-                                      gpointer               user_data)
-{
-  WaytatorVideoWriter *self = user_data;
-  guint index;
-
-  (void) controller;
-
-  //one that was down before, like the Enter that began this, comes up without having gone down here
-  if (!self->listening || !waytator_video_writer_find_held(self, keycode, &index))
-    return;
-
-  g_array_remove_index(self->held, index);
-  if (self->caught == NULL)
-    waytator_video_writer_show_modifiers(self, state & ~waytator_video_writer_get_modifier(keyval));
-  else if (self->held->len == 0)
-    waytator_video_writer_caught(self);
-}
-
-//the keyboard went to another window, by a key the compositor keeps for itself. whatever was down comes up over there, and
-//waiting for it here would go on taking every key
-static void
-waytator_video_writer_keyboard_left(GtkEventControllerFocus *controller,
-                                    gpointer                 user_data)
-{
-  WaytatorVideoWriter *self = user_data;
-
-  (void) controller;
-
-  if (!self->listening)
-    return;
-
-  g_array_set_size(self->held, 0);
-  if (self->caught == NULL)
-    waytator_video_writer_show_modifiers(self, 0);
-}
-
-static void
-waytator_video_writer_keyboard_came(GtkEventControllerFocus *controller,
-                                    gpointer                 user_data)
-{
-  WaytatorVideoWriter *self = user_data;
-
-  (void) controller;
-
-  if (self->listening && self->caught != NULL && self->held->len == 0)
-    waytator_video_writer_caught(self);
+  waytator_key_catcher_stop(self->catcher);
+  waytator_video_writer_show_listening(self);
 }
 
 //after the entry had its turn, whose input method may have an Escape of its own
@@ -370,10 +224,8 @@ static void
 waytator_video_writer_build(WaytatorVideoWriter *self)
 {
   GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  GtkEventController *listen = gtk_event_controller_key_new();
   GtkEventController *keys = gtk_event_controller_key_new();
   GtkEventController *focus = gtk_event_controller_focus_new();
-  GtkEventController *keyboard = gtk_event_controller_focus_new();
 
   self->popover = gtk_popover_new();
   gtk_popover_set_has_arrow(GTK_POPOVER(self->popover), FALSE);
@@ -396,16 +248,11 @@ waytator_video_writer_build(WaytatorVideoWriter *self)
   gtk_popover_set_child(GTK_POPOVER(self->popover), self->content);
   gtk_widget_set_parent(self->popover, self->view);
 
-  //on the popover and ahead of everything in it, the window doesn't hear the keys while it is open
-  gtk_event_controller_set_propagation_phase(listen, GTK_PHASE_CAPTURE);
-  g_signal_connect(listen, "key-pressed", G_CALLBACK(waytator_video_writer_listen_pressed), self);
-  g_signal_connect(listen, "key-released", G_CALLBACK(waytator_video_writer_listen_released), self);
-  gtk_widget_add_controller(self->popover, listen);
+  //the window doesn't hear the keys while the popover is open. nothing in it but its content has the keyboard while it
+  //listens, or the entry would type them too
+  self->catcher = waytator_key_catcher_new(self->popover, self->content, waytator_video_writer_caught, self);
   g_signal_connect(keys, "key-pressed", G_CALLBACK(waytator_video_writer_key_pressed), self);
   gtk_widget_add_controller(self->popover, keys);
-  g_signal_connect(keyboard, "leave", G_CALLBACK(waytator_video_writer_keyboard_left), self);
-  g_signal_connect(keyboard, "enter", G_CALLBACK(waytator_video_writer_keyboard_came), self);
-  gtk_widget_add_controller(self->content, keyboard);
   g_signal_connect(focus, "enter", G_CALLBACK(waytator_video_writer_entry_focused), self);
   gtk_widget_add_controller(GTK_WIDGET(self->entry), focus);
   g_signal_connect(self->entry, "changed", G_CALLBACK(waytator_video_writer_changed), self);
@@ -426,7 +273,8 @@ waytator_video_writer_open(WaytatorVideoWriter *self)
 
   waytator_video_annotate_get_writing(self->annotate, NULL, &text, &area);
   waytator_video_writer_fill(self, text);
-  waytator_video_writer_set_listening(self, FALSE);
+  waytator_key_catcher_stop(self->catcher);
+  waytator_video_writer_show_listening(self);
   gtk_accessible_update_property(GTK_ACCESSIBLE(self->entry),
                                  GTK_ACCESSIBLE_PROPERTY_LABEL, keys ? "Shortcut" : "Text",
                                  -1);
@@ -462,7 +310,7 @@ waytator_video_writer_writing_changed(WaytatorVideoAnnotate *annotate,
   if (self->popover == NULL)
     return;
   //what it says is settled, whatever listening would have made of it
-  self->listening = FALSE;
+  waytator_key_catcher_stop(self->catcher);
   gtk_popover_popdown(GTK_POPOVER(self->popover));
 }
 
@@ -486,7 +334,6 @@ waytator_video_writer_new(WaytatorVideoAnnotate *annotate,
 
   self->annotate = g_object_ref(annotate);
   self->view = view;
-  self->held = g_array_new(FALSE, FALSE, sizeof(guint));
   g_signal_connect(annotate, "writing-changed", G_CALLBACK(waytator_video_writer_writing_changed), self);
   g_signal_connect(annotate, "area-changed", G_CALLBACK(waytator_video_writer_area_changed), self);
   return self;
@@ -495,17 +342,15 @@ waytator_video_writer_new(WaytatorVideoAnnotate *annotate,
 void
 waytator_video_writer_free(WaytatorVideoWriter *self)
 {
-  //the popover gives up the keyboard as it goes
-  self->listening = FALSE;
   g_signal_handlers_disconnect_by_data(self->annotate, self);
   if (self->popover != NULL) {
+    //the popover gives up the keyboard as it goes
+    waytator_key_catcher_stop(self->catcher);
     g_signal_handlers_disconnect_by_data(self->popover, self);
     g_signal_handlers_disconnect_by_data(self->entry, self);
     gtk_widget_unparent(self->popover);
   }
   g_clear_object(&self->annotate);
-  g_array_unref(self->held);
-  g_free(self->caught);
   g_free(self->before);
   g_free(self);
 }

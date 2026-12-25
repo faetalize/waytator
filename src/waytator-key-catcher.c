@@ -230,3 +230,9 @@ waytator_key_catcher_is_listening(const WaytatorKeyCatcher *catcher)
 {
   return catcher->listening;
 }
+
+gboolean
+waytator_key_catcher_has_caught(const WaytatorKeyCatcher *catcher)
+{
+  return catcher->caught != NULL;
+}
