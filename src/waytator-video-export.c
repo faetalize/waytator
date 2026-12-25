@@ -31,6 +31,8 @@
 #define WAYTATOR_EXPORT_MIN_BITS_PER_PIXEL 0.04
 //a keyframe every this many seconds, so players can seek the result quickly
 #define WAYTATOR_EXPORT_KEYFRAME_SECONDS 2
+//more than this makes 4K no faster, and each takes up its own memory on the gpu
+#define WAYTATOR_EXPORT_PICTURES_AHEAD 4
 //one graph per way a frame can be turned and flipped, and per kind of frame coming in
 #define WAYTATOR_EXPORT_MAX_GRAPHS 16
 
@@ -836,6 +838,10 @@ waytator_export_new_video_encoder(WaytatorExporter  *exporter,
   if (profile->codec != WAYTATOR_VIDEO_CODEC_GIF)
     waytator_video_encoder_configure(encoder, plan->video_bitrate > 0 ? -1 : profile->quality,
                                      WAYTATOR_EXPORT_KEYFRAME_SECONDS, WAYTATOR_VIDEO_ENCODE_SAVE);
+  //how many pictures the gpu is given before the first of them has to be done. with the 2 it has by default, it runs out
+  //of them while annotations are put on the next one
+  if (plan->vaapi_encode)
+    av_opt_set_int(encoder->priv_data, "async_depth", WAYTATOR_EXPORT_PICTURES_AHEAD, 0);
   return encoder;
 }
 
