@@ -5,10 +5,15 @@
 //does. nothing in it but the C library and the kernel's names for keys, no memory of its own, and any thread can use it.
 //
 //what it is all for: nothing here gives away what somebody types, whatever it is asked to listen for and by whom. a key that
-//types something, and any key not known to type nothing, is only ever reported while Ctrl, Alt or Super is held down with it.
+//types something, and any key not known to type nothing, is only ever reported while Ctrl, Alt or Super is held down with it,
+//on the same keyboard. a program can plug in a made up keyboard of its own and hold Ctrl on that one for good, which would
+//turn everything typed on the real one into a shortcut.
 //Shift isn't enough, and neither is the right Alt key, which types characters on many layouts. Caps Lock is, for the many
-//who have Ctrl there: so a letter pressed while Caps Lock itself is still held down is the one thing asking can get at
+//who have Ctrl there. what a key is goes by the kernel, which knows nothing of layouts: asking can get at a letter pressed
+//while Caps Lock itself is still held down, and at the characters of a layout that puts them on the left Alt, on Ctrl, on
+//Super, or on a key that types nothing on others
 
+#include <linux/input-event-codes.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -18,7 +23,7 @@
 //  modifier ctrl|alt|shift|super <code>...     the keys that are this modifier, at most one line for each of the four
 //  shortcut <index> <modifiers> <code>...      a key to be pressed with exactly these modifiers, which are the same words
 //                                              joined by +, or - for none. any of the codes is that key
-//  go                                          the last one
+//  go                                          the last one, after at least one shortcut
 //
 //a code is the kernel's number of a key, see linux/input-event-codes.h, and an index any number of the sender's below
 //WAYTATOR_SHORTCUT_MAX_SHORTCUTS. an index can come again, for a shortcut that is pressed in more than one way. words and
@@ -116,6 +121,15 @@ WaytatorShortcutRefusal waytator_shortcut_orders_read(WaytatorShortcutOrders *or
 //for the helper to say on stderr and for logs, not for people using waytator. static, never NULL
 const char *waytator_shortcut_refusal_describe(WaytatorShortcutRefusal refusal);
 
+//a bit for each key of a keyboard, in the kernel's order, as EVIOCGBIT and EVIOCGKEY fill it in
+typedef struct {
+  unsigned long bits[KEY_MAX / (8 * sizeof(unsigned long)) + 1];
+} WaytatorShortcutKeys;
+
+//whether a keyboard with these keys is worth reading: it has a modifier, or a key of one of the shortcuts
+bool waytator_shortcut_orders_need(const WaytatorShortcutOrders *orders,
+                                   const WaytatorShortcutKeys   *keys);
+
 //whether a key needs Ctrl, Alt or Super before it is listened for: letters, digits, punctuation, Space, the keypad and
 //everything that isn't on the list of keys that type nothing. for leaving a code out of a shortcut that has others
 bool waytator_shortcut_code_types(unsigned code);
@@ -129,19 +143,17 @@ typedef struct {
 
 //no key down on any keyboard
 void waytator_shortcut_held_init(WaytatorShortcutHeld *held);
-//what is down on a keyboard now, a bit for each code from the lowest of the first byte on, as EVIOCGKEY gives it. for when
-//it is first opened, and after the kernel had to drop some of its events
-void waytator_shortcut_held_sync(WaytatorShortcutHeld *held,
-                                 unsigned              keyboard,
-                                 const uint8_t        *keys,
-                                 size_t                size);
+//what is down on a keyboard now. for when it is first opened, and after the kernel had to drop some of its events
+void waytator_shortcut_held_sync(WaytatorShortcutHeld       *held,
+                                 unsigned                    keyboard,
+                                 const WaytatorShortcutKeys *keys);
 //the keyboard went away
 void waytator_shortcut_held_forget(WaytatorShortcutHeld *held,
                                    unsigned              keyboard);
 //takes one EV_KEY event of a keyboard and gives the index of the shortcut it is the press of, or -1. that takes a press, not
 //a key coming up or repeating, and the modifiers of the shortcut held on whichever keyboards, with none of the other nine
-//keys down. of two shortcuts it could be, it is the one that was added first. the modifiers that are down are looked at once
-//more here for a key that types, so what this file promises doesn't rest on the orders having been checked
+//keys down. of two shortcuts it could be, it is the one that was added first. for a key that types, Ctrl, Alt or Super has to
+//be down on the same keyboard, whatever is in orders, so what this file promises doesn't rest on them having been checked
 int waytator_shortcut_press(const WaytatorShortcutOrders *orders,
                             WaytatorShortcutHeld         *held,
                             unsigned                      keyboard,
