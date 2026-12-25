@@ -33,6 +33,11 @@ typedef struct _WaytatorShortcutListener WaytatorShortcutListener;
 gboolean waytator_shortcut_listener_check(const char *shortcut,
                                           GError    **error);
 
+//whether two shortcuts are the same keys, whatever their labels, for the preferences to refuse the second. FALSE for one that
+//isn't a single key with any of Ctrl, Alt, Shift and Super
+gboolean waytator_shortcut_listener_is_same(const char *first,
+                                            const char *second);
+
 //starts listening for the shortcuts, a list ended by NULL, copied. the ones waytator_shortcut_listener_check wouldn't take
 //are left out with a warning, since a layout can have lost a key since they were written, and it fails when none is left.
 //asks for the password unless the user may read the keyboards already, and is ready once that is done and the keyboards are

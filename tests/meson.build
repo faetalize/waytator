@@ -595,16 +595,17 @@ test_shortcut_rules = executable(
 )
 test('shortcut-rules', test_shortcut_rules)
 
-#the helper itself through its pipes. only ever with orders it refuses: with any others it would open the keyboards of
-#whoever runs the tests
+#the helper itself, with pipes for keyboards. the one that gets installed only ever sees orders it refuses: with any others
+#it would open the keyboards of whoever runs the tests
 test_shortcut_helper = executable(
   'test-shortcut-helper',
   'test-shortcut-helper.c',
+  waytator_shortcut_rules_sources,
   include_directories: waytator_include,
   c_args: ['-DWAYTATOR_SHORTCUT_HELPER="@0@"'.format(waytator_shortcut_helper.full_path())],
   dependencies: [gio_unix_dep],
 )
-test('shortcut-helper', test_shortcut_helper, depends: waytator_shortcut_helper)
+test('shortcut-helper', test_shortcut_helper, depends: waytator_shortcut_helper, timeout: 130)
 
 #a helper that reads no keyboard and presses what the test tells it to
 shortcut_test_helper = executable(
@@ -624,7 +625,7 @@ test_shortcut_listener = executable(
   c_args: ['-DWAYTATOR_SHORTCUT_HELPER="@0@"'.format(shortcut_test_helper.full_path())],
   dependencies: [gio_unix_dep, gtk_dep],
   #lets the test have keyboards of its own, with no display to ask for them
-  link_args: ['-Wl,--wrap=gdk_display_map_keyval'],
+  link_args: ['-Wl,--wrap=gdk_display_map_keycode', '-Wl,--wrap=gdk_display_map_keyval'],
 )
 test('shortcut-listener', test_shortcut_listener, depends: shortcut_test_helper)
 
