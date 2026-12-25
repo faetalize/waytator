@@ -14,6 +14,7 @@
 #include "waytator-capture-overlay.h"
 #include "waytator-config.h"
 #include "waytator-record-writer.h"
+#include "waytator-recorded-export.h"
 #include "waytator-recorded-keys.h"
 #include "waytator-recorded-objects.h"
 #include "waytator-recorder.h"
@@ -232,6 +233,11 @@ __wrap_waytator_recorder_begin(WaytatorRecorder *recorder,
   };
 
   recorder->path = g_build_filename(recorder->folder, "recording.mp4", NULL);
+  //the real one looks for a free name too
+  if (g_file_test(recorder->path, G_FILE_TEST_EXISTS)) {
+    g_free(recorder->path);
+    recorder->path = g_build_filename(recorder->folder, "recording 2.mp4", NULL);
+  }
   options.path = recorder->path;
   g_assert_cmpint(g_mkdir_with_parents(recorder->folder, 0700), ==, 0);
   recorder->start_time = g_get_monotonic_time();
@@ -304,6 +310,66 @@ __wrap_waytator_recorder_stop_finish(WaytatorRecorder *recorder,
   (void) recorder;
 
   return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+//----- putting the caps on, which is the real thing, only that it can be made to take as long as a test needs
+
+typedef struct {
+  GFile *file;
+  int rate;
+  GCancellable *cancellable;
+  WaytatorVideoExportProgress progress;
+  gpointer progress_data;
+  GAsyncReadyCallback callback;
+  gpointer user_data;
+} Held;
+
+static struct {
+  gboolean hold;
+  Held *held;
+} exports;
+
+void __real_waytator_recorded_export_async(GFile *file, int rate, GCancellable *cancellable, WaytatorVideoExportProgress progress,
+                                           gpointer progress_data, GAsyncReadyCallback callback, gpointer user_data);
+void __wrap_waytator_recorded_export_async(GFile *file, int rate, GCancellable *cancellable, WaytatorVideoExportProgress progress,
+                                           gpointer progress_data, GAsyncReadyCallback callback, gpointer user_data);
+
+void
+__wrap_waytator_recorded_export_async(GFile                      *file,
+                                      int                         rate,
+                                      GCancellable               *cancellable,
+                                      WaytatorVideoExportProgress progress,
+                                      gpointer                    progress_data,
+                                      GAsyncReadyCallback         callback,
+                                      gpointer                    user_data)
+{
+  const Held held = { file, rate, cancellable, progress, progress_data, callback, user_data };
+
+  if (!exports.hold) {
+    __real_waytator_recorded_export_async(file, rate, cancellable, progress, progress_data, callback, user_data);
+    return;
+  }
+
+  g_assert_null(exports.held);
+  exports.held = g_memdup2(&held, sizeof held);
+  g_object_ref(file);
+}
+
+static gboolean
+is_held(void)
+{
+  return exports.held != NULL;
+}
+
+static void
+let_go(void)
+{
+  g_autofree Held *held = g_steal_pointer(&exports.held);
+
+  exports.hold = FALSE;
+  __real_waytator_recorded_export_async(held->file, held->rate, held->cancellable, held->progress, held->progress_data,
+                                        held->callback, held->user_data);
+  g_object_unref(held->file);
 }
 
 //----- a recording from its start to its end
@@ -383,6 +449,7 @@ set_up(Fixture      *fixture,
   fixture->allowed = in_folder("allowed");
   memset(&recorder_did, 0, sizeof recorder_did);
   memset(&ended, 0, sizeof ended);
+  memset(&exports, 0, sizeof exports);
   g_string_truncate(said, 0);
   g_setenv("WAYTATOR_TEST_HELPER", "waiting", TRUE);
   g_setenv("WAYTATOR_TEST_PKEXEC", "deny", TRUE);
@@ -1162,8 +1229,6 @@ test_export_fails(Fixture      *fixture,
   g_assert_nonnull(strstr(said->str, "They show when you open it in waytator."));
 }
 
-//----- the button on the overlay
-
 static GtkWidget *
 find_widget(GtkWidget *widget,
             GType      type,
@@ -1185,6 +1250,116 @@ find_widget(GtkWidget *widget,
   }
   return NULL;
 }
+
+static gboolean
+are_both_over(void)
+{
+  return ended.overs == 2;
+}
+
+//the text of the time or of how far saving is, on the only bar there is. NULL without one
+static const char *
+get_bar_text(void)
+{
+  GListModel *toplevels = gtk_window_get_toplevels();
+  GtkWidget *label = NULL;
+
+  for (guint i = 0; i < g_list_model_get_n_items(toplevels); i++) {
+    g_autoptr(GtkWindow) toplevel = g_list_model_get_item(toplevels, i);
+
+    if (g_strcmp0(gtk_window_get_title(toplevel), "Recording") != 0 || !gtk_widget_get_visible(GTK_WIDGET(toplevel)))
+      continue;
+    g_assert_null(label);
+    label = find_widget(GTK_WIDGET(toplevel), GTK_TYPE_LABEL, NULL);
+    g_assert_nonnull(label);
+  }
+  return label != NULL ? gtk_label_get_text(GTK_LABEL(label)) : NULL;
+}
+
+//a recording with a press that is saved and has its caps yet to be put on, and a second one without any that has started since
+static void
+start_two(Fixture *fixture)
+{
+  write_settings(TRUE, "Super+T: Open terminal;", TRUE);
+  exports.hold = TRUE;
+  start_with(fixture, edit, 0, TRUE);
+  wait_until(is_recording);
+  run_for(300);
+  press(fixture);
+  run_for(700);
+  waytator_recording_end();
+  wait_until(is_held);
+  g_assert_false(waytator_recording_is_active());
+  g_assert_cmpuint(ended.overs, ==, 0);
+  g_assert_cmpstr(get_bar_text(), ==, "Saving…");
+
+  start_with(fixture, edit, 0, TRUE);
+  wait_until(is_recording);
+  g_assert_cmpuint(recorder_did.begun, ==, 2);
+  //the bar of the first would be in its picture, and in the way of its own
+  run_for(300);
+  g_assert_cmpstr(get_bar_text(), ==, "0:00");
+}
+
+//putting the caps on takes about as long as the recording did, and the next one doesn't have to wait for that. the first is
+//done while the second still records, which goes on as if nothing were
+static void
+test_next_meanwhile(Fixture      *fixture,
+                    gconstpointer data)
+{
+  g_autofree char *second = g_build_filename(fixture->folder, "recording 2.mp4", NULL);
+  gint64 started;
+
+  (void) data;
+
+  start_two(fixture);
+  started = waytator_recording_get_start_time();
+  let_go();
+  wait_until(is_over);
+  assert_caps(fixture->path, TRUE);
+  assert_caps(fixture->copied, TRUE);
+  g_assert_nonnull(strstr(said->str, "/recordings and copied to the clipboard."));
+  g_string_truncate(said, 0);
+
+  g_assert_cmpint(waytator_recording_get_start_time(), ==, started);
+  g_assert_nonnull(get_bar_text());
+  run_for(700);
+  waytator_recording_end();
+  wait_until(are_both_over);
+  assert_caps(second, FALSE);
+  assert_caps(fixture->copied, FALSE);
+  g_assert_nonnull(strstr(said->str, "/recordings and copied to the clipboard."));
+  assert_caps(fixture->path, TRUE);
+  g_assert_cmpuint(ended.edits, ==, 0);
+}
+
+//the other way round the clipboard keeps the newer one, and nothing says that the older is on it
+static void
+test_next_is_first(Fixture      *fixture,
+                   gconstpointer data)
+{
+  g_autofree char *second = g_build_filename(fixture->folder, "recording 2.mp4", NULL);
+
+  (void) data;
+
+  start_two(fixture);
+  run_for(700);
+  waytator_recording_end();
+  wait_until(is_over);
+  assert_caps(second, FALSE);
+  assert_caps(fixture->copied, FALSE);
+  g_assert_nonnull(strstr(said->str, "/recordings and copied to the clipboard."));
+  g_string_truncate(said, 0);
+  g_assert_false(waytator_recording_is_active());
+
+  let_go();
+  wait_until(are_both_over);
+  assert_caps(fixture->path, TRUE);
+  assert_caps(fixture->copied, FALSE);
+  g_assert_nonnull(strstr(said->str, "/recordings.\n"));
+}
+
+//----- the button on the overlay
 
 static WaytatorRecordChoice *chosen;
 
@@ -1469,6 +1644,8 @@ add_tests(void)
   ADD("called-off", test_called_off);
   ADD("called-off-late", test_called_off_late);
   ADD("prompt-stays-out", test_prompt_stays_out);
+  ADD("next-meanwhile", test_next_meanwhile);
+  ADD("next-is-first", test_next_is_first);
   ADD("export-fails", test_export_fails);
   ADD("overlay", test_overlay);
   ADD("preferences", test_preferences);

@@ -644,6 +644,7 @@ test_recording_shortcuts = executable(
     '-Wl,--wrap=g_subprocess_launcher_spawnv',
     '-Wl,--wrap=gdk_display_map_keycode',
     '-Wl,--wrap=gdk_display_map_keyval',
+    '-Wl,--wrap=waytator_recorded_export_async',
     '-Wl,--wrap=waytator_recorder_begin',
     '-Wl,--wrap=waytator_recorder_free',
     '-Wl,--wrap=waytator_recorder_get_start_time',
