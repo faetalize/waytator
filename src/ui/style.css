@@ -748,8 +748,12 @@ popover .zoom-row button.selected-tool:hover {
   font-feature-settings: "tnum";
 }
 
-/* the video editor's timeline draws itself. this only hands it the accent colour, so it follows the theme
-   and anything that overrides it */
+/* the video editor's timeline draws itself. this only hands it its colours: white for what is written on the dark
+   panel, whatever the theme writes in, and the accent, which follows the theme and anything that overrides it */
+videotimeline {
+  color: white;
+}
+
 videotimeline > accent {
   color: @accent_bg_color;
 }
