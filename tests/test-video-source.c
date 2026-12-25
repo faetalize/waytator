@@ -490,6 +490,106 @@ test_variable_rate(void)
     test_check_frame(decoder, order[i]);
 }
 
+//grey pictures at these times, in microseconds, up to the first 0 after the start
+typedef struct {
+  const char *codec;
+  //what the encoder is told, whatever the times are. x264 writes it down, and Motion JPEG has no place for it
+  int told;
+  int times[26];
+  int rate;
+} TestRate;
+
+static const TestRate test_rates[] = {
+  //a screen where little happens
+  { "libx264", 60, { 0, 1700000, 2100000 }, 60 },
+  { "mjpeg", 60, { 0, 1700000, 2100000 }, 30 },
+  //one where the clock ticks
+  { "libx264", 30, { 0, 1000000, 2000000, 3000000, 4000000, 5000000 }, 30 },
+  //some pictures in a hurry before nothing moves, as a compositor sent them. they look like 240 a second
+  { "mjpeg", 90000,
+    { 0, 8700, 42333, 58756, 76278, 92533, 109333, 126089, 142789, 159589, 175989, 192756, 209256, 225889, 242622, 259367,
+      275867, 292611, 309456, 1006111, 1784511, 2006533, 3007444, 3094778, 4008422, 4353011 },
+    60 },
+  //slower on purpose
+  { "mjpeg", 1000, { 0, 200000, 400000, 600000, 800000, 1000000 }, 5 },
+  { "libx264", 40, { 0, 50000, 100000, 150000, 200000, 250000, 300000, 350000 }, 20 },
+};
+
+static void
+test_rate(gconstpointer data)
+{
+  const TestRate *test = data;
+  const AVCodec *codec = avcodec_find_encoder_by_name(test->codec);
+  g_autofree char *path = g_build_filename(test_dir, "rate.mp4", NULL);
+  g_autoptr(WaytatorVideoSource) source = NULL;
+  g_autoptr(GError) error = NULL;
+  const WaytatorVideoFrames *frames;
+  AVFormatContext *output = NULL;
+  AVPacket *packet = av_packet_alloc();
+  AVFrame *frame = av_frame_alloc();
+  AVCodecContext *encoder;
+  AVStream *stream;
+  guint n_frames = 1;
+
+  if (codec == NULL) {
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+    g_test_skip("no x264 to encode with");
+    return;
+  }
+
+  while (n_frames < G_N_ELEMENTS(test->times) && test->times[n_frames] > 0)
+    n_frames++;
+  g_assert_cmpint(avformat_alloc_output_context2(&output, NULL, "mp4", path), >=, 0);
+  stream = avformat_new_stream(output, NULL);
+  encoder = avcodec_alloc_context3(codec);
+  encoder->width = TEST_WIDTH;
+  encoder->height = TEST_HEIGHT;
+  encoder->pix_fmt = AV_PIX_FMT_YUV420P;
+  encoder->color_range = AVCOL_RANGE_JPEG;
+  encoder->time_base = (AVRational) { 1, test->told };
+  encoder->framerate = (AVRational) { test->told, 1 };
+  encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+  g_assert_cmpint(avcodec_open2(encoder, codec, NULL), >=, 0);
+  g_assert_cmpint(avcodec_parameters_from_context(stream->codecpar, encoder), >=, 0);
+  stream->time_base = encoder->time_base;
+  g_assert_cmpint(avio_open(&output->pb, path, AVIO_FLAG_WRITE), >=, 0);
+  g_assert_cmpint(avformat_write_header(output, NULL), >=, 0);
+
+  frame->format = encoder->pix_fmt;
+  frame->width = encoder->width;
+  frame->height = encoder->height;
+  g_assert_cmpint(av_frame_get_buffer(frame, 0), >=, 0);
+  for (guint i = 0; i <= n_frames; i++) {
+    if (i < n_frames) {
+      g_assert_cmpint(av_frame_make_writable(frame), >=, 0);
+      for (int plane = 0; plane < 3; plane++)
+        memset(frame->data[plane], 128, (gsize) frame->linesize[plane] * TEST_HEIGHT / (plane > 0 ? 2 : 1));
+      frame->pts = av_rescale_q(test->times[i], (AVRational) { 1, G_USEC_PER_SEC }, encoder->time_base);
+    }
+    g_assert_cmpint(avcodec_send_frame(encoder, i < n_frames ? frame : NULL), >=, 0);
+    while (avcodec_receive_packet(encoder, packet) >= 0) {
+      //only the last one's counts in an mp4, which leaves a picture out that lasts for no time
+      packet->duration = av_rescale_q(test->times[1], (AVRational) { 1, G_USEC_PER_SEC }, encoder->time_base);
+      av_packet_rescale_ts(packet, encoder->time_base, stream->time_base);
+      g_assert_cmpint(av_interleaved_write_frame(output, packet), >=, 0);
+    }
+  }
+  g_assert_cmpint(av_write_trailer(output), >=, 0);
+  avio_closep(&output->pb);
+  avformat_free_context(output);
+  avcodec_free_context(&encoder);
+  av_frame_free(&frame);
+  av_packet_free(&packet);
+
+  source = waytator_video_source_open(path, NULL, &error);
+  g_assert_no_error(error);
+  frames = waytator_video_source_get_frames(source);
+  g_assert_cmpuint(frames->n_frames, ==, n_frames);
+  g_assert_cmpfloat_with_epsilon((double) frames->rate_num / frames->rate_den, test->rate, test->rate * 0.02);
+  g_unlink(path);
+}
+
 static void
 test_rotation(void)
 {
@@ -1098,6 +1198,11 @@ main(int   argc,
 
   g_test_add_func("/video-source/index", test_index);
   g_test_add_func("/video-source/variable-rate", test_variable_rate);
+  for (guint i = 0; i < G_N_ELEMENTS(test_rates); i++) {
+    g_autofree char *name = g_strdup_printf("/video-source/rate/%u", i);
+
+    g_test_add_data_func(name, &test_rates[i], test_rate);
+  }
   g_test_add_func("/video-source/rotation", test_rotation);
   g_test_add_func("/video-source/recorded-keys", test_recorded_keys);
   g_test_add_func("/video-source/not-video", test_not_video);
