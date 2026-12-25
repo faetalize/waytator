@@ -73,7 +73,7 @@ struct _WaytatorVideoAnnotate {
   gboolean pen_pressure;
 
   WaytatorPalmRejection *palm;
-  //the touches on the view that weren't taken for a palm, and those of them that do nothing any more
+  //the touches on the view that weren't taken for a palm, and those of them that came down after another one
   GHashTable *fingers;
   GHashTable *idle_fingers;
 
@@ -83,8 +83,6 @@ struct _WaytatorVideoAnnotate {
   //selected for having just been drawn, at drawn_at
   gboolean just_drawn;
   gint64 drawn_at;
-  //"selection-changed" is being emitted, and whoever hears it may give the same selection back
-  gboolean telling;
 
   WaytatorVideoPress press;
   gboolean press_is_touch;
@@ -659,6 +657,17 @@ waytator_video_annotate_find(WaytatorVideoAnnotate    *self,
   return WAYTATOR_HANDLE_MOVE;
 }
 
+//asked on every motion and every step that plays, and the same name would still be another cursor to GTK
+static void
+waytator_video_annotate_set_cursor_name(WaytatorVideoAnnotate *self,
+                                        const char            *name)
+{
+  GdkCursor *cursor = gtk_widget_get_cursor(GTK_WIDGET(self->view));
+
+  if (cursor == NULL || g_strcmp0(gdk_cursor_get_name(cursor), name) != 0)
+    gtk_widget_set_cursor_from_name(GTK_WIDGET(self->view), name);
+}
+
 static void
 waytator_video_annotate_update_cursor(WaytatorVideoAnnotate *self)
 {
@@ -672,7 +681,7 @@ waytator_video_annotate_update_cursor(WaytatorVideoAnnotate *self)
     return;
 
   if (self->press == WAYTATOR_VIDEO_PRESS_DRAG) {
-    gtk_widget_set_cursor_from_name(view, waytator_annotate_get_cursor_name(self->handle, TRUE));
+    waytator_video_annotate_set_cursor_name(self, waytator_annotate_get_cursor_name(self->handle, TRUE));
     return;
   }
   //a stroke under way keeps the cursor it was begun with
@@ -704,12 +713,12 @@ waytator_video_annotate_update_cursor(WaytatorVideoAnnotate *self)
                                           waytator_annotate_get_metrics(waytator_video_place_get_scale(&place),
                                                                         FALSE).reach)
            : NULL;
-    gtk_widget_set_cursor_from_name(view,
-                                    self->style.tool == WAYTATOR_TOOL_SELECT
-                                    && picked != NULL
-                                    && !waytator_video_annotate_ids_have(self->selected, picked->id)
-                                      ? "pointer"
-                                      : waytator_annotate_get_cursor_name(handle, FALSE));
+    waytator_video_annotate_set_cursor_name(self,
+                                            self->style.tool == WAYTATOR_TOOL_SELECT
+                                            && picked != NULL
+                                            && !waytator_video_annotate_ids_have(self->selected, picked->id)
+                                              ? "pointer"
+                                              : waytator_annotate_get_cursor_name(handle, FALSE));
     return;
   }
 
@@ -726,7 +735,7 @@ waytator_video_annotate_update_cursor(WaytatorVideoAnnotate *self)
     gtk_widget_set_cursor(view, self->dot_cursor);
   } else {
     //an image has a preview beside the arrow to say that something would be drawn, here the cursor has to
-    gtk_widget_set_cursor_from_name(view, self->style.tool == WAYTATOR_TOOL_TEXT ? "text" : "crosshair");
+    waytator_video_annotate_set_cursor_name(self, self->style.tool == WAYTATOR_TOOL_TEXT ? "text" : "crosshair");
   }
 }
 
@@ -810,9 +819,8 @@ waytator_video_annotate_select(WaytatorVideoAnnotate *self,
   waytator_video_annotate_settle(self);
   self->selected = selected;
   self->just_drawn = FALSE;
-  self->telling = TRUE;
+  self->click_id = 0;
   g_signal_emit(self, waytator_video_annotate_signals[SIGNAL_SELECTION_CHANGED], 0);
-  self->telling = FALSE;
   g_array_unref(before);
   waytator_video_annotate_refresh(self);
 }
@@ -1500,22 +1508,14 @@ waytator_video_annotate_drag_cancelled(GtkGesture            *gesture,
 static void
 waytator_video_annotate_drop_fingers(WaytatorVideoAnnotate *self)
 {
-  GHashTableIter iter;
-  gpointer sequence;
-
   if (self->press != WAYTATOR_VIDEO_PRESS_NONE) {
     if (!self->press_is_touch)
       return;
     waytator_video_annotate_call_off_press(self);
   }
 
-  if (g_hash_table_size(self->fingers) == 0)
-    return;
-
-  g_hash_table_iter_init(&iter, self->fingers);
-  while (g_hash_table_iter_next(&iter, &sequence, NULL))
-    g_hash_table_add(self->idle_fingers, sequence);
-  gtk_event_controller_reset(GTK_EVENT_CONTROLLER(self->gesture));
+  if (g_hash_table_size(self->fingers) > 0)
+    gtk_event_controller_reset(GTK_EVENT_CONTROLLER(self->gesture));
 }
 
 //ahead of the gesture, so a touch it returns TRUE for never gets there. a palm is ignored, and a second finger calls off
@@ -1817,7 +1817,6 @@ waytator_video_annotate_set_edit(WaytatorVideoAnnotate *self,
   if (self->edit != NULL)
     g_clear_signal_handler(&self->edit_changed_id, self->edit);
   g_set_object(&self->edit, edit);
-  self->click_id = 0;
   self->playing = FALSE;
   memset(self->spots, 0, sizeof self->spots);
   if (edit != NULL)
@@ -1990,8 +1989,8 @@ waytator_video_annotate_set_selected(WaytatorVideoAnnotate *self,
     if (self->press == WAYTATOR_VIDEO_PRESS_DRAG)
       waytator_video_annotate_call_off_press(self);
     waytator_video_annotate_select(self, (const guint *) known->data, known->len);
-  } else if (!self->telling) {
-    //chosen by hand by now, unless it only comes back from someone who was told of it
+  } else {
+    //chosen by hand by now. when it only comes back from someone who was just told of it, whoever told sets this after
     self->just_drawn = FALSE;
   }
 }
@@ -2207,9 +2206,7 @@ waytator_video_annotate_settle(WaytatorVideoAnnotate *self)
     return;
 
   self->nudging = FALSE;
-  self->changing++;
   waytator_video_edit_end_group(self->edit);
-  self->changing--;
 }
 
 gboolean
