@@ -157,6 +157,41 @@ test_too_many(void)
   assert_parses(more->str, SECOND, "");
 }
 
+//a recording has no more different shortcuts than waytator can listen for. each has letters to measure and draw, so a file made
+//to have thousands of them would keep whoever opens it waiting
+static void
+test_too_many_different(void)
+{
+  g_autoptr(GString) text = g_string_new("1");
+  g_autoptr(GArray) keys = NULL;
+  g_autoptr(GArray) parsed = NULL;
+  g_autoptr(GArray) again = NULL;
+  g_autoptr(GHashTable) different = g_hash_table_new(g_str_hash, g_str_equal);
+  g_autofree char *written = NULL;
+
+  for (int i = 0; i < 1000; i++)
+    g_string_append_printf(text, "\n%d Super+T: %d\n%d Super+T: 0", 2 * i, i, 2 * i + 1);
+  parsed = waytator_recorded_keys_parse(text->str, SECOND);
+  for (guint i = 0; i < parsed->len; i++)
+    g_hash_table_add(different, waytator_recorded_keys_get(parsed, i)->text);
+  g_assert_cmpuint(g_hash_table_size(different), ==, WAYTATOR_RECORDED_KEYS_MAX_TEXTS);
+  //one that was there before still counts after the last new one
+  g_assert_cmpuint(parsed->len, ==, 1000 + WAYTATOR_RECORDED_KEYS_MAX_TEXTS);
+  g_assert_cmpstr(waytator_recorded_keys_get(parsed, 2 * WAYTATOR_RECORDED_KEYS_MAX_TEXTS - 2)->text, ==, "Super+T: 255");
+
+  //and no more than that is written
+  keys = waytator_recorded_keys_new();
+  for (int i = 0; i < 1000; i++) {
+    g_autofree char *each = g_strdup_printf("Super+T: %d", i);
+
+    waytator_recorded_keys_add(keys, i, each);
+  }
+  written = waytator_recorded_keys_print(keys);
+  again = waytator_recorded_keys_parse(written, SECOND);
+  g_assert_cmpuint(again->len, ==, WAYTATOR_RECORDED_KEYS_MAX_TEXTS);
+  g_assert_cmpuint(strlen(strrchr(written, '\n')), ==, strlen("\n255 Super+T: 255"));
+}
+
 //whatever a tag says, what is taken from it is in order, inside the video, and written back as it is
 static void
 test_any_bytes(void)
@@ -205,6 +240,7 @@ main(int argc, char **argv)
   g_test_add_func("/recorded-keys/nothing-to-write", test_nothing_to_write);
   g_test_add_func("/recorded-keys/anything-in-a-file", test_anything_in_a_file);
   g_test_add_func("/recorded-keys/too-many", test_too_many);
+  g_test_add_func("/recorded-keys/too-many-different", test_too_many_different);
   g_test_add_func("/recorded-keys/any-bytes", test_any_bytes);
   return g_test_run();
 }

@@ -11,9 +11,11 @@ G_BEGIN_DECLS
 //times: <microseconds from the first picture> <text>
 #define WAYTATOR_RECORDED_KEYS_TAG "waytator_shortcuts"
 
-//how many presses a file can have, how long the text of one can be in bytes, and the longest tag that is read at all, which
+//how many presses a file can have, how many different texts they can have, which is as many shortcuts as can be listened for
+//(WAYTATOR_SHORTCUT_MAX_SHORTCUTS), how long the text of one can be in bytes, and the longest tag that is read at all, which
 //has room for all of that
 #define WAYTATOR_RECORDED_KEYS_MAX 4096
+#define WAYTATOR_RECORDED_KEYS_MAX_TEXTS 256
 #define WAYTATOR_RECORDED_KEYS_MAX_TEXT 200
 #define WAYTATOR_RECORDED_KEYS_MAX_SIZE (1024 * 1024)
 
@@ -39,8 +41,9 @@ const WaytatorRecordedKey *waytator_recorded_keys_get(const GArray *keys,
 char *waytator_recorded_keys_print(const GArray *keys);
 //what a tag says. the file can come from anyone, so nothing about it is taken for granted: a line that isn't a time from 0
 //up to but not including duration, in microseconds, and a text that is valid, short enough, all on one line and has keys in
-//it is passed over, and what comes after the first WAYTATOR_RECORDED_KEYS_MAX of them too. text can be NULL. never NULL,
-//empty for another version or a tag that is too long. sorted by time, the ones at the same time as they were
+//it is passed over, and so are what comes after the first WAYTATOR_RECORDED_KEYS_MAX of them and every text that comes after
+//WAYTATOR_RECORDED_KEYS_MAX_TEXTS different ones, whether those were any good or not. text can be NULL. never NULL, empty for
+//another version or a tag that is too long. sorted by time, the ones at the same time as they were
 GArray *waytator_recorded_keys_parse(const char *text,
                                      gint64      duration);
 
