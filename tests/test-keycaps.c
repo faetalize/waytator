@@ -1,6 +1,7 @@
 //key caps drawn for real, offscreen, and measured in pixels
 #include <glib.h>
 #include <math.h>
+#include <pango/pangocairo.h>
 #include <string.h>
 
 #include "waytator-keycaps.h"
@@ -71,20 +72,17 @@ waytator_test_brightness(guint32 pixel)
   return (int) (0.299 * ((pixel >> 16) & 0xff) + 0.587 * ((pixel >> 8) & 0xff) + 0.114 * (pixel & 0xff));
 }
 
-//without a font in the sandbox a cap is still drawn, only empty
+//a build sandbox may have no font, and a cap is drawn empty then or with a box for a letter
 static gboolean
 waytator_test_has_font(void)
 {
-  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_A8, 1, 1);
-  cairo_t *cr = cairo_create(surface);
-  cairo_text_extents_t extents;
+  g_autoptr(PangoContext) context = pango_font_map_create_context(pango_cairo_font_map_get_default());
+  g_autoptr(PangoLayout) layout = pango_layout_new(context);
+  PangoRectangle ink;
 
-  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-  cairo_set_font_size(cr, 50.0);
-  cairo_text_extents(cr, "H", &extents);
-  cairo_destroy(cr);
-  cairo_surface_destroy(surface);
-  if (extents.width > 1.0)
+  pango_layout_set_text(layout, "CtrlShif", -1);
+  pango_layout_get_extents(layout, &ink, NULL);
+  if (pango_layout_get_unknown_glyphs_count(layout) == 0 && ink.width > 0)
     return TRUE;
 
   g_test_skip("no font to draw letters with");

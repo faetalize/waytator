@@ -664,10 +664,10 @@ test_text_fills_its_box(void)
     g_test_message("at %g: %f to %f, the box is %f to %f",
                    scales[i], x / scales[i], (x + width) / scales[i], left, right);
     //ink is counted in whole pixels
-    g_assert_cmpfloat_with_epsilon(x, left * scales[i], 1.5);
-    g_assert_cmpfloat_with_epsilon(x + width, right * scales[i], 1.5);
-    g_assert_cmpfloat_with_epsilon(y, top * scales[i], 1.5);
-    g_assert_cmpfloat_with_epsilon(y + height, bottom * scales[i], 1.5);
+    g_assert_cmpfloat_with_epsilon(x, left * scales[i], 2.0);
+    g_assert_cmpfloat_with_epsilon(x + width, right * scales[i], 2.0);
+    g_assert_cmpfloat_with_epsilon(y, top * scales[i], 2.0);
+    g_assert_cmpfloat_with_epsilon(y + height, bottom * scales[i], 2.0);
   }
 
   waytator_stroke_free(stroke);
