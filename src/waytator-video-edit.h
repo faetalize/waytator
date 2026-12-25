@@ -181,8 +181,8 @@ G_DECLARE_FINAL_TYPE(WaytatorVideoEdit, waytator_video_edit, WAYTATOR, VIDEO_EDI
 //the edit of one video, from a single segment holding all of it. emits "changed" after anything changes,
 //including an undo. objects stay with the footage they lie over: a cut takes the part of an object over it along,
 //moved footage carries them, and pulling an edge back out brings back what it had cut off, as long as no object was
-//changed, nothing undone and no group begun or ended in between. what doesn't find its footage again is gone, and a blur
-//whose footage is taken apart becomes one blur for each piece
+//changed, nothing undone, no group begun or ended, and the segments weren't cut or joined after footage was pulled in.
+//what doesn't find its footage again is gone, and a blur whose footage is taken apart becomes one blur for each piece
 WaytatorVideoEdit *waytator_video_edit_new(WaytatorVideoFrames *frames,
                                            int                  width,
                                            int                  height,
@@ -261,9 +261,9 @@ typedef struct {
 
 //moves the ends of objects, putting them where waytator_video_edit_add_object would. one change however many there are,
 //and an end that is left as it was stays exactly there. when both ends move by the same amount the object keeps its
-//length: an end within a hair of an edge goes there, or else the start goes on a step, and the other end follows. one that
-//would reach out of the video stops at its end instead of getting shorter. several objects moved alike are held back
-//together
+//length: an end within a hair of an edge goes there, or back where it was before the group when that is as near as a step,
+//or else the start goes on a step, and the other end follows. one that would reach out of the video stops at its end
+//instead of getting shorter. several objects moved alike are held back together
 gboolean waytator_video_edit_set_objects_times(WaytatorVideoEdit              *self,
                                                const WaytatorVideoObjectTimes *times,
                                                guint                           n_times);
