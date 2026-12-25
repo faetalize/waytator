@@ -137,6 +137,9 @@ waytator_video_player_show(WaytatorVideoPlayer *self,
 
   if (frame != NULL)
     waytator_video_frame_ref(frame);
+  //the decoder can keep the frame for a long time yet, and what GTK made of its texture takes far more room than it does
+  if (self->frame != NULL && self->frame != frame)
+    waytator_video_frame_drop_texture(self->frame);
   g_clear_pointer(&self->frame, waytator_video_frame_unref);
   self->frame = frame;
   g_set_object(&self->texture, texture);

@@ -1347,6 +1347,42 @@ test_objects_leave_playback_alone(void)
   g_assert_cmpint(waytator_video_player_get_position(player), <, WAYTATOR_VIDEO_SECOND);
 }
 
+//the decoder keeps frames it may need again, but not what GTK made of the ones that no longer show, which is most of the
+//memory they would take
+static void
+test_a_frame_shown_lets_go_of_its_texture(void)
+{
+  g_autoptr(WaytatorVideoSource) source = test_source_new();
+  g_autoptr(WaytatorVideoEdit) edit = waytator_video_edit_new(waytator_video_source_get_frames(source), 64, 48, FALSE);
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
+  g_autoptr(WaytatorVideoPlayer) player = waytator_video_player_new(source, state);
+  g_autoptr(GdkTexture) again = NULL;
+  GdkTexture *first = NULL;
+  guint n_frames = 0;
+
+  g_signal_connect_swapped(player, "frame", G_CALLBACK(test_count), &n_frames);
+  waytator_video_player_seek(player, 0, FALSE);
+  for (guint i = 0; i < 1000 && n_frames == 0; i++)
+    test_run(5);
+  g_assert_cmpuint(n_frames, >, 0);
+  g_set_weak_pointer(&first, waytator_video_player_get_texture(player, NULL));
+  g_assert_nonnull(first);
+
+  n_frames = 0;
+  waytator_video_player_step(player, 1);
+  for (guint i = 0; i < 1000 && n_frames == 0; i++)
+    test_run(5);
+  g_assert_null(first);
+
+  //and going back to it shows it as before
+  n_frames = 0;
+  waytator_video_player_step(player, -1);
+  for (guint i = 0; i < 1000 && n_frames == 0; i++)
+    test_run(5);
+  g_set_object(&again, waytator_video_player_get_texture(player, NULL));
+  g_assert_cmpint(gdk_texture_get_width(again), ==, 64);
+}
+
 static void
 test_add_all(void)
 {
@@ -1376,6 +1412,7 @@ test_add_all(void)
   g_test_add_func("/video-view/place-is-told", test_place_is_told);
   g_test_add_func("/video-view/keeps-a-height", test_keeps_a_height);
   g_test_add_func("/video-view/objects-leave-playback-alone", test_objects_leave_playback_alone);
+  g_test_add_func("/video-view/a-frame-shown-lets-go-of-its-texture", test_a_frame_shown_lets_go_of_its_texture);
 }
 
 int

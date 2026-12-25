@@ -1036,6 +1036,12 @@ waytator_video_dmabuf_texture(const AVFrame *frame)
   return texture;
 }
 
+void
+waytator_video_frame_drop_texture(WaytatorVideoFrame *frame)
+{
+  g_clear_object(&frame->texture);
+}
+
 GdkTexture *
 waytator_video_frame_get_texture(WaytatorVideoFrame *frame)
 {
