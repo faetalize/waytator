@@ -137,11 +137,56 @@ test_frame_of_a_segment_that_is_gone(void)
   g_assert_cmphex(test_view_pixel(&test, x, y), ==, TEST_BLUE);
 }
 
+//the objects go by the step the time falls in, never by a moment inside one
+static void
+test_position_is_a_step(void)
+{
+  g_auto(TestView) test = test_view_new();
+
+  waytator_video_view_set_position(test.view, WAYTATOR_VIDEO_SECOND + 99000);
+  g_assert_cmpint(waytator_video_view_get_position(test.view), ==, WAYTATOR_VIDEO_SECOND);
+  waytator_video_view_set_position(test.view, 10 * WAYTATOR_VIDEO_SECOND);
+  g_assert_cmpint(waytator_video_view_get_position(test.view), ==, 99 * WAYTATOR_VIDEO_SECOND / 10);
+}
+
+//the picture stays clear of the options that float over the bottom while annotating, and its place says so
+static void
+test_annotating_leaves_room(void)
+{
+  g_auto(TestView) test = test_view_new();
+  const int width = gtk_widget_get_width(GTK_WIDGET(test.view));
+  const int height = gtk_widget_get_height(GTK_WIDGET(test.view));
+  WaytatorVideoPlace place;
+
+  waytator_video_view_set_texture(test.view, test.frame, test_segment(&test, 0));
+  g_assert_true(waytator_video_view_get_place(test.view, &place));
+  g_assert_cmpfloat_with_epsilon(place.y + place.height / 2.0, height / 2.0, 0.001);
+
+  waytator_video_view_set_annotating(test.view, TRUE, height / 2);
+  g_assert_true(waytator_video_view_get_place(test.view, &place));
+  g_assert_cmpfloat_with_epsilon(place.y, 0.0, 0.001);
+  g_assert_cmpfloat_with_epsilon(place.y + place.height, height - height / 2, 0.001);
+  g_assert_cmpfloat_with_epsilon(place.x + place.width / 2.0, width / 2.0, 0.001);
+  g_assert_cmphex(test_view_pixel(&test, width / 2.0 - 10.0, place.height - 6.0), ==, TEST_RED);
+  g_assert_cmphex(test_view_pixel(&test, width / 2.0 - 10.0, place.height + 2.0), ==, 0);
+
+  waytator_video_view_set_annotating(test.view, TRUE, height);
+  g_assert_false(waytator_video_view_get_place(test.view, &place));
+  waytator_video_view_set_annotating(test.view, FALSE, height);
+  g_assert_true(waytator_video_view_get_place(test.view, &place));
+  g_assert_cmpfloat_with_epsilon(place.y + place.height / 2.0, height / 2.0, 0.001);
+
+  waytator_video_view_set_cropping(test.view, TRUE);
+  g_assert_false(waytator_video_view_get_place(test.view, &place));
+}
+
 static void
 test_add_all(void)
 {
   g_test_add_func("/video-view/frame-keeps-its-segment", test_frame_keeps_its_segment);
   g_test_add_func("/video-view/frame-of-a-segment-that-is-gone", test_frame_of_a_segment_that_is_gone);
+  g_test_add_func("/video-view/position-is-a-step", test_position_is_a_step);
+  g_test_add_func("/video-view/annotating-leaves-room", test_annotating_leaves_room);
 }
 
 int

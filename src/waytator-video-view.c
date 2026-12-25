@@ -2,8 +2,6 @@
 
 #include <math.h>
 
-#include "waytator-video-place.h"
-
 //room around the picture while cropping, so the handles on its edges can be grabbed
 #define WAYTATOR_VIDEO_VIEW_CROP_MARGIN 24.0
 #define WAYTATOR_VIDEO_VIEW_HANDLE_REACH 14.0
@@ -41,6 +39,8 @@ struct _WaytatorVideoView {
   gint64 position;
   int orientation;
   gboolean cropping;
+  //the height kept free under the picture, 0 unless annotating
+  int reserved;
 
   GtkGesture *crop_gesture;
   WaytatorVideoGrab grab;
@@ -50,6 +50,13 @@ struct _WaytatorVideoView {
 };
 
 G_DEFINE_FINAL_TYPE(WaytatorVideoView, waytator_video_view, GTK_TYPE_WIDGET)
+
+enum {
+  SIGNAL_PLACE_CHANGED,
+  N_SIGNALS,
+};
+
+static guint waytator_video_view_signals[N_SIGNALS];
 
 static void
 waytator_video_view_get_upright_size(WaytatorVideoView *self,
@@ -216,12 +223,12 @@ waytator_video_view_get_segment(WaytatorVideoView *self)
   return waytator_video_state_get_segment(self->state, waytator_video_state_segment_at(self->state, self->position));
 }
 
-//where the result shows, as big as it fits
+//where the result shows, as big as it fits over the room kept free at the bottom
 static WaytatorVideoPlace
 waytator_video_view_output_place(WaytatorVideoView *self)
 {
   const double width = gtk_widget_get_width(GTK_WIDGET(self));
-  const double height = gtk_widget_get_height(GTK_WIDGET(self));
+  const double height = MAX(gtk_widget_get_height(GTK_WIDGET(self)) - self->reserved, 0);
   int output_width;
   int output_height;
   double scale;
@@ -683,6 +690,76 @@ waytator_video_view_get_cropping(WaytatorVideoView *self)
   return self->cropping;
 }
 
+void
+waytator_video_view_set_annotating(WaytatorVideoView *self,
+                                   gboolean           annotating,
+                                   int                reserved)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_VIEW(self));
+
+  self->reserved = annotating ? MAX(reserved, 0) : 0;
+  gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+gboolean
+waytator_video_view_get_place(WaytatorVideoView  *self,
+                              WaytatorVideoPlace *place)
+{
+  g_return_val_if_fail(WAYTATOR_IS_VIDEO_VIEW(self), FALSE);
+
+  if (self->state == NULL || self->cropping)
+    return FALSE;
+
+  *place = waytator_video_view_output_place(self);
+  return place->width > 0 && place->height > 0;
+}
+
+void
+waytator_video_view_set_dragged(WaytatorVideoView *self,
+                                const GArray      *objects,
+                                gboolean           moved)
+{
+  (void) self;
+  (void) objects;
+  (void) moved;
+}
+
+void
+waytator_video_view_set_draft(WaytatorVideoView    *self,
+                              const WaytatorStroke *stroke)
+{
+  (void) self;
+  (void) stroke;
+}
+
+void
+waytator_video_view_finish_draft(WaytatorVideoView *self,
+                                 guint              id)
+{
+  (void) self;
+  (void) id;
+}
+
+void
+waytator_video_view_set_selected(WaytatorVideoView *self,
+                                 const guint       *ids,
+                                 guint              n_ids)
+{
+  (void) self;
+  (void) ids;
+  (void) n_ids;
+}
+
+void
+waytator_video_view_set_guides(WaytatorVideoView *self,
+                               gboolean           down,
+                               gboolean           across)
+{
+  (void) self;
+  (void) down;
+  (void) across;
+}
+
 static void
 waytator_video_view_dispose(GObject *object)
 {
@@ -702,6 +779,16 @@ waytator_video_view_class_init(WaytatorVideoViewClass *klass)
 
   object_class->dispose = waytator_video_view_dispose;
   widget_class->snapshot = waytator_video_view_snapshot;
+
+  waytator_video_view_signals[SIGNAL_PLACE_CHANGED] = g_signal_new("place-changed",
+                                                                  G_TYPE_FROM_CLASS(klass),
+                                                                  G_SIGNAL_RUN_LAST,
+                                                                  0,
+                                                                  NULL,
+                                                                  NULL,
+                                                                  NULL,
+                                                                  G_TYPE_NONE,
+                                                                  0);
   gtk_widget_class_set_css_name(widget_class, "video-view");
 }
 

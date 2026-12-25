@@ -123,3 +123,25 @@ waytator_annotate_draw_selection(cairo_t              *cr,
   (void) stroke;
   (void) to_screen;
 }
+
+gboolean
+waytator_annotate_get_group_area(const WaytatorStroke *const *strokes,
+                                 guint                        n_strokes,
+                                 const cairo_matrix_t        *to_screen,
+                                 WaytatorSelectArea          *area)
+{
+  (void) strokes;
+  (void) n_strokes;
+  (void) to_screen;
+  (void) area;
+
+  return FALSE;
+}
+
+void
+waytator_annotate_draw_group(cairo_t                  *cr,
+                             const WaytatorSelectArea *area)
+{
+  (void) cr;
+  (void) area;
+}

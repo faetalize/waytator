@@ -63,5 +63,14 @@ gboolean waytator_annotate_get_selection_area(const WaytatorStroke *stroke,
 void waytator_annotate_draw_selection(cairo_t              *cr,
                                       const WaytatorStroke *stroke,
                                       const cairo_matrix_t *to_screen);
+//the same two for several strokes selected together, like the ones of a word written by hand. they only have a box
+//around them all, straight on screen, since they move as one and don't turn or resize. area is that box, padding
+//included, so a press inside it takes hold of them. FALSE when none of them has ink
+gboolean waytator_annotate_get_group_area(const WaytatorStroke *const *strokes,
+                                          guint                        n_strokes,
+                                          const cairo_matrix_t        *to_screen,
+                                          WaytatorSelectArea          *area);
+void waytator_annotate_draw_group(cairo_t                  *cr,
+                                  const WaytatorSelectArea *area);
 
 G_END_DECLS
