@@ -465,6 +465,7 @@ test_video_editor = executable(
   c_args: waytator_c_args,
   link_whole: waytator_app,
   dependencies: waytator_deps,
+  link_args: ['-Wl,--wrap=waytator_keycaps_get_bounds'],
 )
 test('video-editor', test_video_editor, timeout: 120)
 

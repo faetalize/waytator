@@ -8,6 +8,7 @@
 
 typedef struct {
   GFile *file;
+  WaytatorVideoSource *source;
   int rate;
   WaytatorVideoExportProgress progress;
   gpointer progress_data;
@@ -19,6 +20,7 @@ waytator_recorded_export_free(gpointer data)
   WaytatorRecordedExport *export = data;
 
   g_object_unref(export->file);
+  g_clear_pointer(&export->source, waytator_video_source_unref);
   g_free(export);
 }
 
@@ -39,18 +41,18 @@ waytator_recorded_export_exported(GObject      *source_object,
 }
 
 static void
-waytator_recorded_export_opened(GObject      *source_object,
-                                GAsyncResult *result,
-                                gpointer      user_data)
+waytator_recorded_export_measured(GObject      *source_object,
+                                  GAsyncResult *result,
+                                  gpointer      user_data)
 {
   g_autoptr(GTask) task = user_data;
   GCancellable *cancellable = g_task_get_cancellable(task);
   g_autoptr(GError) error = NULL;
-  g_autoptr(WaytatorVideoSource) source = waytator_video_source_open_finish(result, &error);
-  g_autoptr(GArray) objects = NULL;
+  g_autoptr(GArray) objects = waytator_recorded_objects_new_finish(result, &error);
   g_autoptr(WaytatorVideoEdit) edit = NULL;
   g_autoptr(WaytatorVideoState) state = NULL;
   WaytatorRecordedExport *export = g_task_get_task_data(task);
+  WaytatorVideoSource *source = export->source;
   //what a recording is made with, see waytator-record-writer.c. the name only shows in errors
   WaytatorVideoProfile profile = {
     .id = (char *) "recording",
@@ -66,15 +68,10 @@ waytator_recorded_export_opened(GObject      *source_object,
 
   (void) source_object;
 
-  if (source == NULL) {
+  if (objects == NULL) {
     g_task_return_error(task, g_steal_pointer(&error));
     return;
   }
-
-  objects = waytator_recorded_objects_new(waytator_video_source_get_recorded_keys(source),
-                                          waytator_video_source_get_frames(source),
-                                          waytator_video_source_get_width(source),
-                                          waytator_video_source_get_height(source));
   if (objects->len == 0) {
     g_task_return_boolean(task, TRUE);
     return;
@@ -96,6 +93,33 @@ waytator_recorded_export_opened(GObject      *source_object,
                               export->progress_data,
                               waytator_recorded_export_exported,
                               g_steal_pointer(&task));
+}
+
+static void
+waytator_recorded_export_opened(GObject      *source_object,
+                                GAsyncResult *result,
+                                gpointer      user_data)
+{
+  g_autoptr(GTask) task = user_data;
+  g_autoptr(GError) error = NULL;
+  WaytatorRecordedExport *export = g_task_get_task_data(task);
+  GCancellable *cancellable = g_task_get_cancellable(task);
+
+  (void) source_object;
+
+  export->source = waytator_video_source_open_finish(result, &error);
+  if (export->source == NULL) {
+    g_task_return_error(task, g_steal_pointer(&error));
+    return;
+  }
+
+  waytator_recorded_objects_new_async(waytator_video_source_get_recorded_keys(export->source),
+                                      waytator_video_source_get_frames(export->source),
+                                      waytator_video_source_get_width(export->source),
+                                      waytator_video_source_get_height(export->source),
+                                      cancellable,
+                                      waytator_recorded_export_measured,
+                                      g_steal_pointer(&task));
 }
 
 void

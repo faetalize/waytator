@@ -51,11 +51,12 @@ waytator_recorded_objects_find(GHashTable *made,
   return object;
 }
 
-GArray *
-waytator_recorded_objects_new(const GArray              *keys,
-                              const WaytatorVideoFrames *frames,
-                              int                        width,
-                              int                        height)
+static GArray *
+waytator_recorded_objects_make(const GArray              *keys,
+                               const WaytatorVideoFrames *frames,
+                               int                        width,
+                               int                        height,
+                               GCancellable              *cancellable)
 {
   GArray *objects = waytator_video_objects_new();
   g_autoptr(GHashTable) made = g_hash_table_new_full(g_str_hash,
@@ -68,7 +69,7 @@ waytator_recorded_objects_new(const GArray              *keys,
                                                       waytator_video_frames_grid_step(frames,
                                                                                       MAX(frames->duration - step, 0)));
 
-  for (guint i = 0; i < keys->len; i++) {
+  for (guint i = 0; i < keys->len && !g_cancellable_is_cancelled(cancellable); i++) {
     const WaytatorRecordedKey *key = waytator_recorded_keys_get(keys, i);
     WaytatorVideoObject *object = waytator_recorded_objects_find(made, key->text, width, height);
     const gint64 step_time = waytator_video_frames_grid_time(frames, waytator_video_frames_grid_step(frames, key->time));
@@ -96,4 +97,75 @@ waytator_recorded_objects_new(const GArray              *keys,
   }
 
   return objects;
+}
+
+GArray *
+waytator_recorded_objects_new(const GArray              *keys,
+                              const WaytatorVideoFrames *frames,
+                              int                        width,
+                              int                        height)
+{
+  return waytator_recorded_objects_make(keys, frames, width, height, NULL);
+}
+
+typedef struct {
+  GArray *keys;
+  WaytatorVideoFrames *frames;
+  int width;
+  int height;
+} WaytatorRecordedObjectsJob;
+
+static void
+waytator_recorded_objects_job_free(gpointer data)
+{
+  WaytatorRecordedObjectsJob *job = data;
+
+  g_array_unref(job->keys);
+  waytator_video_frames_unref(job->frames);
+  g_free(job);
+}
+
+static void
+waytator_recorded_objects_thread(GTask        *task,
+                                 gpointer      source_object,
+                                 gpointer      task_data,
+                                 GCancellable *cancellable)
+{
+  const WaytatorRecordedObjectsJob *job = task_data;
+
+  (void) source_object;
+
+  g_task_return_pointer(task,
+                        waytator_recorded_objects_make(job->keys, job->frames, job->width, job->height, cancellable),
+                        (GDestroyNotify) g_array_unref);
+}
+
+void
+waytator_recorded_objects_new_async(const GArray              *keys,
+                                    const WaytatorVideoFrames *frames,
+                                    int                        width,
+                                    int                        height,
+                                    GCancellable              *cancellable,
+                                    GAsyncReadyCallback        callback,
+                                    gpointer                   user_data)
+{
+  g_autoptr(GTask) task = g_task_new(NULL, cancellable, callback, user_data);
+  WaytatorRecordedObjectsJob *job = g_new0(WaytatorRecordedObjectsJob, 1);
+
+  job->keys = g_array_ref((GArray *) keys);
+  job->frames = waytator_video_frames_ref((WaytatorVideoFrames *) frames);
+  job->width = width;
+  job->height = height;
+  g_task_set_source_tag(task, waytator_recorded_objects_new_async);
+  g_task_set_task_data(task, job, waytator_recorded_objects_job_free);
+  g_task_run_in_thread(task, waytator_recorded_objects_thread);
+}
+
+GArray *
+waytator_recorded_objects_new_finish(GAsyncResult *result,
+                                     GError      **error)
+{
+  g_return_val_if_fail(g_task_is_valid(result, NULL), NULL);
+
+  return g_task_propagate_pointer(G_TASK(result), error);
 }

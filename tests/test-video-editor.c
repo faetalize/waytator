@@ -100,6 +100,24 @@ test_write_video(void)
   return g_steal_pointer(&path);
 }
 
+//how often the letters of a shortcut were measured where the window waits for it
+static guint test_n_measured;
+
+gboolean __real_waytator_keycaps_get_bounds(const WaytatorStroke *stroke, double *left, double *top, double *right, double *bottom);
+gboolean __wrap_waytator_keycaps_get_bounds(const WaytatorStroke *stroke, double *left, double *top, double *right, double *bottom);
+
+gboolean
+__wrap_waytator_keycaps_get_bounds(const WaytatorStroke *stroke,
+                                   double               *left,
+                                   double               *top,
+                                   double               *right,
+                                   double               *bottom)
+{
+  if (g_main_context_is_owner(g_main_context_default()))
+    test_n_measured++;
+  return __real_waytator_keycaps_get_bounds(stroke, left, top, right, bottom);
+}
+
 static gboolean
 test_give_up(gpointer user_data)
 {
@@ -1807,8 +1825,11 @@ test_recording_with_shortcuts(void)
   av_log_set_level(AV_LOG_ERROR);
   //only one: the chips of two are drawn with the very same icon, and a broadwayd that falls behind trips over that
   test_recorded = "1\n2000000 Super+T: Open terminal";
+  test_n_measured = 0;
   test = test_editor_new(NULL, 1120, 760);
   test_recorded = NULL;
+  //a file can have hundreds of them with letters from anywhere, which take seconds
+  g_assert_cmpuint(test_n_measured, ==, 0);
 
   g_assert_cmpuint(test_n_objects(test), ==, 1);
   g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Super+T: Open terminal");

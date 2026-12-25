@@ -1,6 +1,6 @@
 #pragma once
 
-#include <glib.h>
+#include <gio/gio.h>
 
 #include "waytator-video-frames.h"
 
@@ -19,6 +19,18 @@ GArray *waytator_recorded_objects_new(const GArray              *keys,
                                       const WaytatorVideoFrames *frames,
                                       int                        width,
                                       int                        height);
+
+//the same on a thread of its own, for a window that can't wait: a file can come from anyone, and measuring letters from all
+//over Unicode takes seconds. keys and frames are held on to and mustn't change. it fails when cancellable was cancelled
+void waytator_recorded_objects_new_async(const GArray              *keys,
+                                         const WaytatorVideoFrames *frames,
+                                         int                        width,
+                                         int                        height,
+                                         GCancellable              *cancellable,
+                                         GAsyncReadyCallback        callback,
+                                         gpointer                   user_data);
+GArray *waytator_recorded_objects_new_finish(GAsyncResult *result,
+                                             GError      **error);
 
 //how long keys show after they were pressed, in microseconds
 #define WAYTATOR_RECORDED_OBJECT_LENGTH (WAYTATOR_VIDEO_SECOND * 3 / 2)
