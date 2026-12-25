@@ -6,19 +6,36 @@
 #include <stdint.h>
 #include <string.h>
 
+//what the highlighter's nib, half as wide as it is tall, covers on its way between two points
 static void
-waytator_marker_add_rect(cairo_t *cr,
-                         double   center_x,
-                         double   center_y,
-                         double   height)
+waytator_marker_add_sweep(cairo_t             *cr,
+                          const WaytatorPoint *from,
+                          const WaytatorPoint *to,
+                          double               height)
 {
-  const double width = height / 2.0;
+  const double half_height = height / 2.0;
+  const double half_width = half_height / 2.0;
+  //the corner of the nib that leads the way
+  const double ahead_x = to->x >= from->x ? half_width : -half_width;
+  const double ahead_y = to->y >= from->y ? half_height : -half_height;
+  const double corners[6][2] = {
+    { from->x - ahead_x, from->y - ahead_y },
+    { from->x + ahead_x, from->y - ahead_y },
+    { to->x + ahead_x, to->y - ahead_y },
+    { to->x + ahead_x, to->y + ahead_y },
+    { to->x - ahead_x, to->y + ahead_y },
+    { from->x - ahead_x, from->y + ahead_y },
+  };
+  //every one winds the same way whichever way it goes, or two that overlap would leave a hole
+  const gboolean backwards = (ahead_x > 0.0) != (ahead_y > 0.0);
 
-  cairo_rectangle(cr,
-                  center_x - width / 2.0,
-                  center_y - height / 2.0,
-                  width,
-                  height);
+  cairo_new_sub_path(cr);
+  for (int i = 0; i < 6; i++) {
+    const double *corner = corners[backwards ? 5 - i : i];
+
+    cairo_line_to(cr, corner[0], corner[1]);
+  }
+  cairo_close_path(cr);
 }
 
 double
@@ -582,30 +599,11 @@ waytator_stroke_render_unturned(cairo_t              *cr,
   }
 
   if (stroke->tool == WAYTATOR_TOOL_MARKER) {
-    const double marker_step = MIN(2.0, MAX(1.0, stroke->width / 4.0));
-
-    waytator_marker_add_rect(cr,
-                             g_array_index(stroke->points, WaytatorPoint, 0).x,
-                             g_array_index(stroke->points, WaytatorPoint, 0).y,
-                             stroke->width);
-
-    for (i = 1; i < len; i++) {
-      const WaytatorPoint *previous = &g_array_index(stroke->points, WaytatorPoint, i - 1);
-      const WaytatorPoint *point = &g_array_index(stroke->points, WaytatorPoint, i);
-      const double dx = point->x - previous->x;
-      const double dy = point->y - previous->y;
-      const double distance = hypot(dx, dy);
-      const int steps = MAX(1, (int) ceil(distance / marker_step));
-
-      for (int step = 1; step <= steps; step++) {
-        const double t = (double) step / steps;
-
-        waytator_marker_add_rect(cr,
-                                 previous->x + dx * t,
-                                 previous->y + dy * t,
-                                 stroke->width);
-      }
-    }
+    for (i = 0; i < len; i++)
+      waytator_marker_add_sweep(cr,
+                                &g_array_index(stroke->points, WaytatorPoint, i > 0 ? i - 1 : 0),
+                                &g_array_index(stroke->points, WaytatorPoint, i),
+                                stroke->width);
 
     cairo_fill(cr);
 

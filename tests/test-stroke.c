@@ -692,6 +692,56 @@ test_blur_is_hit_inside(void)
   waytator_stroke_free(blur);
 }
 
+//a highlighter line is what its nib covers on the way from point to point: compared with one dragged there in steps far
+//smaller than a pixel. the zigzag goes every way there is, over itself too
+static void
+test_highlighter_is_its_nib_dragged(void)
+{
+  static const double points[][2] = {
+    { 30.0, 30.0 }, { 90.0, 55.0 }, { 60.5, 80.0 }, { 40.0, 45.0 }, { 100.0, 45.0 }, { 100.0, 75.0 },
+    { 150.0, 20.0 }, { 170.0, 70.0 }, { 120.0, 35.3 },
+  };
+  WaytatorStroke *stroke = waytator_test_stroke_new(1.0);
+  cairo_surface_t *dragged = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, CANVAS_WIDTH, CANVAS_HEIGHT);
+  cairo_t *cr = cairo_create(dragged);
+  cairo_surface_t *surface;
+  int inked = 0;
+
+  stroke->tool = WAYTATOR_TOOL_MARKER;
+  for (guint i = 0; i < G_N_ELEMENTS(points); i++) {
+    waytator_stroke_add_point(stroke, points[i][0], points[i][1]);
+    if (i == 0)
+      continue;
+
+    for (int step = 0; step <= 1000; step++) {
+      const double x = points[i - 1][0] + (points[i][0] - points[i - 1][0]) * step / 1000.0;
+      const double y = points[i - 1][1] + (points[i][1] - points[i - 1][1]) * step / 1000.0;
+
+      cairo_rectangle(cr, x - 5.0, y - 10.0, 10.0, 20.0);
+    }
+  }
+  cairo_set_source_rgba(cr, 1.0, 0.0, 0.0, waytator_stroke_get_opacity(stroke));
+  cairo_fill(cr);
+  cairo_destroy(cr);
+  cairo_surface_flush(dragged);
+
+  surface = waytator_test_render(stroke);
+  for (int y = 0; y < CANVAS_HEIGHT; y++) {
+    for (int x = 0; x < CANVAS_WIDTH; x++) {
+      const int alpha = waytator_test_alpha(dragged, x, y);
+
+      inked += alpha > 0;
+      //cairo's own error along a slanted edge. a nib set down every 2 px is off by 50 there
+      g_assert_cmpint(abs(waytator_test_alpha(surface, x, y) - alpha), <=, 10);
+    }
+  }
+  g_assert_cmpint(inked, >, 3000);
+
+  cairo_surface_destroy(surface);
+  cairo_surface_destroy(dragged);
+  waytator_stroke_free(stroke);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -718,5 +768,6 @@ main(int argc, char **argv)
 
   g_test_add_func("/stroke/text-fills-its-box", test_text_fills_its_box);
   g_test_add_func("/stroke/blur-is-hit-inside", test_blur_is_hit_inside);
+  g_test_add_func("/stroke/highlighter-is-its-nib-dragged", test_highlighter_is_its_nib_dragged);
   return g_test_run();
 }
