@@ -16,7 +16,8 @@ G_DECLARE_FINAL_TYPE(WaytatorVideoPlayer, waytator_video_player, WAYTATOR, VIDEO
 //emits "frame" when the picture changes, and notifies "position", "playing" and "rate"
 WaytatorVideoPlayer *waytator_video_player_new(WaytatorVideoSource *source,
                                                WaytatorVideoState  *state);
-//playback carries on with the new edit from the same timeline time
+//playback carries on with the new edit from the same timeline time. where only the objects differ it isn't touched, so
+//the sound and the picture go on without a hitch
 void waytator_video_player_set_state(WaytatorVideoPlayer *self,
                                      WaytatorVideoState  *state);
 //the picture showing now, in decoder orientation, and the id of the segment it belongs to, which goes on meaning the

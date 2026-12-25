@@ -687,6 +687,14 @@ waytator_video_player_set_state(WaytatorVideoPlayer *self,
   if (self->state == state)
     return;
 
+  //what is drawn on the video has nothing to do with playing it, so the sound and the frames on their way carry on.
+  //the decoding thread keeps the state it has, whose segments are the same ones
+  if (waytator_video_state_same_footage(self->state, state)) {
+    waytator_video_state_unref(self->state);
+    self->state = waytator_video_state_ref(state);
+    return;
+  }
+
   g_clear_pointer(&self->state, waytator_video_state_unref);
   self->state = waytator_video_state_ref(state);
   waytator_video_player_set_position(self, CLAMP(self->position, 0, MAX(duration - 1, 0)));

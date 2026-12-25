@@ -2,8 +2,12 @@
 //and blue on its right, drawn on a Broadway display of the test's own
 #include "window-test.h"
 
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+
 #include "waytator-stroke.h"
 #include "waytator-video-overlay.h"
+#include "waytator-video-player.h"
 #include "waytator-video-view.h"
 
 #define TEST_WIDTH 64
@@ -1211,6 +1215,133 @@ test_keeps_a_height(void)
   g_assert_cmpint(minimum, ==, WAYTATOR_VIDEO_VIEW_MIN_HEIGHT);
 }
 
+//----- playback
+
+static void
+test_count(gpointer data)
+{
+  guint *count = data;
+
+  (*count)++;
+}
+
+static void
+test_encode(AVFormatContext *format,
+            AVCodecContext  *codec,
+            AVFrame         *frame)
+{
+  AVPacket *packet = av_packet_alloc();
+
+  g_assert_cmpint(avcodec_send_frame(codec, frame), ==, 0);
+  while (avcodec_receive_packet(codec, packet) == 0) {
+    av_packet_rescale_ts(packet, codec->time_base, format->streams[0]->time_base);
+    g_assert_cmpint(av_interleaved_write_frame(format, packet), ==, 0);
+  }
+  av_packet_free(&packet);
+}
+
+//ten seconds at 10 frames a second without sound
+static WaytatorVideoSource *
+test_source_new(void)
+{
+  g_autofree char *path = g_build_filename(g_get_user_data_dir(), "view.mkv", NULL);
+  g_autoptr(GError) error = NULL;
+  const AVCodec *encoder = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
+  AVFormatContext *format = NULL;
+  AVCodecContext *codec = avcodec_alloc_context3(encoder);
+  AVFrame *frame = av_frame_alloc();
+  AVStream *stream;
+  WaytatorVideoSource *source;
+
+  codec->width = frame->width = 64;
+  codec->height = frame->height = 48;
+  codec->pix_fmt = AV_PIX_FMT_YUV420P;
+  codec->time_base = (AVRational) { 1, 10 };
+  codec->framerate = (AVRational) { 10, 1 };
+  codec->gop_size = 10;
+  g_assert_cmpint(avformat_alloc_output_context2(&format, NULL, NULL, path), >=, 0);
+  if ((format->oformat->flags & AVFMT_GLOBALHEADER) != 0)
+    codec->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+  g_assert_cmpint(avcodec_open2(codec, encoder, NULL), ==, 0);
+  stream = avformat_new_stream(format, NULL);
+  stream->time_base = codec->time_base;
+  stream->avg_frame_rate = codec->framerate;
+  g_assert_cmpint(avcodec_parameters_from_context(stream->codecpar, codec), >=, 0);
+  g_assert_cmpint(avio_open(&format->pb, path, AVIO_FLAG_WRITE), >=, 0);
+  g_assert_cmpint(avformat_write_header(format, NULL), >=, 0);
+
+  frame->format = codec->pix_fmt;
+  g_assert_cmpint(av_frame_get_buffer(frame, 0), ==, 0);
+  for (int i = 0; i < 100; i++) {
+    g_assert_cmpint(av_frame_make_writable(frame), ==, 0);
+    for (int y = 0; y < 48; y++) {
+      memset(frame->data[0] + y * frame->linesize[0], 16 + i * 2, 64);
+      memset(frame->data[1] + y / 2 * frame->linesize[1], 128, 32);
+      memset(frame->data[2] + y / 2 * frame->linesize[2], 128, 32);
+    }
+    frame->pts = i;
+    test_encode(format, codec, frame);
+  }
+  test_encode(format, codec, NULL);
+  av_write_trailer(format);
+  avio_closep(&format->pb);
+  avformat_free_context(format);
+  avcodec_free_context(&codec);
+  av_frame_free(&frame);
+
+  source = waytator_video_source_open(path, NULL, &error);
+  g_assert_no_error(error);
+  return source;
+}
+
+//drawing on a video that plays doesn't hold it up. starting playback over loses the time since the last frame, so with
+//the objects changing all the time it would hardly get on at all. a change to the footage does start it over, here by
+//cutting out what is playing
+static void
+test_objects_leave_playback_alone(void)
+{
+  g_auto(TestView) test = test_view_new();
+  g_autoptr(WaytatorVideoSource) source = test_source_new();
+  g_autoptr(WaytatorVideoEdit) edit = waytator_video_edit_new(waytator_video_source_get_frames(source), 64, 48, FALSE);
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
+  g_autoptr(WaytatorVideoPlayer) player = waytator_video_player_new(source, state);
+  g_autoptr(WaytatorVideoObject) object = test_box_new(TEST_GREEN, 4, 4, 20, 20);
+  const guint id = waytator_video_edit_add_object(edit, object, 0, WAYTATOR_VIDEO_SECOND);
+  guint n_frames = 0;
+  gint64 started;
+  gint64 position;
+  gint64 passed;
+
+  g_signal_connect_swapped(player, "frame", G_CALLBACK(test_count), &n_frames);
+  waytator_video_player_attach(player, GTK_WIDGET(test.view));
+  waytator_video_player_play(player);
+  started = g_get_monotonic_time();
+  for (guint i = 0; g_get_monotonic_time() < started + 1500000; i++) {
+    g_autoptr(WaytatorVideoState) next = NULL;
+
+    waytator_video_edit_set_object_times(edit, id, 0, (1 + i % 5) * WAYTATOR_VIDEO_SECOND);
+    next = waytator_video_edit_get_state(edit);
+    waytator_video_player_set_state(player, next);
+    test_run(1);
+    //the screen's beat, which Broadway leaves out for seconds with no browser to show the window. every tenth change
+    if (i % 10 == 0)
+      g_signal_emit_by_name(gtk_widget_get_frame_clock(GTK_WIDGET(test.view)), "update");
+  }
+  passed = g_get_monotonic_time() - started;
+  position = waytator_video_player_get_position(player);
+  g_test_message("played %.2f s in %.2f s, %u frames", position / 1e6, passed / 1e6, n_frames);
+  g_assert_true(waytator_video_player_get_playing(player));
+  g_assert_cmpint(position, >, passed * 8 / 10);
+  g_assert_cmpuint(n_frames, >=, 10);
+  waytator_video_player_pause(player);
+
+  waytator_video_edit_remove(edit, WAYTATOR_VIDEO_SECOND, 10 * WAYTATOR_VIDEO_SECOND);
+  g_clear_pointer(&state, waytator_video_state_unref);
+  state = waytator_video_edit_get_state(edit);
+  waytator_video_player_set_state(player, state);
+  g_assert_cmpint(waytator_video_player_get_position(player), <, WAYTATOR_VIDEO_SECOND);
+}
+
 static void
 test_add_all(void)
 {
@@ -1239,6 +1370,7 @@ test_add_all(void)
   g_test_add_func("/video-view/guides-cross-the-middle", test_guides_cross_the_middle);
   g_test_add_func("/video-view/place-is-told", test_place_is_told);
   g_test_add_func("/video-view/keeps-a-height", test_keeps_a_height);
+  g_test_add_func("/video-view/objects-leave-playback-alone", test_objects_leave_playback_alone);
 }
 
 int
