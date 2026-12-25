@@ -1978,6 +1978,77 @@ test_object_times_off_grid(void)
   assert_object(edit, id, MS(3000), edge);
 }
 
+//what lies between two steps can be put back where it was for as long as the drag that took it away goes on, and then
+//nothing has changed
+static void
+test_object_times_there_and_back(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(30, MS(10000));
+  const guint line = add_object(edit, WAYTATOR_TOOL_LINE, MS(5000), MS(7000));
+  const guint other = add_object(edit, WAYTATOR_TOOL_LINE, MS(8000), MS(9000));
+  const gint64 start = 5428571;
+  const gint64 end = 7428571;
+  g_autoptr(WaytatorVideoState) before = NULL;
+
+  set_speed(edit, MS(1000), MS(2000), 0.7);
+  settle(edit);
+  assert_object(edit, line, start, end);
+  before = waytator_video_edit_get_state(edit);
+
+  for (int part = 0; part < 4; part++) {
+    const gint64 start_by = part != 1 ? MS(500) : 0;
+    const gint64 end_by = part != 2 ? MS(500) : 0;
+    const guint n = part == 3 ? 2 : 1;
+    g_autoptr(WaytatorVideoState) after = NULL;
+
+    waytator_video_edit_begin_group(edit);
+    for (int away = 1; away >= 0; away--) {
+      const WaytatorVideoObjectTimes times[] = {
+        { line, start + start_by * away, end + end_by * away },
+        { other, 8428571 + start_by * away, 9428571 + end_by * away },
+      };
+
+      g_assert_true(waytator_video_edit_set_objects_times(edit, times, n));
+    }
+    waytator_video_edit_end_group(edit);
+    assert_object(edit, line, start, end);
+    assert_object(edit, other, 8428571, 9428571);
+    after = waytator_video_edit_get_state(edit);
+    g_assert_true(waytator_video_state_same_footage(before, after));
+    g_assert_true(waytator_video_edit_can_undo(edit));
+    g_assert_true(waytator_video_edit_undo(edit));
+    //the step before the drag, so the drag left none
+    g_assert_cmpint(duration(edit), ==, MS(10000));
+    g_assert_true(waytator_video_edit_redo(edit));
+  }
+
+  //close is good enough, a step further off isn't
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, start + MS(500), end + MS(500)));
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, start - MS(2), end - MS(2)));
+  assert_object(edit, line, start, end);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, start + MS(4), end + MS(4)));
+  assert_object(edit, line, 5433333, 7433333);
+  waytator_video_edit_cancel_group(edit);
+
+  //other footage lies there by then
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_trim_start(edit, 0, MS(500)));
+  assert_object(edit, line, start - MS(500), end - MS(500));
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, start, end));
+  assert_object(edit, line, 5433333, 7433333);
+  waytator_video_edit_cancel_group(edit);
+
+  //the next drag only knows where it began itself
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(6000), MS(8000)));
+  waytator_video_edit_end_group(edit);
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, start, end));
+  waytator_video_edit_end_group(edit);
+  assert_object(edit, line, 5433333, 7433333);
+}
+
 //objects dragged together stay as far apart as they were, and are one step to undo
 static void
 test_objects_times_together(void)
@@ -2105,6 +2176,7 @@ main(int   argc,
   g_test_add_func("/video-edit/new-object-times", test_new_object_times);
   g_test_add_func("/video-edit/object-times", test_object_times);
   g_test_add_func("/video-edit/object-times-off-grid", test_object_times_off_grid);
+  g_test_add_func("/video-edit/object-times-there-and-back", test_object_times_there_and_back);
   g_test_add_func("/video-edit/objects-times-together", test_objects_times_together);
   g_test_add_func("/video-edit/set-objects", test_set_objects);
   g_test_add_func("/video-edit/duplicate-objects", test_duplicate_objects);
