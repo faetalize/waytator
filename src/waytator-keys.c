@@ -118,18 +118,18 @@ waytator_keys_add(GArray     *keys,
 {
   WaytatorKey key = { waytator_key_spell(word), joined && keys->len > 0 };
 
-  //a key of two words, "Page Up", is written as one. on its own the second would be a key pressed after the first
-  if (!key.joined && keys->len > 0) {
-    WaytatorKey *last = &g_array_index(keys, WaytatorKey, keys->len - 1);
+  //a key of two words, "Page Up", is written as one. on its own the second would be a key pressed after the first. what
+  //comes out can be the second word of another
+  while (!key.joined && keys->len > 0) {
+    const WaytatorKey *last = &g_array_index(keys, WaytatorKey, keys->len - 1);
     g_autofree char *both = g_strconcat(last->name, key.name, NULL);
     const WaytatorKeyName *name = waytator_key_find_name(both);
 
-    if (name != NULL) {
-      g_free(last->name);
-      last->name = g_strdup(name->name);
-      g_free(key.name);
-      return;
-    }
+    if (name == NULL)
+      break;
+    g_free(key.name);
+    key = (WaytatorKey) { g_strdup(name->name), last->joined };
+    g_array_set_size(keys, keys->len - 1);
   }
 
   g_array_append_val(keys, key);

@@ -33,6 +33,8 @@ test_any_spelling(void)
     { "Shift+Page Down", "Shift+PageDown" },
     { "ctrl+right click", "Ctrl+RightClick" },
     { "page+down", "Page+Down" },
+    //what two words make can be the second word of another key
+    { "arrow arrow up", "Up" },
     { "←", "Left" },
     { "f5", "F5" },
     { "ctrl+click", "Ctrl+Click" },
