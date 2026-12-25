@@ -853,6 +853,50 @@ test_wait_for(guint milliseconds)
     g_main_context_iteration(NULL, TRUE);
 }
 
+//clicks on + and - go through sizes on the way to one as well, by steps that can be seen on a video
+static void
+test_size_clicks_are_one_step(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorWindow *window = test->window;
+  GtkWidget *plus;
+
+  test_press_key(test, GDK_KEY_t, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  gtk_editable_set_text(GTK_EDITABLE(test_find_entry(test)), "One");
+  g_signal_emit_by_name(test_find_entry(test), "activate");
+  test_wait(test_find_entry(test) == NULL);
+
+  plus = gtk_widget_get_last_child(GTK_WIDGET(window->text_size_spin));
+  g_assert_true(GTK_IS_BUTTON(plus));
+  for (int i = 0; i < 3; i++)
+    test_click_on(test, plus);
+  g_assert_cmpfloat_with_epsilon(gtk_spin_button_get_value(window->text_size_spin), 60.0, 0.001);
+  //the keys go to the video meanwhile
+  g_assert_true(gtk_root_get_focus(GTK_ROOT(window)) == test_child(test, "view"));
+  g_assert_cmpfloat_with_epsilon(test_stroke(test, 0)->width, 60.0 * TEST_HEIGHT / 1080, 0.001);
+  test_wait_for(800);
+  test_click_on(test, plus);
+  test_click_on(test, gtk_widget_get_prev_sibling(plus));
+  test_click_on(test, gtk_widget_get_prev_sibling(plus));
+  g_assert_cmpfloat_with_epsilon(gtk_spin_button_get_value(window->text_size_spin), 56.0, 0.001);
+
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_cmpfloat_with_epsilon(gtk_spin_button_get_value(window->text_size_spin), 60.0, 0.001);
+
+  //a color is a change of its own, right after them too
+  test_click_on(test, plus);
+  test_click_on(test, window->palette_buttons[1]);
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_cmpfloat_with_epsilon(gtk_spin_button_get_value(window->text_size_spin), 64.0, 0.001);
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_cmpfloat_with_epsilon(gtk_spin_button_get_value(window->text_size_spin), 60.0, 0.001);
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_cmpfloat_with_epsilon(gtk_spin_button_get_value(window->text_size_spin), 48.0, 0.001);
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+}
+
 //the options go away under a slider that is still held, and never hear that it was let go
 static void
 test_a_slider_lost_is_let_go(void)
@@ -1487,6 +1531,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/duplicates", test_duplicates);
   g_test_add_func("/video-editor/options-follow-the-selection", test_options_follow_the_selection);
   g_test_add_func("/video-editor/a-slider-is-one-step", test_a_slider_is_one_step);
+  g_test_add_func("/video-editor/size-clicks-are-one-step", test_size_clicks_are_one_step);
   g_test_add_func("/video-editor/a-slider-lost-is-let-go", test_a_slider_lost_is_let_go);
   g_test_add_func("/video-editor/escape-one-level-at-a-time", test_escape_goes_back_one_level_at_a_time);
   g_test_add_func("/video-editor/delete-leaves-the-footage", test_delete_leaves_the_footage);

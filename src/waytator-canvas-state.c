@@ -32,7 +32,14 @@ waytator_window_update_size_controls(WaytatorWindow *self)
   text_value = CLAMP(value, text_min, text_max);
 
   self->updating_ui = TRUE;
-  gtk_adjustment_configure(text_adjustment, text_value, text_min, text_max, 1.0, 8.0, 0.0);
+  //a video is shown smaller than it is, where one pixel more is nothing to see
+  gtk_adjustment_configure(text_adjustment,
+                           text_value,
+                           text_min,
+                           text_max,
+                           self->tools_lent ? 4.0 : 1.0,
+                           self->tools_lent ? 16.0 : 8.0,
+                           0.0);
   gtk_spin_button_set_value(self->text_size_spin, text_value);
   if (!is_text_tool)
     gtk_range_set_value(GTK_RANGE(self->width_scale), value);

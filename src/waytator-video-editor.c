@@ -37,7 +37,8 @@ static const double waytator_video_speed_steps[] = {
 //what is left free under the picture while annotating: the options are 42 high, with this above and below them
 #define WAYTATOR_VIDEO_OPTIONS_MARGIN 8
 #define WAYTATOR_VIDEO_OPTIONS_ROOM (42 + 2 * WAYTATOR_VIDEO_OPTIONS_MARGIN)
-//a size changed with the keys or the wheel is one step to undo until this long without another change, in milliseconds
+//a size changed with the keys, the wheel or + and - is one step to undo until this long without another change, in
+//milliseconds
 #define WAYTATOR_VIDEO_RESTYLE_PAUSE 600
 
 //a tool in the strip, and what it closes up to in a narrow window
@@ -389,8 +390,9 @@ struct _WaytatorVideoEditor {
   GtkWidget *options_slot;
   //a finger or a button is down on the options, and what is changed until it comes up undoes as one
   gboolean options_held;
-  //what is down is on a button
+  //what is down is on a button, or on one that takes a size a step up or down
   gboolean options_button;
+  gboolean options_step;
   guint restyle_id;
   //set while the rail is told what is selected on the video, so it isn't taken for a choice made on the rail
   gboolean telling_rail;
@@ -1310,8 +1312,42 @@ waytator_video_editor_add_selection_button(WaytatorVideoEditor *self,
   return button;
 }
 
-//a press anywhere in the editor begins something else, so it is a step of its own to undo. ahead of everything it could
-//be on
+//the button of the options an event is on, NULL for none
+static GtkWidget *
+waytator_video_editor_get_option_button(WaytatorVideoEditor *self,
+                                        GdkEvent            *event)
+{
+  GtkNative *native = gtk_widget_get_native(self->options_slot);
+  graphene_point_t point;
+  double surface_x;
+  double surface_y;
+  double x;
+  double y;
+  GtkWidget *picked;
+
+  if (gdk_event_get_surface(event) != gtk_native_get_surface(native) || !gdk_event_get_position(event, &x, &y))
+    return NULL;
+
+  gtk_native_get_surface_transform(native, &surface_x, &surface_y);
+  if (!gtk_widget_compute_point(GTK_WIDGET(native),
+                                self->options_slot,
+                                &GRAPHENE_POINT_INIT(x - surface_x, y - surface_y),
+                                &point))
+    return NULL;
+
+  picked = gtk_widget_pick(self->options_slot, point.x, point.y, GTK_PICK_DEFAULT);
+  return picked != NULL ? gtk_widget_get_ancestor(picked, GTK_TYPE_BUTTON) : NULL;
+}
+
+//+ or -, pressed as often as it takes to get to a size
+static gboolean
+waytator_video_editor_is_step(GtkWidget *button)
+{
+  return button != NULL && gtk_widget_get_ancestor(button, GTK_TYPE_SPIN_BUTTON) != NULL;
+}
+
+//a press anywhere in the editor begins something else, so it is a step of its own to undo, save for the next one on + or
+//-. ahead of everything it could be on
 static gboolean
 waytator_video_editor_pressed(GtkEventControllerLegacy *controller,
                               GdkEvent                 *event,
@@ -1323,62 +1359,59 @@ waytator_video_editor_pressed(GtkEventControllerLegacy *controller,
   (void) controller;
 
   if ((type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN)
-      && self->adjusting == self->options_slot)
+      && self->adjusting == self->options_slot
+      && !waytator_video_editor_is_step(waytator_video_editor_get_option_button(self, event)))
     waytator_video_editor_stop_adjusting(self);
   if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN)
     waytator_video_annotate_settle(self->annotate);
   return FALSE;
 }
 
-static gboolean
-waytator_video_editor_restyle_done(gpointer user_data)
+//a slider takes the keyboard when it is dragged and a spinner when its buttons are pressed, and the arrows are the
+//playhead's. a list that is open keeps it, and so does a number that was clicked to type another
+static void
+waytator_video_editor_take_keyboard_back(WaytatorVideoEditor *self)
 {
-  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
   GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
   GtkWidget *focus = root != NULL ? gtk_root_get_focus(root) : NULL;
 
-  self->restyle_id = 0;
-  if (self->adjusting == self->options_slot)
-    waytator_video_editor_stop_adjusting(self);
-  //a slider takes the keyboard when it is dragged and a spinner when its buttons are pressed, and the arrows are the
-  //playhead's. a list that is open keeps it, and so does a number that was clicked to type another
   if (focus != NULL
       && gtk_widget_is_ancestor(focus, self->options_slot)
       && gtk_widget_get_native(focus) == gtk_widget_get_native(self->options_slot)
       && (!GTK_IS_EDITABLE(focus) || self->options_button))
     gtk_widget_grab_focus(GTK_WIDGET(self->view));
+}
+
+static gboolean
+waytator_video_editor_restyle_done(gpointer user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+
+  self->restyle_id = 0;
+  if (self->adjusting == self->options_slot)
+    waytator_video_editor_stop_adjusting(self);
+  waytator_video_editor_take_keyboard_back(self);
+  return G_SOURCE_REMOVE;
+}
+
+//another step may follow this one, so the change goes on for a moment
+static gboolean
+waytator_video_editor_step_released(gpointer user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+
+  self->restyle_id = g_timeout_add(WAYTATOR_VIDEO_RESTYLE_PAUSE, waytator_video_editor_restyle_done, self);
+  waytator_video_editor_take_keyboard_back(self);
   return G_SOURCE_REMOVE;
 }
 
 static void
-waytator_video_editor_finish_restyle_in(WaytatorVideoEditor *self,
-                                        guint                milliseconds)
+waytator_video_editor_after_restyle(WaytatorVideoEditor *self,
+                                    guint                milliseconds,
+                                    GSourceFunc          done)
 {
   g_clear_handle_id(&self->restyle_id, g_source_remove);
-  self->restyle_id = g_timeout_add(milliseconds, waytator_video_editor_restyle_done, self);
-}
-
-static gboolean
-waytator_video_editor_is_on_button(GtkWidget *widget,
-                                   GdkEvent  *event)
-{
-  GtkNative *native = gtk_widget_get_native(widget);
-  graphene_point_t point;
-  double surface_x;
-  double surface_y;
-  double x;
-  double y;
-  GtkWidget *picked;
-
-  if (gdk_event_get_surface(event) != gtk_native_get_surface(native) || !gdk_event_get_position(event, &x, &y))
-    return FALSE;
-
-  gtk_native_get_surface_transform(native, &surface_x, &surface_y);
-  if (!gtk_widget_compute_point(GTK_WIDGET(native), widget, &GRAPHENE_POINT_INIT(x - surface_x, y - surface_y), &point))
-    return FALSE;
-
-  picked = gtk_widget_pick(widget, point.x, point.y, GTK_PICK_DEFAULT);
-  return picked != NULL && gtk_widget_get_ancestor(picked, GTK_TYPE_BUTTON) != NULL;
+  self->restyle_id = g_timeout_add(milliseconds, done, self);
 }
 
 static gboolean
@@ -1387,6 +1420,7 @@ waytator_video_editor_options_event(GtkEventControllerLegacy *controller,
                                     gpointer                  user_data)
 {
   WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+  GtkWidget *button;
 
   (void) controller;
 
@@ -1394,14 +1428,19 @@ waytator_video_editor_options_event(GtkEventControllerLegacy *controller,
   case GDK_BUTTON_PRESS:
   case GDK_TOUCH_BEGIN:
     self->options_held = TRUE;
-    self->options_button = waytator_video_editor_is_on_button(self->options_slot, event);
+    button = waytator_video_editor_get_option_button(self, event);
+    self->options_button = button != NULL;
+    self->options_step = waytator_video_editor_is_step(button);
     break;
   case GDK_BUTTON_RELEASE:
   case GDK_TOUCH_END:
   case GDK_TOUCH_CANCEL:
     self->options_held = FALSE;
     //once what is under it had its turn, the release can still change something
-    waytator_video_editor_finish_restyle_in(self, 0);
+    waytator_video_editor_after_restyle(self,
+                                        0,
+                                        self->options_step ? waytator_video_editor_step_released
+                                                           : waytator_video_editor_restyle_done);
     break;
   default:
     break;
@@ -1634,7 +1673,7 @@ waytator_video_editor_restyle(WaytatorVideoEditor              *self,
   waytator_video_editor_adjust(self, self->options_slot);
   waytator_video_annotate_restyle(self->annotate, values, fields);
   if (!self->options_held)
-    waytator_video_editor_finish_restyle_in(self, WAYTATOR_VIDEO_RESTYLE_PAUSE);
+    waytator_video_editor_after_restyle(self, WAYTATOR_VIDEO_RESTYLE_PAUSE, waytator_video_editor_restyle_done);
 }
 
 //what was picked on the rail: the tools to change it with come into the strip, and Select with them, so its options show
