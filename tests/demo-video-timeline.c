@@ -820,18 +820,27 @@ demo_wait(guint milliseconds)
     g_main_context_iteration(NULL, TRUE);
 }
 
-//at the height the timeline asks for. broadway only lays a window out again once a browser looks at it, so this does it,
-//and gtk goes by what it measured before unless the timeline said that it needs another size
+//broadway only lays a window out again once a browser looks at it, so this does it
+static double
+demo_rail_height_at(Demo *demo,
+                    int   height)
+{
+  GtkWidget *widget = GTK_WIDGET(demo->timeline);
+
+  gtk_widget_allocate(widget, gtk_widget_get_width(widget), height, -1, NULL);
+  return demo->timeline->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS].size.height;
+}
+
+//at the height the timeline asks for. gtk goes by what it measured before unless the timeline said that it needs
+//another size
 static double
 demo_rail_height(Demo *demo)
 {
   GtkWidget *widget = GTK_WIDGET(demo->timeline);
-  const int width = gtk_widget_get_width(widget);
   int height;
 
-  gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, width, NULL, &height, NULL, NULL);
-  gtk_widget_allocate(widget, width, height, -1, NULL);
-  return demo->timeline->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS].size.height;
+  gtk_widget_measure(widget, GTK_ORIENTATION_VERTICAL, gtk_widget_get_width(widget), NULL, &height, NULL, NULL);
+  return demo_rail_height_at(demo, height);
 }
 
 //whether a chip says that much in as much room as this takes
@@ -909,6 +918,19 @@ demo_check_objects(Demo *demo)
   demo_expect(demo, demo_rail_height(demo) == 42, "annotating makes the rail higher");
   demo_draw(demo);
   demo_expect(demo, demo->peak_calls == peak_calls, "and doesn't read the sound again");
+
+  //in a window too short for that the rails share what there is, and the other two are drawn where they are now
+  waytator_video_timeline_set_annotating(timeline, FALSE);
+  demo_rail_height_at(demo, 130);
+  demo_wait(500);
+  demo_draw(demo);
+  requests = demo->requests;
+  waytator_video_timeline_set_annotating(timeline, TRUE);
+  demo_rail_height_at(demo, 130);
+  demo_expect(demo, !timeline->content_valid, "a rail that takes its height from the others has them drawn again");
+  demo_wait(2 * WAYTATOR_TIMELINE_THUMBNAIL_DELAY);
+  demo_expect(demo, demo->requests > requests, "with thumbnails for how high they are now");
+  demo_rail_height(demo);
 
   //an object changes the chips and nothing else that is drawn. the thumbnails for the new height come first
   demo_wait(500);

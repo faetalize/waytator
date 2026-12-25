@@ -2546,6 +2546,8 @@ waytator_video_timeline_size_allocate(GtkWidget *widget,
                        + waytator_video_timeline_objects_height(self);
   const double room = MAX(0, height - WAYTATOR_TIMELINE_RULER_HEIGHT - 3 * WAYTATOR_TIMELINE_RAIL_GAP
                                      - WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT);
+  graphene_rect_t before[WAYTATOR_TIMELINE_N_RAILS];
+  gboolean same;
   double objects;
   double video;
   double audio;
@@ -2566,6 +2568,7 @@ waytator_video_timeline_size_allocate(GtkWidget *widget,
   }
   audio = room - objects - video;
 
+  memcpy(before, self->rails, sizeof before);
   self->gutter = width >= WAYTATOR_TIMELINE_GUTTER_MIN_WIDTH ? WAYTATOR_TIMELINE_GUTTER : 0;
   self->track_x = self->gutter + WAYTATOR_TIMELINE_PADDING;
   self->track_width = MAX(1, width - self->gutter - 2 * WAYTATOR_TIMELINE_PADDING);
@@ -2579,7 +2582,11 @@ waytator_video_timeline_size_allocate(GtkWidget *widget,
   self->scrollbar = GRAPHENE_RECT_INIT(self->gutter, height - WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT,
                                        width - self->gutter, WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT);
 
-  if (width == self->allocated_width && height == self->allocated_height)
+  //the rails can share the same height differently, in a window too short for the one of the objects to grow in
+  same = width == self->allocated_width && height == self->allocated_height;
+  for (int i = 0; same && i < WAYTATOR_TIMELINE_N_RAILS; i++)
+    same = graphene_rect_equal(&before[i], &self->rails[i]);
+  if (same)
     return;
 
   //the sound is read for the width alone, so the rail for objects can grow without reading it again
