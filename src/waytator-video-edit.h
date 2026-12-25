@@ -162,8 +162,8 @@ GArray *waytator_video_state_objects_at(const WaytatorVideoState *state,
 GArray *waytator_video_state_objects_between(const WaytatorVideoState *state,
                                              gint64                    start,
                                              gint64                    end);
-//when an object drawn with the playhead at a time shows: for 3 seconds from there, or for the last 3 when fewer are
-//left. a blur lasts to the end of the video, since ending sooner would uncover what it hides
+//when an object drawn with the playhead at a time shows: for 3 seconds from there, a shortcut for 1.5, or for the last of
+//the video when less than that is left. a blur lasts to the end, since ending sooner would uncover what it hides
 void waytator_video_state_get_new_object_times(const WaytatorVideoState *state,
                                                WaytatorTool              tool,
                                                gint64                    time,

@@ -1358,6 +1358,7 @@ test_records_a_shortcut(void)
   g_assert_cmpuint(test_n_objects(test), ==, 1);
   g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Ctrl+Q");
   g_assert_cmpint(test_stroke(test, 0)->tool, ==, WAYTATOR_TOOL_KEYS);
+  g_assert_cmpint(test_object(test, 0)->end - test_object(test, 0)->start, ==, 3 * WAYTATOR_VIDEO_SECOND / 2);
 
   //a new one without any is none
   test_press_key(test, GDK_KEY_Right, 0);

@@ -1913,6 +1913,22 @@ test_new_object_times(void)
   waytator_video_state_get_new_object_times(brief_state, WAYTATOR_TOOL_ARROW, MS(500), &start, &end);
   g_assert_cmpint(start, ==, 0);
   g_assert_cmpint(end, ==, MS(1000));
+
+  //a shortcut is half as long, also at the end of the video and in one that is shorter still
+  waytator_video_state_get_new_object_times(state, WAYTATOR_TOOL_KEYS, MS(1230), &start, &end);
+  g_assert_cmpint(start, ==, MS(1200));
+  g_assert_cmpint(end, ==, MS(2700));
+  waytator_video_state_get_new_object_times(state, WAYTATOR_TOOL_KEYS, MS(6400), &start, &end);
+  g_assert_cmpint(start, ==, MS(6400));
+  g_assert_cmpint(end, ==, MS(7900));
+  waytator_video_state_get_new_object_times(state, WAYTATOR_TOOL_KEYS, MS(7900), &start, &end);
+  g_assert_cmpint(start, ==, MS(6500));
+  g_assert_cmpint(end, ==, MS(8000));
+  waytator_video_state_get_new_object_times(brief_state, WAYTATOR_TOOL_KEYS, MS(500), &start, &end);
+  g_assert_cmpint(start, ==, 0);
+  g_assert_cmpint(end, ==, MS(1000));
+  waytator_video_state_get_new_object_times(state, WAYTATOR_TOOL_TEXT, MS(1200), &start, &end);
+  g_assert_cmpint(end, ==, MS(4200));
 }
 
 static void

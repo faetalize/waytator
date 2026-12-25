@@ -7,6 +7,8 @@
 //edge a few microseconds either side of its step. far less than any step, so an edge this close counts as on it
 #define WAYTATOR_VIDEO_EDGE_SLACK 50
 #define WAYTATOR_VIDEO_NEW_OBJECT_LENGTH (3 * WAYTATOR_VIDEO_SECOND)
+//shortcuts are read at a glance, and often pressed one after the other
+#define WAYTATOR_VIDEO_NEW_KEYS_LENGTH (3 * WAYTATOR_VIDEO_SECOND / 2)
 
 struct _WaytatorVideoState {
   WaytatorVideoFrames *frames;
@@ -355,10 +357,11 @@ waytator_video_state_get_new_object_times(const WaytatorVideoState *state,
                                           gint64                   *end)
 {
   const gint64 duration = waytator_video_state_get_duration(state);
-  const gint64 latest = MAX(duration - WAYTATOR_VIDEO_NEW_OBJECT_LENGTH, 0);
+  const gint64 length = tool == WAYTATOR_TOOL_KEYS ? WAYTATOR_VIDEO_NEW_KEYS_LENGTH : WAYTATOR_VIDEO_NEW_OBJECT_LENGTH;
+  const gint64 latest = MAX(duration - length, 0);
 
   *start = waytator_video_state_snap_time(state, MIN(time, latest));
-  *end = tool == WAYTATOR_TOOL_BLUR || time >= latest ? duration : *start + WAYTATOR_VIDEO_NEW_OBJECT_LENGTH;
+  *end = tool == WAYTATOR_TOOL_BLUR || time >= latest ? duration : *start + length;
 }
 
 const WaytatorVideoFrames *
