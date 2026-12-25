@@ -449,7 +449,8 @@ waytator_window_select_update(GtkGestureDrag *gesture,
                        self->select_start_y,
                        x,
                        y,
-                       waytator_window_snap_modifier_active(gesture, self));
+                       waytator_window_snap_modifier_active(gesture, self),
+                       1.0);
   waytator_window_update_selection(self);
   gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
 }

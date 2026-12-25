@@ -51,6 +51,13 @@ waytator_annotate_clamp_size(WaytatorTool tool,
   return size;
 }
 
+double
+waytator_annotate_get_size_scale(int source_width,
+                                 int source_height)
+{
+  return MIN(source_width, source_height) / 1080.0;
+}
+
 void
 waytator_annotate_snap_end(WaytatorTool tool,
                            double       start_x,

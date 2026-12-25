@@ -355,7 +355,8 @@ waytator_select_drag_corner(WaytatorStroke       *stroke,
                             WaytatorHandle        handle,
                             double                dx,
                             double                dy,
-                            gboolean              snap)
+                            gboolean              snap,
+                            double                size_scale)
 {
   WaytatorSelectBox box;
   double sign_x;
@@ -394,8 +395,8 @@ waytator_select_drag_corner(WaytatorStroke       *stroke,
 
     //a text has one size for both directions, so it follows the pointer along its diagonal
     stroke->width = CLAMP(original->width * (across_x * before_x + across_y * before_y) / before_squared,
-                          WAYTATOR_SELECT_TEXT_MIN,
-                          WAYTATOR_SELECT_TEXT_MAX);
+                          WAYTATOR_SELECT_TEXT_MIN * size_scale,
+                          WAYTATOR_SELECT_TEXT_MAX * size_scale);
     if (!waytator_stroke_get_bounds(stroke, &left, &top, &right, &bottom))
       return;
 
@@ -443,7 +444,8 @@ waytator_select_drag(WaytatorStroke       *stroke,
                      double                start_y,
                      double                x,
                      double                y,
-                     gboolean              snap)
+                     gboolean              snap,
+                     double                size_scale)
 {
   if (!waytator_select_has_handle(original, handle))
     return;
@@ -462,7 +464,7 @@ waytator_select_drag(WaytatorStroke       *stroke,
     waytator_select_drag_end(stroke, handle, x - start_x, y - start_y, snap);
     break;
   default:
-    waytator_select_drag_corner(stroke, original, handle, x - start_x, y - start_y, snap);
+    waytator_select_drag_corner(stroke, original, handle, x - start_x, y - start_y, snap, size_scale);
     break;
   }
 }

@@ -75,7 +75,9 @@ int waytator_select_pick(GPtrArray *strokes,
                          double     radius);
 //puts stroke where dragging handle from start to x, y leaves original, the stroke as it was when the drag began.
 //worked out from original every time, so a long drag doesn't add up rounding. snap is the snap key: turning stops
-//every 15 degrees, a line's end every 45 and a rectangle or ellipse stays as wide as it is tall
+//every 15 degrees, a line's end every 45 and a rectangle or ellipse stays as wide as it is tall. size_scale is how many
+//pixels of the picture a size of 1 takes, 1 on an image and waytator_annotate_get_size_scale on a video: the limits of
+//a text's and of key caps' size go by it
 void waytator_select_drag(WaytatorStroke       *stroke,
                           const WaytatorStroke *original,
                           WaytatorHandle        handle,
@@ -83,7 +85,8 @@ void waytator_select_drag(WaytatorStroke       *stroke,
                           double                start_y,
                           double                x,
                           double                y,
-                          gboolean              snap);
+                          gboolean              snap,
+                          double                size_scale);
 //back to where original is, for a drag that is called off
 void waytator_select_restore(WaytatorStroke       *stroke,
                              const WaytatorStroke *original);

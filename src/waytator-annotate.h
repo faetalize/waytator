@@ -29,6 +29,11 @@ double waytator_annotate_get_size_preset(WaytatorTool tool,
 double waytator_annotate_clamp_size(WaytatorTool tool,
                                     double       size);
 
+//what a size in the options is multiplied by to get a stroke's width in pixels of a video of that size, so it looks the
+//same on every video: the shorter side over 1080. sizes here are always the ones in the options, before this
+double waytator_annotate_get_size_scale(int source_width,
+                                        int source_height);
+
 //moves the end of a shape that is being drawn from start to where the snap key holds it: a line or an arrow to every 45
 //degrees, a rectangle or an ellipse to as wide as it is tall. leaves other tools' alone
 void waytator_annotate_snap_end(WaytatorTool tool,
