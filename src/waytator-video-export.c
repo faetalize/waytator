@@ -20,7 +20,9 @@
 
 #include "waytator-video-audio.h"
 #include "waytator-video-cache.h"
+#include "waytator-video-compose.h"
 #include "waytator-video-encoder.h"
+#include "waytator-video-place.h"
 
 //room left under a size limit for what the container adds
 #define WAYTATOR_EXPORT_SIZE_MARGIN 0.94
@@ -99,12 +101,18 @@ typedef struct {
   guint n_graphs;
   WaytatorExportPaletteGraph palette_graph;
   AVFrame *palette;
-  //pictures on the gpu for frames that come out of the filters in memory while va-api encodes
+  //pictures on the gpu for frames that are finished in memory while va-api encodes
   AVBufferRef *uploads;
-  //the last frame out of the filters, for slow motion that shows a source frame more than once
+  //what draws the annotations, once there are any to draw
+  WaytatorVideoComposer *composer;
+  //where a frame on the gpu is copied to be drawn on
+  AVFrame *memory;
+  //the last finished picture, for slow motion that shows a source frame more than once. it has the annotations on it, so
+  //it is only good for as long as the same ones show
   AVFrame *repeat_frame;
   guint repeat_index;
   const char *repeat_direction;
+  GArray *repeat_objects;
 
   AVFormatContext *muxer;
   AVCodecContext *video_encoder;
@@ -428,6 +436,7 @@ waytator_export_clear_graphs(WaytatorExporter *exporter)
     waytator_export_graph_clear(&exporter->graphs[i]);
   exporter->n_graphs = 0;
   av_frame_free(&exporter->repeat_frame);
+  g_clear_pointer(&exporter->repeat_objects, g_array_unref);
 }
 
 static void
@@ -464,7 +473,7 @@ waytator_export_graph_description(WaytatorExporter  *exporter,
     //gifski keeps what is see-through, ffmpeg's palettes don't
     g_string_append(description, exporter->gif_folder != NULL ? ",format=rgba" : ",format=rgb24");
   } else if (exporter->choice.device != NULL) {
-    //va-api gets it on the gpu after the filters, see waytator_export_upload
+    //va-api gets it on the gpu after the filters, see waytator_export_finish_picture
     g_string_append(description, ",format=nv12");
   } else {
     g_string_append(description, ",format=yuv420p");
@@ -654,6 +663,16 @@ done:
   return TRUE;
 }
 
+//has the encoder work on the device the decoder leaves its frames on. each opens one of its own, and a picture on one is
+//nothing to the other even on the same gpu
+static void
+waytator_export_share_device(WaytatorExporter *exporter,
+                             const AVFrame    *decoded)
+{
+  if (exporter->plan.vaapi_encode && decoded->hw_frames_ctx != NULL)
+    av_buffer_replace(&exporter->choice.device, ((AVHWFramesContext *) decoded->hw_frames_ctx->data)->device_ref);
+}
+
 //the pool pictures in memory are copied to for a va-api encoder, NULL when the gpu can't hold them
 static AVBufferRef *
 waytator_export_get_uploads(WaytatorExporter *exporter)
@@ -665,25 +684,22 @@ waytator_export_get_uploads(WaytatorExporter *exporter)
   return exporter->uploads;
 }
 
-//puts a filtered frame where the encoder takes it: on the gpu for va-api, and left as it is otherwise. it is copied
-//here rather than by an hwupload filter, which wants its device before a parsed description can be given one
+//puts a picture in memory on the gpu, as frame, which can be the picture itself and keeps what it says about itself. an
+//hwupload filter could do this only if it was made by hand, it wants its device before a parsed description can be
+//given one
 static gboolean
 waytator_export_upload(WaytatorExporter *exporter,
+                       const AVFrame    *picture,
                        AVFrame          *frame,
                        GError          **error)
 {
-  AVBufferRef *uploads;
-  AVFrame *uploaded;
+  AVBufferRef *uploads = waytator_export_get_uploads(exporter);
+  AVFrame *uploaded = av_frame_alloc();
   int code;
 
-  if (!exporter->plan.vaapi_encode || frame->format == AV_PIX_FMT_VAAPI)
-    return TRUE;
-
-  uploads = waytator_export_get_uploads(exporter);
-  uploaded = av_frame_alloc();
   code = uploads != NULL && uploaded != NULL ? av_hwframe_get_buffer(uploads, uploaded, 0) : AVERROR(ENOMEM);
   if (code >= 0)
-    code = av_hwframe_transfer_data(uploaded, frame, 0);
+    code = av_hwframe_transfer_data(uploaded, picture, 0);
   if (code >= 0)
     code = av_frame_copy_props(uploaded, frame);
   if (code >= 0) {
@@ -693,6 +709,52 @@ waytator_export_upload(WaytatorExporter *exporter,
   av_frame_free(&uploaded);
   if (code < 0)
     return waytator_video_encoder_fail(error, code, "Could not copy the picture to the GPU");
+  return TRUE;
+}
+
+//makes a filtered frame what the encoder takes: with the annotations on it, and on the gpu for va-api. a frame that is
+//there already and has none on it goes straight through
+static gboolean
+waytator_export_finish_picture(WaytatorExporter           *exporter,
+                               AVFrame                    *frame,
+                               const AVFrame              *decoded,
+                               const WaytatorVideoSegment *segment,
+                               const GArray               *objects,
+                               GError                    **error)
+{
+  const gboolean on_gpu = frame->format == AV_PIX_FMT_VAAPI;
+  AVFrame *picture = frame;
+  int code;
+
+  if (objects->len > 0) {
+    const WaytatorVideoPlace place = waytator_video_place_new_output(exporter->state, segment, 0.0, 0.0,
+                                                                     exporter->plan.width, exporter->plan.height);
+
+    if (on_gpu) {
+      //the same memory every time, nothing holds on to it once it is copied back
+      if (exporter->memory == NULL) {
+        exporter->memory = av_frame_alloc();
+        exporter->memory->format = AV_PIX_FMT_NV12;
+      }
+      picture = exporter->memory;
+      code = av_hwframe_transfer_data(picture, frame, 0);
+      if (code < 0)
+        return waytator_video_encoder_fail(error, code, "Could not copy the picture off the GPU");
+    } else {
+      //a filter with nothing to do hands out the decoder's own picture, which is shown again in slow motion
+      code = av_frame_make_writable(frame);
+      if (code < 0)
+        return waytator_video_encoder_fail(error, code, "Could not draw the annotations");
+    }
+
+    if (exporter->composer == NULL)
+      exporter->composer = waytator_video_composer_new();
+    if (!waytator_video_composer_draw(exporter->composer, picture, decoded, &place, objects, error))
+      return FALSE;
+  }
+
+  if (exporter->plan.vaapi_encode && (picture != frame || !on_gpu))
+    return waytator_export_upload(exporter, picture, frame, error);
   return TRUE;
 }
 
@@ -1154,7 +1216,9 @@ waytator_export_video_pass(WaytatorExporter  *exporter,
   for (gint64 index = 0; index < plan->n_frames; index++) {
     const gint64 time = waytator_export_frame_time(plan, index);
     g_autoptr(WaytatorVideoFrame) frame = NULL;
+    g_autoptr(GArray) objects = NULL;
     const WaytatorVideoSegment *segment;
+    const AVFrame *decoded;
     WaytatorExportGraph *graph;
     const char *direction;
     AVFrame *prepared;
@@ -1167,11 +1231,14 @@ waytator_export_video_pass(WaytatorExporter  *exporter,
     waytator_video_state_frame_at(exporter->state, time, &segment_index, &source_index);
     segment = waytator_video_state_get_segment(exporter->state, segment_index);
     direction = waytator_export_direction(plan->turns, segment->flip_horizontal, segment->flip_vertical);
+    objects = waytator_video_state_objects_at(exporter->state, time);
 
-    //slow motion shows a frame more than once, and it only needs filtering the first time
+    //slow motion shows a frame more than once, and it only needs filtering the first time. it is filtered again when an
+    //annotation comes or goes in between
     if (exporter->repeat_frame != NULL
         && exporter->repeat_index == source_index
-        && exporter->repeat_direction == direction) {
+        && exporter->repeat_direction == direction
+        && waytator_video_objects_same(exporter->repeat_objects, objects)) {
       AVFrame *again = av_frame_clone(exporter->repeat_frame);
       const gboolean taken = again != NULL && waytator_export_take_picture(exporter, again, index, pass, error);
 
@@ -1188,7 +1255,8 @@ waytator_export_video_pass(WaytatorExporter  *exporter,
     if (frame == NULL)
       goto done;
 
-    prepared = waytator_export_prepare(exporter, waytator_video_frame_get_av_frame(frame));
+    decoded = waytator_video_frame_get_av_frame(frame);
+    prepared = waytator_export_prepare(exporter, decoded);
     graph = prepared != NULL ? waytator_export_get_graph(exporter, prepared, direction, error) : NULL;
     if (graph == NULL) {
       av_frame_free(&prepared);
@@ -1210,16 +1278,17 @@ waytator_export_video_pass(WaytatorExporter  *exporter,
       if (exporter->video_encoder == NULL
           && exporter->gif_folder == NULL
           && pass != WAYTATOR_EXPORT_PASS_PALETTE
-          && !waytator_export_open_video_encoder(exporter, graph->sink, waytator_video_frame_get_av_frame(frame),
-                                                 pass, error))
+          && !waytator_export_open_video_encoder(exporter, graph->sink, decoded, pass, error))
         goto done;
 
-      if (!waytator_export_upload(exporter, filtered, error))
+      if (!waytator_export_finish_picture(exporter, filtered, decoded, segment, objects, error))
         goto done;
       av_frame_free(&exporter->repeat_frame);
       exporter->repeat_frame = av_frame_clone(filtered);
       exporter->repeat_index = source_index;
       exporter->repeat_direction = direction;
+      g_clear_pointer(&exporter->repeat_objects, g_array_unref);
+      exporter->repeat_objects = g_array_ref(objects);
       if (!waytator_export_take_picture(exporter, filtered, index, pass, error))
         goto done;
       av_frame_unref(filtered);
@@ -1351,6 +1420,7 @@ waytator_export_prime(WaytatorExporter *exporter,
   if (frame == NULL)
     return FALSE;
 
+  waytator_export_share_device(exporter, waytator_video_frame_get_av_frame(frame));
   prepared = waytator_export_prepare(exporter, waytator_video_frame_get_av_frame(frame));
   graph = waytator_export_get_graph(exporter, prepared, direction, error);
   av_frame_free(&prepared);
@@ -1463,6 +1533,8 @@ waytator_export_clear(WaytatorExporter *exporter)
   av_frame_free(&exporter->audio_frame);
   av_frame_free(&exporter->palette);
   av_buffer_unref(&exporter->uploads);
+  av_frame_free(&exporter->memory);
+  g_clear_pointer(&exporter->composer, waytator_video_composer_free);
   g_clear_pointer(&exporter->audio_samples, g_free);
   g_clear_pointer(&exporter->decoder, waytator_video_decoder_free);
   waytator_video_encoder_choice_clear(&exporter->choice);

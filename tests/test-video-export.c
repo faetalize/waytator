@@ -10,9 +10,11 @@
 #include <unistd.h>
 
 #include "fake-nvidia/fake-nvidia-test.h"
+#include "waytator-stroke.h"
 #include "waytator-video-edit.h"
 #include "waytator-video-encoder.h"
 #include "waytator-video-export.h"
+#include "waytator-video-place.h"
 #include "waytator-video-source.h"
 
 //an encoder that won't open for the export, the way a stand-in ffmpeg lists for a library that was left out
@@ -75,7 +77,25 @@ typedef struct {
   gboolean lossless;
   //in other colours from the middle on
   gboolean changes;
+  //with a square in the middle that says which frame it is, by how bright it is
+  gboolean counted;
+  //what the file says about its colours, nothing unless set
+  enum AVColorSpace space;
+  enum AVColorRange range;
+  //in red, green and blue instead of YUV. for a lossless one
+  gboolean rgb;
 } TestVideo;
+
+//where the counting square is
+#define COUNT_LEFT 135
+#define COUNT_TOP 95
+#define COUNT_SIZE 50
+
+static int
+frame_level(int index)
+{
+  return 8 + index * 8;
+}
 
 static void
 paint_frame(const TestVideo *video,
@@ -88,7 +108,10 @@ paint_frame(const TestVideo *video,
     for (int x = 0; x < WIDTH; x++) {
       const int quarter = (y >= HEIGHT / 2 ? 2 : 0) + (x >= WIDTH / 2 ? 1 : 0);
 
-      memcpy(rgb->data[0] + y * rgb->linesize[0] + x * 3, colours[quarter], 3);
+      if (video->counted && x >= COUNT_LEFT && x < COUNT_LEFT + COUNT_SIZE && y >= COUNT_TOP && y < COUNT_TOP + COUNT_SIZE)
+        memset(rgb->data[0] + y * rgb->linesize[0] + x * 3, frame_level(index), 3);
+      else
+        memcpy(rgb->data[0] + y * rgb->linesize[0] + x * 3, colours[quarter], 3);
     }
   }
 }
@@ -124,7 +147,9 @@ make_video_with(const TestVideo *video)
   encoder = avcodec_alloc_context3(codec);
   encoder->width = WIDTH;
   encoder->height = HEIGHT;
-  encoder->pix_fmt = AV_PIX_FMT_YUV420P;
+  encoder->pix_fmt = video->rgb ? AV_PIX_FMT_BGR0 : AV_PIX_FMT_YUV420P;
+  encoder->colorspace = video->space != 0 ? video->space : AVCOL_SPC_UNSPECIFIED;
+  encoder->color_range = video->range;
   encoder->time_base = (AVRational) { 1, 30 };
   encoder->framerate = (AVRational) { 30, 1 };
   encoder->gop_size = 10;
@@ -165,12 +190,17 @@ make_video_with(const TestVideo *video)
   rgb->width = WIDTH;
   rgb->height = HEIGHT;
   av_frame_get_buffer(rgb, 0);
-  yuv->format = AV_PIX_FMT_YUV420P;
+  yuv->format = encoder->pix_fmt;
+  yuv->colorspace = encoder->colorspace;
+  yuv->color_range = encoder->color_range;
   yuv->width = WIDTH;
   yuv->height = HEIGHT;
   av_frame_get_buffer(yuv, 0);
-  scaler = sws_getContext(WIDTH, HEIGHT, AV_PIX_FMT_RGB24, WIDTH, HEIGHT, AV_PIX_FMT_YUV420P,
+  scaler = sws_getContext(WIDTH, HEIGHT, AV_PIX_FMT_RGB24, WIDTH, HEIGHT, yuv->format,
                           SWS_BILINEAR, NULL, NULL, NULL);
+  if (video->space == AVCOL_SPC_BT709)
+    sws_setColorspaceDetails(scaler, sws_getCoefficients(SWS_CS_DEFAULT), 1, sws_getCoefficients(SWS_CS_ITU709),
+                             video->range == AVCOL_RANGE_JPEG, 0, 1 << 16, 1 << 16);
 
   for (int i = 0; i <= N_FRAMES; i++) {
     if (i < N_FRAMES) {
@@ -297,6 +327,11 @@ to_rgb(const AVFrame *frame)
   av_frame_get_buffer(rgb, 0);
   scaler = sws_getContext(frame->width, frame->height, frame->format, rgb->width, rgb->height, AV_PIX_FMT_RGB24,
                           SWS_BILINEAR, NULL, NULL, NULL);
+  if (frame->colorspace == AVCOL_SPC_BT709 || frame->color_range == AVCOL_RANGE_JPEG)
+    sws_setColorspaceDetails(scaler,
+                             sws_getCoefficients(frame->colorspace == AVCOL_SPC_BT709 ? SWS_CS_ITU709 : SWS_CS_ITU601),
+                             frame->color_range == AVCOL_RANGE_JPEG, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0,
+                             1 << 16, 1 << 16);
   sws_scale(scaler, (const uint8_t *const *) frame->data, frame->linesize, 0, frame->height, rgb->data, rgb->linesize);
   sws_freeContext(scaler);
   return rgb;
@@ -795,6 +830,360 @@ test_gif_colours(gconstpointer data)
   g_unlink(input);
 }
 
+//----- annotations
+
+//what is drawn on the test video, in pixels of its upright picture: a white box in the top left quarter, a see-through
+//black one in the bottom right one, and a Pixelate where the two lower quarters meet, whose cells are 64 across and 80
+//down, so the column of them in the middle has half of either in it
+static const WaytatorPoint white_box[] = { { 30, 20, 0 }, { 110, 80, 0 } };
+static const WaytatorPoint black_box[] = { { 210, 160, 0 }, { 300, 220, 0 } };
+static const WaytatorPoint blur_box[] = { { 132, 165, 0 }, { 188, 228, 0 } };
+
+static guint
+add_box(WaytatorVideoEdit   *edit,
+        WaytatorTool         tool,
+        GdkRGBA              color,
+        const WaytatorPoint  box[2],
+        gint64               start,
+        gint64               end)
+{
+  WaytatorStroke *stroke = waytator_stroke_new(tool, tool == WAYTATOR_TOOL_BLUR ? 64 : 2, &color, &color, 1);
+  g_autoptr(WaytatorVideoObject) object = NULL;
+
+  waytator_stroke_add_point(stroke, box[0].x, box[0].y);
+  waytator_stroke_add_point(stroke, box[1].x, box[1].y);
+  object = waytator_video_object_new(stroke);
+  return waytator_video_edit_add_object(edit, object, start, end);
+}
+
+//further into a box than the edges reach, once they are scaled and compressed: 1 inside, 0 outside, -1 in between
+static int
+inside(const WaytatorPoint box[2],
+       double              x,
+       double              y)
+{
+  const double margin = 9;
+
+  if (x > box[0].x + margin && x < box[1].x - margin && y > box[0].y + margin && y < box[1].y - margin)
+    return 1;
+  if (x > box[0].x - margin && x < box[1].x + margin && y > box[0].y - margin && y < box[1].y + margin)
+    return -1;
+  return 0;
+}
+
+//goes over a finished frame and back to the source from every few pixels, and has what was in the video there and what
+//was drawn over it, by the times in the edit. counts what it saw of each box. on the gpu a few blocks of a box can be
+//those of the frame before or after it: that is how h264_vaapi makes B-frames on Mesa, also of a file ffmpeg gives it
+static void
+check_annotated(const AVFrame      *frame,
+                WaytatorVideoState *state,
+                gint64              time,
+                gboolean            on_gpu,
+                guint               seen[3])
+{
+  static const WaytatorPoint count_box[] = {
+    { COUNT_LEFT, COUNT_TOP, 0 }, { COUNT_LEFT + COUNT_SIZE, COUNT_TOP + COUNT_SIZE, 0 }
+  };
+  const WaytatorPoint *boxes[] = { white_box, black_box, blur_box };
+  g_autoptr(GArray) objects = waytator_video_state_objects_at(state, time);
+  gboolean shown[3] = { FALSE };
+  //of the three boxes, the square that counts and the rest of the picture
+  guint n_pixels[5] = { 0 };
+  guint n_wrong[5] = { 0 };
+  WaytatorVideoPlace place;
+  AVFrame *rgb = to_rgb(frame);
+  guint segment;
+  guint source_frame;
+
+  g_assert_true(waytator_video_state_frame_at(state, time, &segment, &source_frame));
+  place = waytator_video_place_new_output(state, waytator_video_state_get_segment(state, segment),
+                                          0, 0, rgb->width, rgb->height);
+  for (guint i = 0; i < objects->len; i++) {
+    const WaytatorPoint *first = &g_array_index(waytator_video_object_get_stroke(
+                                                  waytator_video_objects_get(objects, i)->object)->points,
+                                                WaytatorPoint, 0);
+
+    for (int box = 0; box < 3; box++)
+      shown[box] |= first->x == boxes[box][0].x;
+  }
+
+  for (int row = 2; row < rgb->height; row += 5) {
+    for (int column = 2; column < rgb->width; column += 5) {
+      const guint8 *pixel = rgb->data[0] + row * rgb->linesize[0] + column * 3;
+      double x = column + 0.5;
+      double y = row + 0.5;
+      double expected[3];
+      int quarter;
+      gboolean wrong = FALSE;
+      int part = 4;
+      int in_count;
+      int in[3];
+
+      waytator_video_place_point_to_source(&place, &x, &y);
+      in_count = inside(count_box, x, y);
+      for (int box = 0; box < 3; box++)
+        in[box] = inside(boxes[box], x, y);
+      if (fabs(x - WIDTH / 2.0) < 9 || fabs(y - HEIGHT / 2.0) < 9)
+        in_count = in_count == 1 ? 1 : -1;
+      if (in[2] == 1 && shown[2])
+        in_count = 0;
+      if (in_count < 0 || in[0] < 0 || in[1] < 0 || in[2] < 0)
+        continue;
+
+      quarter = (y >= HEIGHT / 2.0 ? 2 : 0) + (x >= WIDTH / 2.0 ? 1 : 0);
+      for (int c = 0; c < 3; c++) {
+        expected[c] = in_count == 1 ? frame_level((int) source_frame) : quarter_colours[quarter][c];
+        if (in[0] == 1 && shown[0])
+          expected[c] = 255;
+        if (in[1] == 1 && shown[1])
+          expected[c] *= 0.5;
+        if (in[2] == 1 && shown[2])
+          expected[c] = (quarter_colours[BOTTOM_LEFT][c] + quarter_colours[BOTTOM_RIGHT][c]) / 2.0;
+        //the levels that count are 8 apart
+        wrong |= fabs(expected[c] - pixel[c]) > (in_count == 1 ? 4.5 : 14);
+      }
+      if (in_count == 1)
+        part = 3;
+      for (int box = 0; box < 3; box++) {
+        if (in[box] == 1)
+          part = box;
+        seen[box] += in[box] == 1 && shown[box];
+      }
+      n_pixels[part]++;
+      n_wrong[part] += wrong;
+      if (wrong)
+        g_test_message("%.3f s: %d, %d, from %.0f, %.0f in the source, is %d, %d, %d and not %.0f, %.0f, %.0f",
+                       time / 1e6, column, row, x, y, pixel[0], pixel[1], pixel[2],
+                       expected[0], expected[1], expected[2]);
+    }
+  }
+  for (int part = 0; part < 5; part++)
+    g_assert_cmpint(n_wrong[part] * 4, <=, on_gpu ? n_pixels[part] : 0);
+  av_frame_free(&rgb);
+}
+
+//every frame of an export
+static void
+check_annotated_file(const char                 *path,
+                     WaytatorVideoState         *state,
+                     const WaytatorVideoProfile *profile)
+{
+  g_autoptr(GPtrArray) frames = read_frames(path);
+  const WaytatorVideoFrames *times = waytator_video_state_get_frames(state);
+  const double own_rate = (double) times->rate_num / times->rate_den;
+  const double rate = profile->max_rate > 0 ? MIN(profile->max_rate, own_rate) : own_rate;
+  guint seen[3] = { 0 };
+
+  g_assert_cmpint(abs((int) frames->len - (int) ceil(waytator_video_state_get_duration(state) / 1e6 * rate - 0.01)), <=, 1);
+  for (guint i = 0; i < frames->len; i++)
+    check_annotated(g_ptr_array_index(frames, i), state, llround(i * 1e6 / rate),
+                    profile->encoder != WAYTATOR_VIDEO_ENCODER_SOFTWARE, seen);
+  for (int box = 0; box < 3; box++)
+    g_assert_cmpint(seen[box], >, 0);
+}
+
+//a video of a second: a quarter of it at a quarter of the speed, a half mirrored, and the rest upside down on top of that.
+//the boxes come and go in the first part in the middle of a frame that is shown four times, and lie across where the
+//others begin
+static WaytatorVideoEdit *
+make_annotated_edit(WaytatorVideoSource *source,
+                    int                  rotation)
+{
+  const gint64 step = 1000000 / 30;
+  const GdkRGBA white = { 1, 1, 1, 1 };
+  const GdkRGBA black = { 0, 0, 0, 0.5 };
+  const WaytatorVideoSegment mirrored = { .flip_horizontal = TRUE };
+  const WaytatorVideoSegment upside_down = { .flip_vertical = TRUE };
+  const WaytatorVideoSegment slow = { .speed = 0.25 };
+  WaytatorVideoEdit *edit = waytator_video_edit_new(waytator_video_source_get_frames(source), WIDTH, HEIGHT, FALSE);
+
+  waytator_video_edit_set_rotation(edit, rotation);
+  waytator_video_edit_set(edit, 250000, 5000000, &mirrored, WAYTATOR_VIDEO_FIELD_FLIP_HORIZONTAL);
+  waytator_video_edit_set(edit, 750000, 5000000, &upside_down, WAYTATOR_VIDEO_FIELD_FLIP_VERTICAL);
+  waytator_video_edit_set(edit, 0, 250000, &slow, WAYTATOR_VIDEO_FIELD_SPEED);
+  g_assert_cmpint(add_box(edit, WAYTATOR_TOOL_RECTANGLE, white, white_box, 5 * step, 18 * step), >, 0);
+  g_assert_cmpint(add_box(edit, WAYTATOR_TOOL_RECTANGLE, white, white_box, 33 * step, 47 * step), >, 0);
+  g_assert_cmpint(add_box(edit, WAYTATOR_TOOL_RECTANGLE, black, black_box, 13 * step, 38 * step), >, 0);
+  g_assert_cmpint(add_box(edit, WAYTATOR_TOOL_BLUR, white, blur_box, 9 * step, 45 * step), >, 0);
+  return edit;
+}
+
+typedef struct {
+  const char *name;
+  WaytatorVideoEncoder encoder;
+  TestVideo video;
+  int rotation;
+  WaytatorVideoCrop crop;
+  int max_size;
+  double max_rate;
+  double size_limit;
+} AnnotatedCase;
+
+#define SOFTWARE WAYTATOR_VIDEO_ENCODER_SOFTWARE
+#define AUTOMATIC WAYTATOR_VIDEO_ENCODER_AUTO
+#define WHOLE { 0, 0, WIDTH, HEIGHT }
+
+static const AnnotatedCase annotated_cases[] = {
+  { "software", SOFTWARE, { .counted = TRUE }, 0, WHOLE, 0, 0, 0 },
+  //the filters have nothing to do for this one and hand out the decoder's own frames
+  { "software-as-decoded", SOFTWARE, { .counted = TRUE, .lossless = TRUE }, 0, WHOLE, 0, 0, 0 },
+  { "software-turned", SOFTWARE, { .counted = TRUE, .lossless = TRUE }, 3, WHOLE, 0, 0, 0 },
+  { "software-small", SOFTWARE, { .counted = TRUE }, 1, WHOLE, 180, 15, 0 },
+  { "software-cropped", SOFTWARE, { .counted = TRUE }, 2, { 14, 6, 300, 234 }, 0, 0, 0 },
+  { "software-two-passes", SOFTWARE, { .counted = TRUE }, 0, WHOLE, 0, 0, 1 },
+  { "software-full-range", SOFTWARE, { .counted = TRUE, .space = AVCOL_SPC_BT709, .range = AVCOL_RANGE_JPEG },
+    0, WHOLE, 0, 0, 0 },
+  { "software-rgb", SOFTWARE, { .counted = TRUE, .lossless = TRUE, .rgb = TRUE }, 0, WHOLE, 0, 0, 0 },
+  { "automatic", AUTOMATIC, { .counted = TRUE }, 0, WHOLE, 0, 0, 0 },
+  { "automatic-turned", AUTOMATIC, { .counted = TRUE }, 1, WHOLE, 0, 0, 0 },
+  { "automatic-cropped", AUTOMATIC, { .counted = TRUE }, 3, { 14, 6, 300, 234 }, 0, 0, 0 },
+  { "automatic-from-memory", AUTOMATIC, { .counted = TRUE, .lossless = TRUE }, 0, WHOLE, 0, 0, 0 },
+};
+
+static void
+test_annotated(gconstpointer data)
+{
+  const AnnotatedCase *test = data;
+  g_autofree char *input = make_video_with(&test->video);
+  g_autoptr(GError) error = NULL;
+  g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(input, NULL, &error);
+  g_autoptr(WaytatorVideoEdit) edit = NULL;
+  g_autoptr(WaytatorVideoState) state = NULL;
+  g_autoptr(WaytatorVideoProfile) profile = test_profile();
+  g_autofree char *output = NULL;
+
+  g_assert_no_error(error);
+  edit = make_annotated_edit(source, test->rotation);
+  waytator_video_edit_set_crop(edit, &test->crop);
+  state = waytator_video_edit_get_state(edit);
+  profile->encoder = test->encoder;
+  profile->quality = 95;
+  profile->max_size = test->max_size;
+  profile->max_rate = test->max_rate;
+  profile->size_limit = test->size_limit;
+  g_assert_true(export_to(source, state, profile, "mp4", &output));
+  check_nvidia_log(" constqp ");
+  check_annotated_file(output, state, profile);
+  g_unlink(output);
+  g_unlink(input);
+}
+
+//white is as bright as the video's own range has it, and red as its matrix has it, whatever encodes them
+static void
+test_annotated_colours(gconstpointer data)
+{
+  const WaytatorVideoEncoder encoder = GPOINTER_TO_INT(data);
+  static const struct {
+    enum AVColorSpace space;
+    enum AVColorRange range;
+    int white[3];
+    int red[3];
+  } tests[] = {
+    { AVCOL_SPC_BT709, AVCOL_RANGE_MPEG, { 235, 128, 128 }, { 63, 102, 240 } },
+    { AVCOL_SPC_UNSPECIFIED, AVCOL_RANGE_UNSPECIFIED, { 235, 128, 128 }, { 81, 90, 240 } },
+    { AVCOL_SPC_BT709, AVCOL_RANGE_JPEG, { 255, 128, 128 }, { 54, 99, 255 } },
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS(tests); i++) {
+    g_autofree char *input = make_video_with(&(TestVideo) { .space = tests[i].space, .range = tests[i].range });
+    g_autoptr(GError) error = NULL;
+    g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(input, NULL, &error);
+    g_autoptr(WaytatorVideoEdit) edit = NULL;
+    g_autoptr(WaytatorVideoState) state = NULL;
+    g_autoptr(WaytatorVideoProfile) profile = test_profile();
+    g_autoptr(GPtrArray) frames = NULL;
+    g_autofree char *output = NULL;
+
+    g_assert_no_error(error);
+    edit = waytator_video_edit_new(waytator_video_source_get_frames(source), WIDTH, HEIGHT, FALSE);
+    add_box(edit, WAYTATOR_TOOL_RECTANGLE, (GdkRGBA) { 1, 1, 1, 1 }, white_box, 0, G_USEC_PER_SEC);
+    add_box(edit, WAYTATOR_TOOL_RECTANGLE, (GdkRGBA) { 1, 0, 0, 1 }, black_box, 0, G_USEC_PER_SEC);
+    state = waytator_video_edit_get_state(edit);
+    profile->encoder = encoder;
+    profile->quality = 95;
+    g_assert_true(export_to(source, state, profile, "mp4", &output));
+
+    frames = read_frames(output);
+    for (guint frame = 0; frame < frames->len; frame += 10) {
+      const AVFrame *yuv = g_ptr_array_index(frames, frame);
+
+      //a full range one can come back as that in its format alone
+      if (yuv->format != AV_PIX_FMT_YUVJ420P)
+        g_assert_cmpint(yuv->format, ==, AV_PIX_FMT_YUV420P);
+      if (tests[i].range != AVCOL_RANGE_UNSPECIFIED)
+        g_assert_cmpint(yuv->color_range, ==, tests[i].range);
+      for (int plane = 0; plane < 3; plane++) {
+        const int sub = plane > 0 ? 2 : 1;
+
+        g_assert_cmpint(abs(yuv->data[plane][50 / sub * yuv->linesize[plane] + 70 / sub] - tests[i].white[plane]), <=, 2);
+        g_assert_cmpint(abs(yuv->data[plane][190 / sub * yuv->linesize[plane] + 255 / sub] - tests[i].red[plane]), <=, 2);
+      }
+    }
+    g_unlink(output);
+    g_unlink(input);
+  }
+}
+
+//a GIF has its annotations either way it is made, in colours of their own that nothing in the video has
+static void
+test_annotated_gif(gconstpointer data)
+{
+  const gboolean with_gifski = GPOINTER_TO_INT(data);
+  g_autofree char *input = make_video_with(&(TestVideo) { .lossless = TRUE, .counted = TRUE });
+  g_autofree char *path = g_strdup(g_getenv("PATH"));
+  g_autofree char *folder = NULL;
+  g_autoptr(GError) error = NULL;
+  g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(input, NULL, &error);
+  g_autoptr(WaytatorVideoEdit) edit = NULL;
+  g_autoptr(WaytatorVideoState) state = NULL;
+  g_autoptr(WaytatorVideoProfile) profile = test_profile();
+  g_autofree char *output = NULL;
+  gboolean exported;
+
+  g_assert_no_error(error);
+  edit = make_annotated_edit(source, 1);
+  state = waytator_video_edit_get_state(edit);
+  profile->codec = WAYTATOR_VIDEO_CODEC_GIF;
+  profile->max_rate = 10;
+
+  folder = g_dir_make_tmp("waytator-test-gifski-XXXXXX", &error);
+  g_assert_no_error(error);
+  if (with_gifski) {
+    //in its place one that puts the frames it is given in the output one after the other. PNGs in a row are read as a
+    //video again
+    g_autofree char *script = g_build_filename(folder, "gifski", NULL);
+
+    g_assert_true(g_file_set_contents(script,
+                                      "#!/bin/sh\n"
+                                      "while [ \"$1\" != --output ]; do shift; done\n"
+                                      "output=$2; shift 2\n"
+                                      "exec cat \"$@\" > \"$output\"\n", -1, NULL));
+    g_assert_cmpint(g_chmod(script, 0755), ==, 0);
+    {
+      g_autofree char *with = g_strconcat(folder, ":", path, NULL);
+
+      g_setenv("PATH", with, TRUE);
+    }
+  } else {
+    //without one, also where it is installed
+    g_setenv("PATH", folder, TRUE);
+  }
+  exported = export_to(source, state, profile, with_gifski ? "png" : "gif", &output);
+  g_setenv("PATH", path, TRUE);
+  g_assert_true(exported);
+
+  profile->encoder = WAYTATOR_VIDEO_ENCODER_SOFTWARE;
+  check_annotated_file(output, state, profile);
+  if (with_gifski) {
+    g_autofree char *script = g_build_filename(folder, "gifski", NULL);
+
+    g_unlink(script);
+  }
+  g_rmdir(folder);
+  g_unlink(output);
+  g_unlink(input);
+}
+
 //the mode an export lands with, written to path in place of replaces
 static int
 export_mode(WaytatorVideoSource        *source,
@@ -873,6 +1262,13 @@ main(int   argc,
     g_test_add_func("/video-export/crop-and-speed/nvidia", test_crop_and_speed);
     g_test_add_data_func("/video-export/size-limit/nvidia",
                          GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_HARDWARE), test_size_limit);
+    for (guint i = 0; i < G_N_ELEMENTS(annotated_cases); i++) {
+      if (annotated_cases[i].encoder == WAYTATOR_VIDEO_ENCODER_AUTO) {
+        g_autofree char *path = g_strconcat("/video-export/annotated/nvidia/", annotated_cases[i].name, NULL);
+
+        g_test_add_data_func(path, &annotated_cases[i], test_annotated);
+      }
+    }
     result = g_test_run();
     g_rmdir(folder);
     return result;
@@ -893,6 +1289,17 @@ main(int   argc,
   g_test_add_data_func("/video-export/gif/colours/plain", GINT_TO_POINTER(FALSE), test_gif_colours);
   g_test_add_data_func("/video-export/gif/colours/mirrored", GINT_TO_POINTER(TRUE), test_gif_colours);
   g_test_add_func("/video-export/permissions", test_permissions);
+  for (guint i = 0; i < G_N_ELEMENTS(annotated_cases); i++) {
+    g_autofree char *path = g_strconcat("/video-export/annotated/", annotated_cases[i].name, NULL);
+
+    g_test_add_data_func(path, &annotated_cases[i], test_annotated);
+  }
+  g_test_add_data_func("/video-export/annotated/colours/software",
+                       GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_SOFTWARE), test_annotated_colours);
+  g_test_add_data_func("/video-export/annotated/colours/automatic",
+                       GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_AUTO), test_annotated_colours);
+  g_test_add_data_func("/video-export/annotated/gif/palette", GINT_TO_POINTER(FALSE), test_annotated_gif);
+  g_test_add_data_func("/video-export/annotated/gif/gifski", GINT_TO_POINTER(TRUE), test_annotated_gif);
 
   return g_test_run();
 }
