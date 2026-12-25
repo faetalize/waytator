@@ -24,6 +24,7 @@ typedef struct {
   gint64 time;
   WaytatorVideoFrame *frame;
   GdkTexture *texture;
+  //the id of the segment it is from, an index would be another one's after a cut
   guint segment;
 } WaytatorVideoQueued;
 
@@ -215,11 +216,13 @@ waytator_video_player_run_show(WaytatorVideoPlayer  *self,
                                GCancellable         *cancellable)
 {
   g_autoptr(WaytatorVideoFrame) frame = NULL;
+  guint segment_index;
   guint segment;
   guint index;
 
-  if (!waytator_video_state_frame_at(state, time, &segment, &index))
+  if (!waytator_video_state_frame_at(state, time, &segment_index, &index))
     return;
+  segment = waytator_video_state_get_segment(state, segment_index)->id;
 
   frame = waytator_video_decoder_peek(decoder, index);
   if (frame == NULL) {
@@ -268,6 +271,7 @@ waytator_video_player_run_play(WaytatorVideoPlayer  *self,
     gint64 now;
     gint64 step_start;
     gint64 step_end;
+    guint segment_index;
     guint segment;
     guint index;
 
@@ -291,7 +295,8 @@ waytator_video_player_run_play(WaytatorVideoPlayer  *self,
       continue;
     }
 
-    waytator_video_state_frame_at(state, step_start, &segment, &index);
+    waytator_video_state_frame_at(state, step_start, &segment_index, &index);
+    segment = waytator_video_state_get_segment(state, segment_index)->id;
     if (!have_last || index != last_index || segment != last_segment) {
       //going backwards the optimized copy saves decoding each stretch over again
       GdkTexture *quick = direction < 0 ? waytator_video_player_proxy_texture(self, index) : NULL;
@@ -695,12 +700,12 @@ waytator_video_player_set_state(WaytatorVideoPlayer *self,
 
 GdkTexture *
 waytator_video_player_get_texture(WaytatorVideoPlayer *self,
-                                  guint               *segment_index)
+                                  guint               *segment)
 {
   g_return_val_if_fail(WAYTATOR_IS_VIDEO_PLAYER(self), NULL);
 
-  if (segment_index != NULL)
-    *segment_index = self->frame_segment;
+  if (segment != NULL)
+    *segment = self->frame_segment;
   return self->texture;
 }
 

@@ -792,6 +792,7 @@ waytator_video_editor_position_changed(GObject    *object,
   (void) pspec;
 
   waytator_video_timeline_set_playhead(self->timeline, waytator_video_player_get_position(self->player));
+  waytator_video_view_set_position(self->view, waytator_video_player_get_position(self->player));
   waytator_video_editor_update_time(self);
 }
 

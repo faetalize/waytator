@@ -448,6 +448,18 @@ test_video_annotate = executable(
 )
 test('video-annotate', test_video_annotate, timeout: 60)
 
+#a frame, and what is drawn over it, put where the edit has them in the view, set up the same way
+test_video_view = executable(
+  'test-video-view',
+  'test-video-view.c',
+  'window-test.c',
+  include_directories: waytator_include,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+)
+test('video-view', test_video_view, timeout: 60)
+
 #the pen's dot cursor, drawn for the screen's scale
 test_dot_cursor = executable(
   'test-dot-cursor',

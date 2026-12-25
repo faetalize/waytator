@@ -2,6 +2,8 @@
 
 #include <math.h>
 
+#include "waytator-video-place.h"
+
 //room around the picture while cropping, so the handles on its edges can be grabbed
 #define WAYTATOR_VIDEO_VIEW_CROP_MARGIN 24.0
 #define WAYTATOR_VIDEO_VIEW_HANDLE_REACH 14.0
@@ -34,7 +36,9 @@ struct _WaytatorVideoView {
   gulong edit_changed_id;
   WaytatorVideoState *state;
   GdkTexture *texture;
+  //the id of the segment the texture is from
   guint segment;
+  gint64 position;
   int orientation;
   gboolean cropping;
 
@@ -199,45 +203,65 @@ waytator_video_view_append_upright(WaytatorVideoView *self,
   gtk_snapshot_restore(snapshot);
 }
 
+//the segment the picture is from, or once that is gone the one at the position. NULL when there is none at all
+static const WaytatorVideoSegment *
+waytator_video_view_get_segment(WaytatorVideoView *self)
+{
+  const int index = waytator_video_state_find_segment(self->state, self->segment);
+
+  if (index >= 0)
+    return waytator_video_state_get_segment(self->state, index);
+  if (waytator_video_state_get_n_segments(self->state) == 0)
+    return NULL;
+  return waytator_video_state_get_segment(self->state, waytator_video_state_segment_at(self->state, self->position));
+}
+
+//where the result shows, as big as it fits
+static WaytatorVideoPlace
+waytator_video_view_output_place(WaytatorVideoView *self)
+{
+  const double width = gtk_widget_get_width(GTK_WIDGET(self));
+  const double height = gtk_widget_get_height(GTK_WIDGET(self));
+  int output_width;
+  int output_height;
+  double scale;
+
+  waytator_video_state_get_output_size(self->state, &output_width, &output_height);
+  scale = MIN(width / output_width, height / output_height);
+  return waytator_video_place_new_output(self->state,
+                                         waytator_video_view_get_segment(self),
+                                         (width - output_width * scale) / 2.0,
+                                         (height - output_height * scale) / 2.0,
+                                         output_width * scale,
+                                         output_height * scale);
+}
+
 static void
 waytator_video_view_snapshot_output(WaytatorVideoView *self,
                                     GtkSnapshot       *snapshot,
                                     GdkTexture        *texture)
 {
   const WaytatorVideoCrop crop = waytator_video_state_get_crop(self->state);
-  const double width = gtk_widget_get_width(GTK_WIDGET(self));
-  const double height = gtk_widget_get_height(GTK_WIDGET(self));
-  gboolean flip_horizontal = FALSE;
-  gboolean flip_vertical = FALSE;
+  const WaytatorVideoPlace place = waytator_video_view_output_place(self);
   int output_width;
   int output_height;
   double scale;
-  double shown_width;
-  double shown_height;
 
-  if (self->segment < waytator_video_state_get_n_segments(self->state)) {
-    const WaytatorVideoSegment *segment = waytator_video_state_get_segment(self->state, self->segment);
-
-    flip_horizontal = segment->flip_horizontal;
-    flip_vertical = segment->flip_vertical;
-  }
+  //no room for a picture
+  if (place.width <= 0 || place.height <= 0)
+    return;
 
   waytator_video_state_get_output_size(self->state, &output_width, &output_height);
-  scale = MIN(width / output_width, height / output_height);
-  shown_width = output_width * scale;
-  shown_height = output_height * scale;
+  scale = place.width / output_width;
 
   //clipped where it shows rather than inside the turns, so the clip never needs to be turned itself
-  gtk_snapshot_push_clip(snapshot,
-                         &GRAPHENE_RECT_INIT((width - shown_width) / 2.0,
-                                             (height - shown_height) / 2.0,
-                                             shown_width,
-                                             shown_height));
+  gtk_snapshot_push_clip(snapshot, &GRAPHENE_RECT_INIT(place.x, place.y, place.width, place.height));
   gtk_snapshot_save(snapshot);
-  gtk_snapshot_translate(snapshot, &GRAPHENE_POINT_INIT(width / 2.0, height / 2.0));
+  gtk_snapshot_translate(snapshot,
+                         &GRAPHENE_POINT_INIT(place.x + place.width / 2.0, place.y + place.height / 2.0));
   gtk_snapshot_scale(snapshot,
-                     scale * (flip_horizontal ? -1.0f : 1.0f),
-                     scale * (flip_vertical ? -1.0f : 1.0f));
+                     scale * (place.flip_horizontal ? -1.0f : 1.0f),
+                     scale * (place.flip_vertical ? -1.0f : 1.0f));
   gtk_snapshot_rotate(snapshot, 90.0f * waytator_video_state_get_rotation(self->state));
   gtk_snapshot_translate(snapshot,
                          &GRAPHENE_POINT_INIT(-crop.width / 2.0 - crop.x, -crop.height / 2.0 - crop.y));
@@ -617,6 +641,23 @@ waytator_video_view_set_texture(WaytatorVideoView *self,
   g_set_object(&self->texture, texture);
   self->segment = segment;
   gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+void
+waytator_video_view_set_position(WaytatorVideoView *self,
+                                 gint64             time)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_VIEW(self));
+
+  self->position = time;
+}
+
+gint64
+waytator_video_view_get_position(WaytatorVideoView *self)
+{
+  g_return_val_if_fail(WAYTATOR_IS_VIDEO_VIEW(self), 0);
+
+  return self->state != NULL ? waytator_video_state_snap_time(self->state, self->position) : 0;
 }
 
 void

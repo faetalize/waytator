@@ -19,10 +19,10 @@ WaytatorVideoPlayer *waytator_video_player_new(WaytatorVideoSource *source,
 //playback carries on with the new edit from the same timeline time
 void waytator_video_player_set_state(WaytatorVideoPlayer *self,
                                      WaytatorVideoState  *state);
-//the picture showing now, in decoder orientation, and the segment it belongs to. NULL until the first one
-//is decoded
+//the picture showing now, in decoder orientation, and the id of the segment it belongs to, which goes on meaning the
+//same segment however the edit changes before the next picture. NULL until the first one is decoded
 GdkTexture *waytator_video_player_get_texture(WaytatorVideoPlayer *self,
-                                              guint               *segment_index);
+                                              guint               *segment);
 //the optimized copy to show frames from while scrubbing and going backwards, NULL for none
 void waytator_video_player_set_proxy(WaytatorVideoPlayer *self,
                                      WaytatorVideoProxy  *proxy);
