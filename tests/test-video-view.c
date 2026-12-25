@@ -1345,6 +1345,9 @@ test_objects_leave_playback_alone(void)
   state = waytator_video_edit_get_state(edit);
   waytator_video_player_set_state(player, state);
   g_assert_cmpint(waytator_video_player_get_position(player), <, WAYTATOR_VIDEO_SECOND);
+
+  //frames on their way keep the player until they are here, which can be after the count is gone
+  g_signal_handlers_disconnect_by_data(player, &n_frames);
 }
 
 //the decoder keeps frames it may need again, but not what GTK made of the ones that no longer show, which is most of the
@@ -1381,6 +1384,9 @@ test_a_frame_shown_lets_go_of_its_texture(void)
     test_run(5);
   g_set_object(&again, waytator_video_player_get_texture(player, NULL));
   g_assert_cmpint(gdk_texture_get_width(again), ==, 64);
+
+  //the player can outlive the count, as above
+  g_signal_handlers_disconnect_by_data(player, &n_frames);
 }
 
 static void
