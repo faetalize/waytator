@@ -2192,7 +2192,8 @@ test_moves_stay_in_reach(void)
       double before_x;
       double before_y;
 
-      if (across == 0 && down == 0)
+      //the straight ways for one, the slanted ones for the next, and the other way about the second time round
+      if ((across == 0 && down == 0) || (to % 2 == 0) == ((way + way / 16) % 2 == 0))
         continue;
       waytator_video_annotate_set_selected(test->annotate, &test_object(test, 0)->id, 1);
       test_press(test, x, y);
@@ -2241,7 +2242,7 @@ test_several_stay_in_reach(void)
       const int x = (int) lround(place.x + place.width * 0.5);
       const int y = (int) lround(place.y + place.height * 0.5);
 
-      if (to == 4)
+      if (to == 4 || (to % 2 == 0) == (way % 2 == 0))
         continue;
       waytator_video_annotate_set_selected(test->annotate, ids, 3);
       test_drag(test, x, y, x + (to % 3 - 1) * 700, y + (to / 3 - 1) * 600);

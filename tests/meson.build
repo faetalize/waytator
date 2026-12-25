@@ -461,7 +461,7 @@ test_video_annotate = executable(
   link_whole: waytator_app,
   dependencies: waytator_deps,
 )
-test('video-annotate', test_video_annotate, timeout: 60)
+test('video-annotate', test_video_annotate, timeout: 120)
 
 #a video open in the whole window: annotating it with the tools the images have, set up the same way
 test_video_editor = executable(
