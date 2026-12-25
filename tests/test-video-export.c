@@ -11,6 +11,7 @@
 
 #include "fake-nvidia/fake-nvidia-test.h"
 #include "waytator-video-edit.h"
+#include "waytator-video-encoder.h"
 #include "waytator-video-export.h"
 #include "waytator-video-source.h"
 
@@ -57,14 +58,25 @@ static const guint8 quarter_colours[4][3] = {
   [BOTTOM_RIGHT] = { 240, 240, 240 },
 };
 
-//a short video of four coloured quarters, tagged as needing turns quarter turns clockwise to be upright,
-//with a tone along with it when sound is set
+typedef struct {
+  //tagged as needing that many quarter turns clockwise to be upright
+  int turns;
+  //with a tone along with it
+  gboolean sound;
+  //losslessly, as FFV1 in a matroska file, which no gpu decodes
+  gboolean lossless;
+} TestVideo;
+
+//a short video of four coloured quarters
 static char *
-make_video_with(int      turns,
-                gboolean sound)
+make_video_with(const TestVideo *video)
 {
-  g_autofree char *path = g_build_filename(g_get_tmp_dir(), "waytator-test-export-XXXXXX.mp4", NULL);
-  const AVCodec *codec = avcodec_find_encoder_by_name("libx264");
+  const char *container = video->lossless ? "matroska" : "mp4";
+  g_autofree char *path = g_build_filename(g_get_tmp_dir(),
+                                           video->lossless ? "waytator-test-export-XXXXXX.mkv"
+                                                           : "waytator-test-export-XXXXXX.mp4", NULL);
+  const AVCodec *codec = video->lossless ? avcodec_find_encoder(AV_CODEC_ID_FFV1)
+                                         : avcodec_find_encoder_by_name("libx264");
   AVFormatContext *muxer = NULL;
   AVCodecContext *encoder;
   AVStream *stream;
@@ -82,7 +94,7 @@ make_video_with(int      turns,
     codec = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
   g_assert_nonnull(codec);
 
-  g_assert_cmpint(avformat_alloc_output_context2(&muxer, NULL, "mp4", path), >=, 0);
+  g_assert_cmpint(avformat_alloc_output_context2(&muxer, NULL, container, path), >=, 0);
   encoder = avcodec_alloc_context3(codec);
   encoder->width = WIDTH;
   encoder->height = HEIGHT;
@@ -95,18 +107,18 @@ make_video_with(int      turns,
   stream = avformat_new_stream(muxer, NULL);
   stream->time_base = encoder->time_base;
   avcodec_parameters_from_context(stream->codecpar, encoder);
-  if (turns != 0) {
+  if (video->turns != 0) {
     int32_t matrix[9];
     AVPacketSideData *side;
 
     //set takes the turn clockwise, the same way the picture needs turning to be upright
-    av_display_rotation_set(matrix, 90.0 * turns);
+    av_display_rotation_set(matrix, 90.0 * video->turns);
     side = av_packet_side_data_new(&stream->codecpar->coded_side_data,
                                    &stream->codecpar->nb_coded_side_data,
                                    AV_PKT_DATA_DISPLAYMATRIX, sizeof matrix, 0);
     memcpy(side->data, matrix, sizeof matrix);
   }
-  if (sound) {
+  if (video->sound) {
     const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
 
     sound_encoder = avcodec_alloc_context3(avcodec_find_encoder(AV_CODEC_ID_AAC));
@@ -151,7 +163,7 @@ make_video_with(int      turns,
       av_interleaved_write_frame(muxer, packet);
     }
   }
-  if (sound) {
+  if (video->sound) {
     //a 440 Hz tone as long as the picture
     const int total = 48000 * N_FRAMES / 30;
     AVFrame *samples = av_frame_alloc();
@@ -197,7 +209,7 @@ make_video_with(int      turns,
 static char *
 make_video(int turns)
 {
-  return make_video_with(turns, FALSE);
+  return make_video_with(&(TestVideo) { .turns = turns });
 }
 
 //the first frame of a file as RGB
@@ -398,6 +410,39 @@ test_transforms(gconstpointer data)
   }
 }
 
+//whether an export on Automatic is encoded through va-api here
+static gboolean
+encodes_on_vaapi(void)
+{
+  WaytatorVideoEncoderChoice choice = { 0 };
+  gboolean vaapi;
+
+  vaapi = waytator_video_encoder_choose(WAYTATOR_VIDEO_CODEC_H264, WAYTATOR_VIDEO_ENCODER_AUTO, WIDTH, HEIGHT,
+                                        waytator_video_encoder_exists, &choice, NULL)
+       && waytator_video_encoder_device_format(choice.device) == AV_PIX_FMT_VAAPI;
+  waytator_video_encoder_choice_clear(&choice);
+  return vaapi;
+}
+
+//a video the gpu can't decode is decoded and filtered in memory, and still encoded on the gpu
+static void
+test_decoded_in_memory(void)
+{
+  g_autofree char *input = NULL;
+
+  if (!encodes_on_vaapi()) {
+    g_test_skip("Nothing here encodes H.264 through VA-API");
+    return;
+  }
+
+  input = make_video_with(&(TestVideo) { .lossless = TRUE });
+  for (int rotation = 0; rotation < 4; rotation++) {
+    for (int flips = 0; flips < 4; flips++)
+      check_transform(input, 0, rotation, flips & 1, (flips & 2) != 0, WAYTATOR_VIDEO_ENCODER_AUTO);
+  }
+  g_unlink(input);
+}
+
 static void
 test_crop_and_speed(void)
 {
@@ -498,7 +543,7 @@ static void
 test_sound(gconstpointer data)
 {
   const WaytatorVideoSound sound = GPOINTER_TO_INT(data);
-  g_autofree char *input = make_video_with(0, TRUE);
+  g_autofree char *input = make_video_with(&(TestVideo) { .sound = TRUE });
   g_autoptr(GError) error = NULL;
   g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(input, NULL, &error);
   g_autoptr(WaytatorVideoEdit) edit = NULL;
@@ -534,7 +579,7 @@ test_sound(gconstpointer data)
 static void
 test_size_limit(gconstpointer data)
 {
-  g_autofree char *input = make_video_with(0, TRUE);
+  g_autofree char *input = make_video_with(&(TestVideo) { .sound = TRUE });
   g_autoptr(GError) error = NULL;
   g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(input, NULL, &error);
   g_autoptr(WaytatorVideoEdit) edit = NULL;
@@ -734,6 +779,7 @@ main(int   argc,
                        GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_SOFTWARE), test_transforms);
   g_test_add_data_func("/video-export/transforms/automatic",
                        GINT_TO_POINTER(WAYTATOR_VIDEO_ENCODER_AUTO), test_transforms);
+  g_test_add_func("/video-export/transforms/decoded-in-memory", test_decoded_in_memory);
   g_test_add_func("/video-export/crop-and-speed", test_crop_and_speed);
   g_test_add_data_func("/video-export/sound/aac", GINT_TO_POINTER(WAYTATOR_VIDEO_SOUND_AAC), test_sound);
   g_test_add_data_func("/video-export/sound/opus", GINT_TO_POINTER(WAYTATOR_VIDEO_SOUND_OPUS), test_sound);
