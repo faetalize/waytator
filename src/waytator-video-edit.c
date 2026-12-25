@@ -841,15 +841,21 @@ waytator_video_state_edge_at(WaytatorVideoState *state,
   guint index;
   gint64 cut;
 
-  if (time >= duration)
-    return state->segments->len;
-  time = waytator_video_state_snap_time(state, time);
-  if (time <= 0)
-    return 0;
   if (time + WAYTATOR_VIDEO_EDGE_SLACK >= duration)
     return state->segments->len;
 
+  //an edge can lie between two steps. a time on one is taken as it is, since the step it falls in starts in the segment
+  //before, and a piece of that segment would be cut off
   index = waytator_video_state_segment_at(state, time + WAYTATOR_VIDEO_EDGE_SLACK);
+  if (time - state->starts[index] > WAYTATOR_VIDEO_EDGE_SLACK) {
+    time = waytator_video_state_snap_time(state, time);
+    index = waytator_video_state_segment_at(state, time + WAYTATOR_VIDEO_EDGE_SLACK);
+  }
+  if (time + WAYTATOR_VIDEO_EDGE_SLACK >= duration)
+    return state->segments->len;
+  if (index == 0 && time <= WAYTATOR_VIDEO_EDGE_SLACK)
+    return 0;
+
   segment = waytator_video_state_segment(state, index);
   if (time - state->starts[index] <= WAYTATOR_VIDEO_EDGE_SLACK) {
     //a real cut where a setting already split it turns that edge into a cut

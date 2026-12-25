@@ -557,6 +557,41 @@ test_speed_rounding(void)
     g_assert_cmpuint(frame_at(edit, waytator_video_state_step_time(state, step)), ==, step * 3);
 }
 
+//a block played at another speed can end between two steps. taking it out or setting it takes exactly the block, with
+//nothing of it left behind up to where it ends
+static void
+test_block_off_grid(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(30, MS(10000));
+  g_autoptr(WaytatorVideoState) before = NULL;
+  g_autoptr(WaytatorVideoState) state = NULL;
+  gint64 start;
+  gint64 end;
+
+  g_assert_true(waytator_video_edit_split(edit, MS(3000)));
+  g_assert_true(waytator_video_edit_split(edit, MS(5000)));
+  before = waytator_video_edit_get_state(edit);
+  set_speed(edit, MS(3000), MS(5000), 0.7);
+  state = waytator_video_edit_get_state(edit);
+  start = waytator_video_state_get_segment_start(state, 1);
+  end = waytator_video_state_get_segment_end(state, 1);
+  g_assert_cmpint(end, ==, 5857143);
+  g_clear_pointer(&state, waytator_video_state_unref);
+
+  set_speed(edit, start, end, 1.0);
+  state = waytator_video_edit_get_state(edit);
+  g_assert_cmpuint(waytator_video_state_get_n_segments(state), ==, 3);
+  g_assert_true(waytator_video_state_equal(state, before));
+  g_clear_pointer(&state, waytator_video_state_unref);
+  g_assert_true(waytator_video_edit_undo(edit));
+
+  g_assert_true(waytator_video_edit_remove(edit, start, end));
+  state = waytator_video_edit_get_state(edit);
+  g_assert_cmpuint(waytator_video_state_get_n_segments(state), ==, 2);
+  g_assert_cmpint(waytator_video_state_get_segment(state, 1)->source_start, ==, MS(5000));
+  g_assert_cmpint(waytator_video_state_get_duration(state), ==, MS(8000));
+}
+
 static void
 test_move_edge(void)
 {
@@ -1137,6 +1172,7 @@ main(int   argc,
   g_test_add_func("/video-edit/trim-stops-at-used", test_trim_stops_at_used);
   g_test_add_func("/video-edit/group", test_group);
   g_test_add_func("/video-edit/locked", test_locked);
+  g_test_add_func("/video-edit/block-off-grid", test_block_off_grid);
   g_test_add_func("/video-edit/move-edge", test_move_edge);
   g_test_add_func("/video-edit/crop-rotation", test_crop_rotation);
   g_test_add_func("/video-edit/uneven-frames", test_uneven_frames);
