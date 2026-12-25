@@ -31,7 +31,10 @@ struct _WaytatorVideoEdit {
   GQueue *redo_history;
   guint next_id;
   guint group_depth;
+  //whether the newest state to undo to is the one from before the group
   gboolean group_recorded;
+  //what could be redone before the group changed anything, for when it turns out not to have
+  GQueue *group_redo;
   gboolean locked;
   //the state before the first of a run of changes to the footage, which objects are worked out from after each of them.
   //so nothing is lost for good while an edge is dragged back and forth. NULL when no run is going
@@ -643,7 +646,9 @@ waytator_video_edit_finalize(GObject *object)
   waytator_video_edit_clear_history(self->undo_history);
   waytator_video_edit_clear_history(self->redo_history);
   g_queue_free(self->undo_history);
+  waytator_video_edit_clear_history(self->group_redo);
   g_queue_free(self->redo_history);
+  g_queue_free(self->group_redo);
 
   G_OBJECT_CLASS(waytator_video_edit_parent_class)->finalize(object);
 }
@@ -671,6 +676,7 @@ waytator_video_edit_init(WaytatorVideoEdit *self)
 {
   self->undo_history = g_queue_new();
   self->redo_history = g_queue_new();
+  self->group_redo = g_queue_new();
   self->next_id = 1;
 }
 
@@ -1033,6 +1039,23 @@ waytator_video_state_ripple(const WaytatorVideoState *base,
   return objects;
 }
 
+static void
+waytator_video_edit_limit_history(WaytatorVideoEdit *self)
+{
+  while (g_queue_get_length(self->undo_history) > WAYTATOR_VIDEO_HISTORY_LIMIT)
+    waytator_video_state_unref(g_queue_pop_tail(self->undo_history));
+}
+
+static void
+waytator_video_edit_swap_queues(GQueue **first,
+                                GQueue **second)
+{
+  GQueue *queue = *first;
+
+  *first = *second;
+  *second = queue;
+}
+
 //takes the new state, and only keeps it when it changes something and the edit is not locked. it either has other
 //objects or changes something else, and then its objects follow the footage
 static gboolean
@@ -1065,9 +1088,14 @@ waytator_video_edit_commit(WaytatorVideoEdit  *self,
   //a group keeps only the state from before its first change
   if (self->group_depth == 0 || !self->group_recorded) {
     g_queue_push_head(self->undo_history, self->state);
-    while (g_queue_get_length(self->undo_history) > WAYTATOR_VIDEO_HISTORY_LIMIT)
-      waytator_video_state_unref(g_queue_pop_tail(self->undo_history));
     self->group_recorded = self->group_depth > 0;
+    if (self->group_recorded) {
+      //a group that comes to nothing gives this back, and then it can't have cost the oldest step either
+      waytator_video_edit_clear_history(self->group_redo);
+      waytator_video_edit_swap_queues(&self->redo_history, &self->group_redo);
+    } else {
+      waytator_video_edit_limit_history(self);
+    }
   } else {
     waytator_video_state_unref(self->state);
   }
@@ -1866,12 +1894,41 @@ waytator_video_edit_duplicate_objects(WaytatorVideoEdit *self,
                                       guint              n_ids,
                                       guint             *new_ids)
 {
-  (void) self;
-  (void) ids;
+  const GArray *was = self->state->objects;
+  GArray *objects = waytator_video_objects_new();
+  gint64 first = G_MAXINT64;
+  gint64 last = 0;
+  gint64 shift;
 
   for (guint i = 0; new_ids != NULL && i < n_ids; i++)
     new_ids[i] = 0;
-  return FALSE;
+
+  for (guint i = 0; i < was->len; i++) {
+    const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(was, i);
+
+    if (waytator_video_ids_have(ids, n_ids, placed->id)) {
+      first = MIN(first, placed->start);
+      last = MAX(last, placed->end);
+    }
+  }
+  shift = MIN(last - first, waytator_video_state_get_duration(self->state) - last);
+
+  for (guint i = 0; i < was->len; i++) {
+    const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(was, i);
+
+    waytator_video_objects_add(objects, placed->id, placed->start, placed->end, placed->object);
+    if (waytator_video_ids_have(ids, n_ids, placed->id)) {
+      const guint id = self->next_id++;
+
+      waytator_video_objects_add(objects, id, placed->start + shift, placed->end + shift, placed->object);
+      for (guint j = 0; new_ids != NULL && !self->locked && j < n_ids; j++) {
+        if (ids[j] == placed->id)
+          new_ids[j] = id;
+      }
+    }
+  }
+
+  return waytator_video_edit_commit_objects(self, objects);
 }
 
 gboolean
@@ -1879,11 +1936,18 @@ waytator_video_edit_raise_objects(WaytatorVideoEdit *self,
                                   const guint       *ids,
                                   guint              n_ids)
 {
-  (void) self;
-  (void) ids;
-  (void) n_ids;
+  GArray *objects = waytator_video_objects_new();
 
-  return FALSE;
+  for (int raised = 0; raised <= 1; raised++) {
+    for (guint i = 0; i < self->state->objects->len; i++) {
+      const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(self->state->objects, i);
+
+      if (waytator_video_ids_have(ids, n_ids, placed->id) == (raised == 1))
+        waytator_video_objects_add(objects, placed->id, placed->start, placed->end, placed->object);
+    }
+  }
+
+  return waytator_video_edit_commit_objects(self, objects);
 }
 
 void
@@ -1896,20 +1960,59 @@ waytator_video_edit_begin_group(WaytatorVideoEdit *self)
   g_clear_pointer(&self->ripple_base, waytator_video_state_unref);
 }
 
+//leaves the group, and once that was the outermost settles what can be redone: with a step of its own to undo there is
+//nothing left to redo, and without one it is what it was before the group
+static void
+waytator_video_edit_leave_group(WaytatorVideoEdit *self,
+                                gboolean           has_step)
+{
+  self->group_depth--;
+  if (self->group_depth > 0)
+    return;
+
+  g_clear_pointer(&self->ripple_base, waytator_video_state_unref);
+  if (has_step) {
+    waytator_video_edit_clear_history(self->group_redo);
+    waytator_video_edit_limit_history(self);
+  } else {
+    waytator_video_edit_clear_history(self->redo_history);
+    waytator_video_edit_swap_queues(&self->redo_history, &self->group_redo);
+  }
+  self->group_recorded = FALSE;
+}
+
 void
 waytator_video_edit_end_group(WaytatorVideoEdit *self)
 {
+  gboolean nothing;
+
   g_return_if_fail(self->group_depth > 0);
 
-  if (--self->group_depth == 0)
-    g_clear_pointer(&self->ripple_base, waytator_video_state_unref);
+  nothing = self->group_depth == 1
+         && self->group_recorded
+         && waytator_video_state_identical(self->state, g_queue_peek_head(self->undo_history));
+  if (nothing)
+    waytator_video_state_unref(g_queue_pop_head(self->undo_history));
+  waytator_video_edit_leave_group(self, !nothing);
+  if (nothing)
+    g_signal_emit(self, waytator_video_edit_signals[SIGNAL_CHANGED], 0);
 }
 
 gboolean
 waytator_video_edit_cancel_group(WaytatorVideoEdit *self)
 {
-  waytator_video_edit_end_group(self);
-  return FALSE;
+  g_return_val_if_fail(self->group_depth > 0, FALSE);
+
+  if (self->group_depth > 1 || !self->group_recorded || self->locked) {
+    waytator_video_edit_end_group(self);
+    return FALSE;
+  }
+
+  waytator_video_state_unref(self->state);
+  self->state = g_queue_pop_head(self->undo_history);
+  waytator_video_edit_leave_group(self, FALSE);
+  g_signal_emit(self, waytator_video_edit_signals[SIGNAL_CHANGED], 0);
+  return TRUE;
 }
 
 gboolean

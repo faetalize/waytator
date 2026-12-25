@@ -469,6 +469,170 @@ test_group(void)
   g_assert_false(waytator_video_edit_has_unsaved_changes(edit));
 }
 
+//what could be undone and redone each time the edit told that it changed
+typedef struct {
+  guint n;
+  gboolean can_undo;
+  gboolean can_redo;
+} Heard;
+
+static void
+heard_change(WaytatorVideoEdit *edit,
+             Heard             *heard)
+{
+  heard->n++;
+  heard->can_undo = waytator_video_edit_can_undo(edit);
+  heard->can_redo = waytator_video_edit_can_redo(edit);
+}
+
+//a drag that ends where it began was never there: no step to undo, and what was undone before it can still be redone.
+//the undo and redo buttons go by "changed", so that has to come once the history is right again
+static void
+test_group_came_to_nothing(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_edit();
+  guint line = add_object(edit, WAYTATOR_TOOL_LINE, MS(100), MS(300));
+  Heard heard = { 0 };
+
+  g_assert_true(waytator_video_edit_split(edit, MS(500)));
+  while (waytator_video_edit_undo(edit));
+  g_assert_true(waytator_video_edit_redo(edit));
+  g_assert_true(waytator_video_edit_undo(edit));
+  g_signal_connect(edit, "changed", G_CALLBACK(heard_change), &heard);
+
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_trim_end(edit, 0, MS(700)));
+  g_assert_true(waytator_video_edit_trim_end(edit, 0, MS(1000)));
+  g_assert_false(heard.can_redo);
+  g_assert_cmpuint(heard.n, ==, 2);
+  waytator_video_edit_end_group(edit);
+  g_assert_cmpuint(heard.n, ==, 3);
+  g_assert_false(heard.can_undo);
+  g_assert_true(heard.can_redo);
+  g_assert_true(waytator_video_edit_redo(edit));
+  assert_object(edit, line, MS(100), MS(300));
+  g_assert_true(waytator_video_edit_redo(edit));
+  g_assert_cmpuint(n_segments(edit), ==, 2);
+  g_assert_false(waytator_video_edit_can_redo(edit));
+
+  //one that did something has a step, and nothing to redo any more
+  g_assert_true(waytator_video_edit_undo(edit));
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(400), MS(600)));
+  waytator_video_edit_end_group(edit);
+  g_assert_true(waytator_video_edit_can_undo(edit));
+  g_assert_false(waytator_video_edit_can_redo(edit));
+
+  //a group inside another says nothing about the outer one, which is still one step
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(500), MS(700)));
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(400), MS(600)));
+  waytator_video_edit_end_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(600), MS(800)));
+  waytator_video_edit_end_group(edit);
+  g_assert_true(waytator_video_edit_undo(edit));
+  assert_object(edit, line, MS(400), MS(600));
+
+  //another object just like it is not the same one, whoever goes by ids has to hear of it
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_remove_objects(edit, &line, 1));
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(400), MS(600));
+  waytator_video_edit_end_group(edit);
+  g_assert_true(waytator_video_edit_undo(edit));
+  assert_object(edit, line, MS(400), MS(600));
+}
+
+static void
+test_cancel_group(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_edit();
+  const guint line = add_object(edit, WAYTATOR_TOOL_LINE, MS(100), MS(300));
+  g_autoptr(WaytatorVideoState) before = NULL;
+  Heard heard = { 0 };
+
+  g_assert_true(waytator_video_edit_split(edit, MS(500)));
+  g_assert_true(waytator_video_edit_undo(edit));
+  before = waytator_video_edit_get_state(edit);
+  g_signal_connect(edit, "changed", G_CALLBACK(heard_change), &heard);
+
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(400), MS(600)));
+  g_assert_true(waytator_video_edit_remove(edit, MS(400), MS(800)));
+  g_assert_cmpuint(n_objects(edit), ==, 0);
+  g_assert_true(waytator_video_edit_cancel_group(edit));
+  g_assert_cmpuint(heard.n, ==, 3);
+  g_assert_true(heard.can_undo);
+  g_assert_true(heard.can_redo);
+  {
+    g_autoptr(WaytatorVideoState) after = waytator_video_edit_get_state(edit);
+
+    g_assert_true(after == before);
+  }
+
+  //with nothing done there is nothing to take back, and what was done before it stays
+  waytator_video_edit_begin_group(edit);
+  g_assert_false(waytator_video_edit_cancel_group(edit));
+  assert_object(edit, line, MS(100), MS(300));
+
+  //one inside another leaves it to the outer one
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(400), MS(600)));
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(500), MS(700)));
+  g_assert_false(waytator_video_edit_cancel_group(edit));
+  assert_object(edit, line, MS(500), MS(700));
+  g_assert_true(waytator_video_edit_cancel_group(edit));
+  assert_object(edit, line, MS(100), MS(300));
+  g_assert_true(waytator_video_edit_can_redo(edit));
+
+  //undone in the middle, what was done is the undo's to give back. the step before the group isn't touched
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(400), MS(600)));
+  g_assert_true(waytator_video_edit_undo(edit));
+  g_assert_false(waytator_video_edit_cancel_group(edit));
+  assert_object(edit, line, MS(100), MS(300));
+  g_assert_true(waytator_video_edit_redo(edit));
+  assert_object(edit, line, MS(400), MS(600));
+  g_assert_false(waytator_video_edit_can_redo(edit));
+
+  //an export that started meanwhile writes what is there, so that has to stay
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(500), MS(700)));
+  waytator_video_edit_set_locked(edit, TRUE);
+  g_assert_false(waytator_video_edit_cancel_group(edit));
+  waytator_video_edit_set_locked(edit, FALSE);
+  assert_object(edit, line, MS(500), MS(700));
+  g_assert_true(waytator_video_edit_undo(edit));
+  assert_object(edit, line, MS(400), MS(600));
+}
+
+//as many steps as are kept can be undone after a drag was called off as before it
+static void
+test_cancel_group_full_history(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_edit();
+  guint n = 0;
+
+  for (int i = 1; i <= 250; i++)
+    g_assert_true(waytator_video_edit_set_rotation(edit, i));
+
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_split(edit, MS(500)));
+  g_assert_true(waytator_video_edit_cancel_group(edit));
+  while (waytator_video_edit_undo(edit))
+    n++;
+  g_assert_cmpuint(n, ==, 200);
+
+  while (waytator_video_edit_redo(edit));
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_split(edit, MS(500)));
+  waytator_video_edit_end_group(edit);
+  for (n = 0; waytator_video_edit_undo(edit);)
+    n++;
+  g_assert_cmpuint(n, ==, 200);
+}
+
 //a saving export locks the edit, as the editor reopens the video it replaces and a change made meanwhile would
 //be lost. every way of changing it is refused, undo and redo too, and works again once it is unlocked
 static void
@@ -481,9 +645,11 @@ test_locked(void)
   const WaytatorVideoSegment values = { .speed = 2.0 };
   const guint line = add_object(edit, WAYTATOR_TOOL_LINE, 0, MS(500));
   g_autoptr(WaytatorVideoObject) blur = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_BLUR, 32.0));
+  guint copy = 4000;
   guint changes = 0;
 
   //something to undo and something to redo
+  add_object(edit, WAYTATOR_TOOL_ARROW, 0, MS(500));
   g_assert_true(waytator_video_edit_split(edit, MS(500)));
   g_assert_true(waytator_video_edit_split(edit, MS(700)));
   g_assert_true(waytator_video_edit_undo(edit));
@@ -507,6 +673,9 @@ test_locked(void)
   g_assert_false(waytator_video_edit_remove_objects(edit, &line, 1));
   g_assert_false(waytator_video_edit_set_object_times(edit, line, MS(100), MS(200)));
   g_assert_false(waytator_video_edit_set_object(edit, line, blur));
+  g_assert_false(waytator_video_edit_raise_objects(edit, &line, 1));
+  g_assert_false(waytator_video_edit_duplicate_objects(edit, &line, 1, &copy));
+  g_assert_cmpuint(copy, ==, 0);
   g_assert_false(waytator_video_edit_undo(edit));
   after = waytator_video_edit_get_state(edit);
   g_assert_true(after == before);
@@ -975,6 +1144,64 @@ test_objects_between(void)
     if (shown->len == 2)
       g_assert_cmpuint(waytator_video_objects_get(shown, 0)->id, ==, second);
   }
+}
+
+static void
+assert_order(WaytatorVideoEdit *edit,
+             const guint       *ids,
+             guint              n_ids)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
+  const GArray *objects = waytator_video_state_get_objects(state);
+
+  g_assert_cmpuint(objects->len, ==, n_ids);
+  for (guint i = 0; i < n_ids; i++)
+    g_assert_cmpuint(waytator_video_objects_get(objects, i)->id, ==, ids[i]);
+}
+
+static void
+test_duplicate_objects(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_edit();
+  const guint first = add_object(edit, WAYTATOR_TOOL_LINE, MS(100), MS(200));
+  const guint middle = add_object(edit, WAYTATOR_TOOL_LINE, 0, MS(1000));
+  const guint second = add_object(edit, WAYTATOR_TOOL_LINE, MS(200), MS(400));
+  guint copies[3] = { 0 };
+
+  //both keep their place next to each other, and lie just above what they are copies of
+  g_assert_true(waytator_video_edit_duplicate_objects(edit, (guint[]) { second, 4000, first }, 3, copies));
+  g_assert_cmpuint(copies[1], ==, 0);
+  assert_order(edit, (guint[]) { first, copies[2], middle, second, copies[0] }, 5);
+  assert_object(edit, first, MS(100), MS(200));
+  assert_object(edit, copies[2], MS(400), MS(500));
+  assert_object(edit, copies[0], MS(500), MS(700));
+  g_assert_true(waytator_video_edit_undo(edit));
+  g_assert_cmpuint(n_objects(edit), ==, 3);
+
+  //with only 0.3 seconds left of the 0.4 it needs, then with none
+  g_assert_true(waytator_video_edit_set_object_times(edit, second, MS(300), MS(700)));
+  g_assert_true(waytator_video_edit_duplicate_objects(edit, &second, 1, copies));
+  assert_object(edit, copies[0], MS(600), MS(1000));
+  g_assert_true(waytator_video_edit_duplicate_objects(edit, &middle, 1, copies));
+  assert_object(edit, copies[0], 0, MS(1000));
+
+  g_assert_false(waytator_video_edit_duplicate_objects(edit, (guint[]) { 4000 }, 1, NULL));
+  g_assert_true(waytator_video_edit_duplicate_objects(edit, &first, 1, NULL));
+}
+
+static void
+test_raise_objects(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_edit();
+  guint ids[4];
+
+  for (guint i = 0; i < G_N_ELEMENTS(ids); i++)
+    ids[i] = add_object(edit, WAYTATOR_TOOL_LINE, 0, MS(500));
+
+  g_assert_true(waytator_video_edit_raise_objects(edit, (guint[]) { ids[2], ids[0] }, 2));
+  assert_order(edit, (guint[]) { ids[1], ids[3], ids[0], ids[2] }, 4);
+  g_assert_false(waytator_video_edit_raise_objects(edit, &ids[2], 1));
+  g_assert_false(waytator_video_edit_raise_objects(edit, (guint[]) { 4000 }, 1));
 }
 
 //sets where the objects are before the edits below, so each of them is on its own like one drag is
@@ -1688,6 +1915,9 @@ main(int   argc,
   g_test_add_func("/video-edit/trim-into-gap", test_trim_into_gap);
   g_test_add_func("/video-edit/trim-stops-at-used", test_trim_stops_at_used);
   g_test_add_func("/video-edit/group", test_group);
+  g_test_add_func("/video-edit/group-came-to-nothing", test_group_came_to_nothing);
+  g_test_add_func("/video-edit/cancel-group", test_cancel_group);
+  g_test_add_func("/video-edit/cancel-group-full-history", test_cancel_group_full_history);
   g_test_add_func("/video-edit/locked", test_locked);
   g_test_add_func("/video-edit/block-off-grid", test_block_off_grid);
   g_test_add_func("/video-edit/move-edge", test_move_edge);
@@ -1706,6 +1936,8 @@ main(int   argc,
   g_test_add_func("/video-edit/object-times-off-grid", test_object_times_off_grid);
   g_test_add_func("/video-edit/objects-times-together", test_objects_times_together);
   g_test_add_func("/video-edit/set-objects", test_set_objects);
+  g_test_add_func("/video-edit/duplicate-objects", test_duplicate_objects);
+  g_test_add_func("/video-edit/raise-objects", test_raise_objects);
   g_test_add_func("/video-edit/objects-follow-footage", test_objects_follow_footage);
   g_test_add_func("/video-edit/object-goes-with-block", test_object_goes_with_block);
   g_test_add_func("/video-edit/object-beside-cut", test_object_beside_cut);
