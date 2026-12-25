@@ -63,6 +63,21 @@ waytator_video_writer_set_listening(WaytatorVideoWriter *self,
   gtk_stack_set_visible_child_name(self->hints, listening ? "listening" : "typing");
 }
 
+//a shortcut being pressed, with the label the one before it had: whoever corrects the keys still says the same about them
+static void
+waytator_video_writer_show_pressed(WaytatorVideoWriter *self,
+                                   const char          *shortcut)
+{
+  g_autofree char *label = NULL;
+  g_autofree char *text = NULL;
+  g_autoptr(GArray) before = waytator_keys_parse_with_label(self->before, &label);
+  g_autoptr(GArray) keys = waytator_keys_parse(shortcut);
+
+  if (label != NULL)
+    text = waytator_keys_print_with_label(keys, label);
+  waytator_video_writer_show(self, text != NULL ? text : shortcut);
+}
+
 //every key press is taken from here on, whatever it would do otherwise. nothing in the popover but the popover itself has
 //the keyboard meanwhile, or the entry would type them too. again while it listens starts over, and the button for it is
 //never insensitive: GTK gives a button that was no clicks until the pointer moves
@@ -156,7 +171,7 @@ waytator_video_writer_show_modifiers(WaytatorVideoWriter *self,
     if ((state & modifiers[i].modifier) != 0)
       g_string_append(text, modifiers[i].name);
   }
-  waytator_video_writer_show(self, text->str);
+  waytator_video_writer_show_pressed(self, text->str);
 }
 
 static gboolean
@@ -190,7 +205,7 @@ waytator_video_writer_listen_pressed(GtkEventControllerKey *controller,
                                           keyvals,
                                           n_entries);
   if (self->caught != NULL)
-    waytator_video_writer_show(self, self->caught);
+    waytator_video_writer_show_pressed(self, self->caught);
   else
     waytator_video_writer_show_modifiers(self, state | waytator_video_writer_get_modifier(keyval));
   return TRUE;
@@ -371,7 +386,8 @@ waytator_video_writer_build(WaytatorVideoWriter *self)
   //as wide as the wider of them all along: GTK closes an open popover that wants another size on Wayland
   self->hints = GTK_STACK(gtk_stack_new());
   waytator_video_writer_add_hint(self, "listening", "Or click above to type one, such as Ctrl+Click");
-  waytator_video_writer_add_hint(self, "typing", "A space goes between two pressed one after the other");
+  waytator_video_writer_add_hint(self, "typing", "A space goes between two pressed one after the other\n"
+                                                  "A colon adds a label, as in Super+T: Open terminal");
 
   gtk_box_append(GTK_BOX(row), GTK_WIDGET(self->entry));
   gtk_box_append(GTK_BOX(row), self->listen_button);

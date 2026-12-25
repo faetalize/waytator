@@ -1832,6 +1832,18 @@ test_keys_are_written_one_way(void)
   waytator_video_annotate_finish_writing(test->annotate, TRUE);
   g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Ctrl+Shift+P");
   test_assert_point(test, 0, 0, 300, 200);
+
+  //with what it does, and without a label that says nothing
+  test_press_and_release(test, 300, 200);
+  g_assert_true(waytator_video_annotate_get_writing(test->annotate, NULL, NULL, NULL));
+  waytator_video_annotate_set_text(test->annotate, "super+t:  Open the  terminal ");
+  waytator_video_annotate_finish_writing(test->annotate, TRUE);
+  g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Super+T: Open the terminal");
+  test_press_and_release(test, 300, 200);
+  waytator_video_annotate_set_text(test->annotate, "super+t: ");
+  waytator_video_annotate_finish_writing(test->annotate, TRUE);
+  g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Super+T");
+  test_assert_point(test, 0, 0, 300, 200);
 }
 
 //a double click opens a text to change its words, and with the tool it was written with a single one does

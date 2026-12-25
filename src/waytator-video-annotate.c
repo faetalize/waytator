@@ -2646,9 +2646,10 @@ waytator_video_annotate_get_kept_text(const WaytatorStroke *stroke)
   g_autofree char *stripped = NULL;
 
   if (stroke->tool == WAYTATOR_TOOL_KEYS) {
-    g_autoptr(GArray) keys = waytator_keys_parse(stroke->text != NULL ? stroke->text : "");
+    g_autofree char *label = NULL;
+    g_autoptr(GArray) keys = waytator_keys_parse_with_label(stroke->text, &label);
 
-    return waytator_keys_print(keys);
+    return waytator_keys_print_with_label(keys, label);
   }
 
   stripped = g_strstrip(g_strdup(stroke->text != NULL ? stroke->text : ""));
