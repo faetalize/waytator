@@ -120,6 +120,8 @@ struct _WaytatorWindow {
   GtkLabel *zoom_osd;
   GMenu *app_menu;
   char *app_menu_key;
+  //how many times the row with the zoom controls went into that menu
+  guint zoom_menu_rows;
   GtkWidget *start_window_controls_pill;
   GtkWindowControls *start_window_controls;
   GListModel *start_window_controls_children;
