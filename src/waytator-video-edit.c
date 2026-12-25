@@ -33,6 +33,9 @@ struct _WaytatorVideoEdit {
   guint group_depth;
   gboolean group_recorded;
   gboolean locked;
+  //the state before the first of a run of changes to the footage, which objects are worked out from after each of them.
+  //so nothing is lost for good while an edge is dragged back and forth. NULL when no run is going
+  WaytatorVideoState *ripple_base;
 };
 
 G_DEFINE_FINAL_TYPE(WaytatorVideoEdit, waytator_video_edit, G_TYPE_OBJECT)
@@ -636,6 +639,7 @@ waytator_video_edit_finalize(GObject *object)
 
   g_clear_pointer(&self->state, waytator_video_state_unref);
   g_clear_pointer(&self->saved_state, waytator_video_state_unref);
+  g_clear_pointer(&self->ripple_base, waytator_video_state_unref);
   waytator_video_edit_clear_history(self->undo_history);
   waytator_video_edit_clear_history(self->redo_history);
   g_queue_free(self->undo_history);
@@ -709,16 +713,354 @@ waytator_video_edit_get_state(WaytatorVideoEdit *self)
   return waytator_video_state_ref(self->state);
 }
 
-//takes the new state, and only keeps it when it changes something and the edit is not locked
+//where the footage the other segments show ends nearest before a source time, or starts nearest after it. an
+//edge growing over footage stops there rather than show it twice
+static gint64
+waytator_video_state_used_before(const WaytatorVideoState *state,
+                                 guint                     index,
+                                 gint64                    time)
+{
+  gint64 limit = 0;
+
+  for (guint i = 0; i < state->segments->len; i++) {
+    const WaytatorVideoSegment *other = &g_array_index(state->segments, WaytatorVideoSegment, i);
+
+    if (i != index && other->source_end <= time)
+      limit = MAX(limit, other->source_end);
+  }
+
+  return limit;
+}
+
+static gint64
+waytator_video_state_used_after(const WaytatorVideoState *state,
+                                guint                     index,
+                                gint64                    time)
+{
+  gint64 limit = state->frames->duration;
+
+  for (guint i = 0; i < state->segments->len; i++) {
+    const WaytatorVideoSegment *other = &g_array_index(state->segments, WaytatorVideoSegment, i);
+
+    if (i != index && other->source_start >= time)
+      limit = MIN(limit, other->source_start);
+  }
+
+  return limit;
+}
+
+//whether the footage plays at the same times in two states
+static gboolean
+waytator_video_state_plays_alike(const WaytatorVideoState *first,
+                                 const WaytatorVideoState *second)
+{
+  if (first->segments->len != second->segments->len)
+    return FALSE;
+
+  for (guint i = 0; i < first->segments->len; i++) {
+    const WaytatorVideoSegment *left = &g_array_index(first->segments, WaytatorVideoSegment, i);
+    const WaytatorVideoSegment *right = &g_array_index(second->segments, WaytatorVideoSegment, i);
+
+    if (left->source_start != right->source_start
+        || left->source_end != right->source_end
+        || left->speed != right->speed)
+      return FALSE;
+  }
+
+  return TRUE;
+}
+
+//objects follow the footage they lie over. each is cut up into the footage it covered before an edit, and that is
+//looked for in what the edit left. no two segments show the same footage, so every bit of it is in one place or gone
+
+//footage of an object that one segment shows after the edit. fractions of a microsecond stay in, so an object isn't
+//moved by rounding to the source and back
+typedef struct {
+  guint segment;
+  double start;
+  double end;
+} WaytatorVideoPiece;
+
+static int
+waytator_video_piece_compare(gconstpointer first,
+                             gconstpointer second)
+{
+  const WaytatorVideoPiece *left = first;
+  const WaytatorVideoPiece *right = second;
+
+  if (left->segment != right->segment)
+    return left->segment < right->segment ? -1 : 1;
+
+  return left->start < right->start ? -1 : left->start > right->start;
+}
+
+//whether a length is only there because a cut and the end of an object at the same place were rounded apart. most of
+//the object being that short means that the object is
+static gboolean
+waytator_video_is_sliver(double length,
+                         double whole,
+                         double speed)
+{
+  return length / speed <= WAYTATOR_VIDEO_EDGE_SLACK && length * 2 < whole;
+}
+
+//adds the pieces of the footage from start up to end that a state shows, which was up against the segment of base at
+//index where grows_start and grows_end say so. when that edge has been pulled out since, the footage it took in belongs
+//to the object as well, or a blur pulled out with its footage would leave the new part of it uncovered
+static void
+waytator_video_state_add_pieces(const WaytatorVideoState *base,
+                                guint                     index,
+                                double                    start,
+                                double                    end,
+                                gboolean                  grows_start,
+                                gboolean                  grows_end,
+                                const WaytatorVideoState *state,
+                                GArray                   *pieces)
+{
+  const WaytatorVideoSegment *from = &g_array_index(base->segments, WaytatorVideoSegment, index);
+
+  for (guint i = 0; i < state->segments->len; i++) {
+    const WaytatorVideoSegment *segment = &g_array_index(state->segments, WaytatorVideoSegment, i);
+    WaytatorVideoPiece piece = { i, MAX(start, segment->source_start), MIN(end, segment->source_end) };
+    const double length = piece.end - piece.start;
+
+    if (length <= 0
+        || (length < segment->source_end - segment->source_start
+            && waytator_video_is_sliver(length, end - start, MAX(from->speed, segment->speed))))
+      continue;
+
+    if (grows_start && piece.start == start)
+      piece.start = MAX(segment->source_start, waytator_video_state_used_before(base, index, from->source_start));
+    if (grows_end && piece.end == end)
+      piece.end = MIN(segment->source_end, waytator_video_state_used_after(base, index, from->source_end));
+    //up against an edge exactly, which is how it is told whether the object carries on in the next segment
+    if ((piece.start - segment->source_start) / segment->speed <= WAYTATOR_VIDEO_EDGE_SLACK)
+      piece.start = segment->source_start;
+    if ((segment->source_end - piece.end) / segment->speed <= WAYTATOR_VIDEO_EDGE_SLACK)
+      piece.end = segment->source_end;
+    g_array_append_val(pieces, piece);
+  }
+}
+
+//the footage an object of base covers that a state still shows, in the order it plays there
+static GArray *
+waytator_video_state_find_pieces(const WaytatorVideoState        *base,
+                                 const WaytatorVideoPlacedObject *placed,
+                                 const WaytatorVideoState        *state)
+{
+  GArray *pieces = g_array_new(FALSE, FALSE, sizeof(WaytatorVideoPiece));
+
+  for (guint i = waytator_video_state_segment_at(base, placed->start);
+       i < base->segments->len && base->starts[i] < placed->end;
+       i++) {
+    const WaytatorVideoSegment *segment = &g_array_index(base->segments, WaytatorVideoSegment, i);
+    const gint64 start = MAX(placed->start, base->starts[i]);
+    const gint64 end = MIN(placed->end, base->starts[i + 1]);
+    const gboolean from_edge = start - base->starts[i] <= WAYTATOR_VIDEO_EDGE_SLACK;
+    const gboolean to_edge = base->starts[i + 1] - end <= WAYTATOR_VIDEO_EDGE_SLACK;
+
+    if (end - start < base->starts[i + 1] - base->starts[i]
+        && waytator_video_is_sliver(end - start, placed->end - placed->start, 1.0))
+      continue;
+
+    //an edge is where the segment says it is, working it out from its time could miss it by a little
+    waytator_video_state_add_pieces(base,
+                                    i,
+                                    from_edge
+                                      ? segment->source_start
+                                      : segment->source_start + (start - base->starts[i]) * segment->speed,
+                                    to_edge
+                                      ? segment->source_end
+                                      : segment->source_start + (end - base->starts[i]) * segment->speed,
+                                    from_edge,
+                                    to_edge,
+                                    state,
+                                    pieces);
+  }
+
+  g_array_sort(pieces, waytator_video_piece_compare);
+  return pieces;
+}
+
+//pieces that play one right after the other
+typedef struct {
+  gint64 start;
+  gint64 end;
+  double source_start;
+} WaytatorVideoRun;
+
+static gboolean
+waytator_video_state_piece_follows(const WaytatorVideoState *state,
+                                   const WaytatorVideoPiece *before,
+                                   const WaytatorVideoPiece *after)
+{
+  if (after->segment == before->segment)
+    return after->start <= before->end;
+
+  return after->segment == before->segment + 1
+      && before->end >= g_array_index(state->segments, WaytatorVideoSegment, before->segment).source_end
+      && after->start <= g_array_index(state->segments, WaytatorVideoSegment, after->segment).source_start;
+}
+
+static GArray *
+waytator_video_state_find_runs(const WaytatorVideoState *state,
+                               const GArray             *pieces)
+{
+  GArray *runs = g_array_new(FALSE, FALSE, sizeof(WaytatorVideoRun));
+
+  for (guint i = 0; i < pieces->len;) {
+    const WaytatorVideoPiece *first = &g_array_index(pieces, WaytatorVideoPiece, i);
+    WaytatorVideoPiece last = *first;
+    const WaytatorVideoSegment *segment;
+    WaytatorVideoRun run;
+
+    for (i++; i < pieces->len; i++) {
+      const WaytatorVideoPiece *next = &g_array_index(pieces, WaytatorVideoPiece, i);
+
+      if (!waytator_video_state_piece_follows(state, &last, next))
+        break;
+
+      last.end = next->segment == last.segment ? MAX(last.end, next->end) : next->end;
+      last.segment = next->segment;
+    }
+
+    segment = &g_array_index(state->segments, WaytatorVideoSegment, first->segment);
+    run.source_start = first->start;
+    run.start = MIN(state->starts[first->segment] + llround((first->start - segment->source_start) / segment->speed),
+                    state->starts[first->segment + 1] - 1);
+    segment = &g_array_index(state->segments, WaytatorVideoSegment, last.segment);
+    run.end = last.end >= segment->source_end
+            ? state->starts[last.segment + 1]
+            : state->starts[last.segment] + llround((last.end - segment->source_start) / segment->speed);
+    run.end = MAX(run.end, run.start + 1);
+    g_array_append_val(runs, run);
+  }
+
+  return runs;
+}
+
+//the run an object goes on as: the longest, and of those as good as equally long the one from earliest in the source
+static guint
+waytator_video_runs_choose(const GArray *runs)
+{
+  guint chosen = 0;
+  gint64 longest = 0;
+
+  for (guint i = 0; i < runs->len; i++) {
+    const WaytatorVideoRun *run = &g_array_index(runs, WaytatorVideoRun, i);
+
+    longest = MAX(longest, run->end - run->start);
+  }
+
+  for (guint i = 0; i < runs->len; i++) {
+    const WaytatorVideoRun *run = &g_array_index(runs, WaytatorVideoRun, i);
+    const WaytatorVideoRun *best = &g_array_index(runs, WaytatorVideoRun, chosen);
+
+    if (run->end - run->start >= longest - WAYTATOR_VIDEO_EDGE_SLACK
+        && (best->end - best->start < longest - WAYTATOR_VIDEO_EDGE_SLACK || run->source_start < best->source_start))
+      chosen = i;
+  }
+
+  return chosen;
+}
+
+//the id for another part of a blur that comes apart. parts it already came apart into earlier in the same run of changes
+//keep theirs: they have the same object as the blur, and nothing else can have been added since base. taken are the
+//objects that have one already
+static guint
+waytator_video_objects_part_id(const GArray              *current,
+                               const GArray              *base,
+                               const GArray              *taken,
+                               const WaytatorVideoObject *object,
+                               guint                     *next_id)
+{
+  for (guint i = 0; i < current->len; i++) {
+    const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(current, i);
+
+    if (placed->object == object
+        && waytator_video_objects_find(base, placed->id) == NULL
+        && waytator_video_objects_find(taken, placed->id) == NULL)
+      return placed->id;
+  }
+
+  return (*next_id)++;
+}
+
+//the objects of base where the footage they are over plays in a state. nothing is put on the grid or made any longer
+//here: a speed up can leave an object shorter than a step, and slowing the footage down again brings it back whole.
+//current is what the objects were last worked out as from the same base
+static GArray *
+waytator_video_state_ripple(const WaytatorVideoState *base,
+                            const WaytatorVideoState *state,
+                            const GArray             *current,
+                            guint                    *next_id)
+{
+  GArray *objects;
+
+  if (waytator_video_state_plays_alike(base, state))
+    return g_array_ref(base->objects);
+
+  objects = waytator_video_objects_new();
+  for (guint i = 0; i < base->objects->len; i++) {
+    const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(base->objects, i);
+    g_autoptr(GArray) pieces = waytator_video_state_find_pieces(base, placed, state);
+    g_autoptr(GArray) runs = waytator_video_state_find_runs(state, pieces);
+    const guint chosen = waytator_video_runs_choose(runs);
+
+    if (runs->len > 0) {
+      const WaytatorVideoRun *run = &g_array_index(runs, WaytatorVideoRun, chosen);
+
+      waytator_video_objects_add(objects, placed->id, run->start, run->end, placed->object);
+    }
+
+    //anything else can only be in one place, but footage a blur no longer covers would show what it hides
+    for (guint j = 0; j < runs->len && waytator_video_object_is_blur(placed->object); j++) {
+      const WaytatorVideoRun *run = &g_array_index(runs, WaytatorVideoRun, j);
+
+      if (j != chosen)
+        waytator_video_objects_add(objects,
+                                   waytator_video_objects_part_id(current,
+                                                                  base->objects,
+                                                                  objects,
+                                                                  placed->object,
+                                                                  next_id),
+                                   run->start,
+                                   run->end,
+                                   placed->object);
+    }
+  }
+
+  return objects;
+}
+
+//takes the new state, and only keeps it when it changes something and the edit is not locked. it either has other
+//objects or changes something else, and then its objects follow the footage
 static gboolean
 waytator_video_edit_commit(WaytatorVideoEdit  *self,
                            WaytatorVideoState *state)
 {
+  const gboolean other_objects = state->objects != self->state->objects;
+  gboolean ripples;
+
   waytator_video_state_finish(state);
+  ripples = !other_objects && !waytator_video_state_plays_alike(state, self->state);
+  if (ripples)
+    waytator_video_state_take_objects(state,
+                                      waytator_video_state_ripple(self->ripple_base != NULL
+                                                                    ? self->ripple_base
+                                                                    : self->state,
+                                                                  state,
+                                                                  self->state->objects,
+                                                                  &self->next_id));
   if (self->locked || waytator_video_state_identical(state, self->state)) {
     waytator_video_state_unref(state);
     return FALSE;
   }
+
+  if (other_objects)
+    g_clear_pointer(&self->ripple_base, waytator_video_state_unref);
+  else if (ripples && self->ripple_base == NULL)
+    self->ripple_base = waytator_video_state_ref(self->state);
 
   //a group keeps only the state from before its first change
   if (self->group_depth == 0 || !self->group_recorded) {
@@ -976,42 +1318,6 @@ waytator_video_edit_move(WaytatorVideoEdit *self,
     waytator_video_state_segment(state, destination + n)->continues = FALSE;
 
   return waytator_video_edit_commit(self, state);
-}
-
-//where the footage the other segments show ends nearest before a source time, or starts nearest after it. an
-//edge growing over footage stops there rather than show it twice
-static gint64
-waytator_video_state_used_before(const WaytatorVideoState *state,
-                                 guint                     index,
-                                 gint64                    time)
-{
-  gint64 limit = 0;
-
-  for (guint i = 0; i < state->segments->len; i++) {
-    const WaytatorVideoSegment *other = &g_array_index(state->segments, WaytatorVideoSegment, i);
-
-    if (i != index && other->source_end <= time)
-      limit = MAX(limit, other->source_end);
-  }
-
-  return limit;
-}
-
-static gint64
-waytator_video_state_used_after(const WaytatorVideoState *state,
-                                guint                     index,
-                                gint64                    time)
-{
-  gint64 limit = state->frames->duration;
-
-  for (guint i = 0; i < state->segments->len; i++) {
-    const WaytatorVideoSegment *other = &g_array_index(state->segments, WaytatorVideoSegment, i);
-
-    if (i != index && other->source_start >= time)
-      limit = MIN(limit, other->source_start);
-  }
-
-  return limit;
 }
 
 gboolean
@@ -1583,8 +1889,11 @@ waytator_video_edit_raise_objects(WaytatorVideoEdit *self,
 void
 waytator_video_edit_begin_group(WaytatorVideoEdit *self)
 {
-  if (self->group_depth++ == 0)
-    self->group_recorded = FALSE;
+  if (self->group_depth++ > 0)
+    return;
+
+  self->group_recorded = FALSE;
+  g_clear_pointer(&self->ripple_base, waytator_video_state_unref);
 }
 
 void
@@ -1592,7 +1901,8 @@ waytator_video_edit_end_group(WaytatorVideoEdit *self)
 {
   g_return_if_fail(self->group_depth > 0);
 
-  self->group_depth--;
+  if (--self->group_depth == 0)
+    g_clear_pointer(&self->ripple_base, waytator_video_state_unref);
 }
 
 gboolean
@@ -1623,6 +1933,7 @@ waytator_video_edit_undo(WaytatorVideoEdit *self)
   g_queue_push_head(self->redo_history, self->state);
   self->state = g_queue_pop_head(self->undo_history);
   self->group_recorded = FALSE;
+  g_clear_pointer(&self->ripple_base, waytator_video_state_unref);
   g_signal_emit(self, waytator_video_edit_signals[SIGNAL_CHANGED], 0);
   return TRUE;
 }
@@ -1636,6 +1947,7 @@ waytator_video_edit_redo(WaytatorVideoEdit *self)
   g_queue_push_head(self->undo_history, self->state);
   self->state = g_queue_pop_head(self->redo_history);
   self->group_recorded = FALSE;
+  g_clear_pointer(&self->ripple_base, waytator_video_state_unref);
   g_signal_emit(self, waytator_video_edit_signals[SIGNAL_CHANGED], 0);
   return TRUE;
 }

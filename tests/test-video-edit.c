@@ -977,6 +977,523 @@ test_objects_between(void)
   }
 }
 
+//sets where the objects are before the edits below, so each of them is on its own like one drag is
+static void
+settle(WaytatorVideoEdit *edit)
+{
+  waytator_video_edit_begin_group(edit);
+  waytator_video_edit_end_group(edit);
+}
+
+static void
+test_objects_follow_footage(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(10000));
+  const guint before = add_object(edit, WAYTATOR_TOOL_LINE, MS(500), MS(1500));
+  const guint across = add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(5000));
+  const guint inside = add_object(edit, WAYTATOR_TOOL_LINE, MS(2500), MS(3500));
+  const guint after = add_object(edit, WAYTATOR_TOOL_LINE, MS(6000), MS(8000));
+
+  //a cut on its own moves nothing
+  g_assert_true(waytator_video_edit_split(edit, MS(3000)));
+  assert_object(edit, across, MS(1000), MS(5000));
+  assert_object(edit, inside, MS(2500), MS(3500));
+  settle(edit);
+
+  g_assert_true(waytator_video_edit_remove(edit, MS(2000), MS(4000)));
+  g_assert_cmpuint(n_objects(edit), ==, 3);
+  assert_object(edit, before, MS(500), MS(1500));
+  assert_object(edit, across, MS(1000), MS(3000));
+  assert_object(edit, after, MS(4000), MS(6000));
+  settle(edit);
+
+  //twice as fast it shows half as long
+  set_speed(edit, MS(3000), MS(8000), 2.0);
+  assert_object(edit, across, MS(1000), MS(3000));
+  assert_object(edit, after, MS(3500), MS(4500));
+  g_assert_true(waytator_video_edit_undo(edit));
+  g_assert_true(waytator_video_edit_undo(edit));
+  assert_object(edit, inside, MS(2500), MS(3500));
+  assert_object(edit, after, MS(6000), MS(8000));
+
+  //the first three seconds go to the end. most of the object across the cut is after it
+  g_assert_true(waytator_video_edit_move(edit, 0, 1, 2));
+  assert_object(edit, before, MS(7500), MS(8500));
+  assert_object(edit, across, MS(8000), MS(10000));
+  assert_object(edit, after, MS(3000), MS(5000));
+  //and half of this one either way, so it stays with the footage that comes first in the video
+  assert_object(edit, inside, MS(9500), MS(10000));
+}
+
+//a block that ends between two steps takes what is over it along when it is removed, down to the last frame
+static void
+test_object_goes_with_block(void)
+{
+  static const double speeds[] = { 0.3, 0.7, 0.9, 1.1, 1.75, 3.5, 16.0 };
+
+  for (guint i = 0; i < G_N_ELEMENTS(speeds); i++) {
+    g_autoptr(WaytatorVideoEdit) edit = make_long_edit(30, MS(10000));
+    g_autoptr(WaytatorVideoState) state = NULL;
+    gint64 start;
+    gint64 end;
+    guint next;
+
+    set_speed(edit, MS(3000), MS(5000), speeds[i]);
+    state = waytator_video_edit_get_state(edit);
+    start = waytator_video_state_get_segment_start(state, 1);
+    end = waytator_video_state_get_segment_end(state, 1);
+    add_object(edit, WAYTATOR_TOOL_LINE, start, end);
+    next = add_object(edit, WAYTATOR_TOOL_LINE, end, MS(20000));
+    settle(edit);
+
+    g_assert_true(waytator_video_edit_remove(edit, start, end));
+    g_assert_cmpuint(n_objects(edit), ==, 1);
+    assert_object(edit, next, MS(3000), MS(8000));
+  }
+}
+
+//a cut and the end of an object on the same step can be rounded a microsecond or so apart. that leaves nothing of the
+//object on the other side of the cut, and it still reaches it
+static void
+test_object_beside_cut(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(30, MS(10000));
+  g_autoptr(WaytatorVideoEdit) slow = make_long_edit(30, MS(10000));
+  guint id;
+
+  //the second step is a microsecond longer than those around it, so moved to the first the object ends after the cut
+  id = add_object(edit, WAYTATOR_TOOL_LINE, 33333, 66667);
+  g_assert_true(waytator_video_edit_split(edit, 33333));
+  g_assert_true(waytator_video_edit_set_object_times(edit, id, 0, 33334));
+  assert_object(edit, id, 0, 33334);
+  g_assert_true(waytator_video_edit_remove(edit, 0, 33333));
+  g_assert_cmpuint(n_objects(edit), ==, 0);
+  while (waytator_video_edit_undo(edit));
+
+  //and the first one moved to the second ends before the cut there, but grows when that is pulled out
+  id = add_object(edit, WAYTATOR_TOOL_LINE, 0, 33333);
+  g_assert_true(waytator_video_edit_split(edit, 33333));
+  g_assert_true(waytator_video_edit_trim_end(edit, 1, 66667));
+  g_assert_true(waytator_video_edit_set_object_times(edit, id, 33333, 66666));
+  assert_object(edit, id, 33333, 66666);
+  g_assert_true(waytator_video_edit_trim_end(edit, 1, MS(1000)));
+  assert_object(edit, id, 33333, MS(1000));
+
+  //slowed down, a cut can't be on the very step an object ends on, as the source is in whole microseconds too
+  set_speed(slow, 0, MS(10000), 0.25);
+  for (gint64 step = 3; step < 30; step++) {
+    g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(slow);
+    const gint64 start = waytator_video_state_step_time(state, step);
+    const gint64 end = waytator_video_state_step_time(state, step + 4);
+
+    g_assert_cmpuint(add_object(slow, WAYTATOR_TOOL_LINE, start, end), !=, 0);
+    g_assert_true(waytator_video_edit_remove(slow, start, end));
+    g_assert_cmpuint(n_objects(slow), ==, 0);
+    g_assert_true(waytator_video_edit_undo(slow));
+    g_assert_true(waytator_video_edit_undo(slow));
+  }
+}
+
+//what is cut off an object while an edge is dragged comes back when the edge does, exactly as it was
+static void
+test_objects_through_drag(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(30, MS(10000));
+  g_autoptr(WaytatorVideoState) before = NULL;
+  g_autoptr(WaytatorVideoState) after = NULL;
+  guint line;
+  guint gone;
+
+  set_speed(edit, 0, MS(10000), 0.25);
+  line = add_object(edit, WAYTATOR_TOOL_LINE, 33333, MS(39000));
+  gone = add_object(edit, WAYTATOR_TOOL_LINE, MS(30000), MS(32000));
+  before = waytator_video_edit_get_state(edit);
+
+  waytator_video_edit_begin_group(edit);
+  for (gint64 end = MS(9500); end >= MS(1000); end -= MS(500))
+    g_assert_true(waytator_video_edit_trim_end(edit, 0, end));
+  g_assert_cmpuint(n_objects(edit), ==, 1);
+  assert_object(edit, line, 33333, MS(4000));
+  for (gint64 end = MS(1500); end <= MS(10000); end += MS(500))
+    g_assert_true(waytator_video_edit_trim_end(edit, 0, end));
+  waytator_video_edit_end_group(edit);
+
+  after = waytator_video_edit_get_state(edit);
+  assert_object(edit, line, 33333, MS(39000));
+  assert_object(edit, gone, MS(30000), MS(32000));
+  g_assert_true(waytator_video_state_equal(before, after));
+
+  //once the drag is over, what it cut off is gone. the object ends where the footage does, and grows with it
+  g_assert_true(waytator_video_edit_trim_end(edit, 0, MS(5000)));
+  settle(edit);
+  assert_object(edit, line, 33333, MS(20000));
+  g_assert_true(waytator_video_edit_trim_end(edit, 0, MS(6000)));
+  assert_object(edit, line, 33333, MS(24000));
+  g_assert_cmpuint(n_objects(edit), ==, 1);
+
+  //a drag starts from what is there, whatever was going on before, and the next edit from what the drag left
+  while (waytator_video_edit_undo(edit));
+  gone = add_object(edit, WAYTATOR_TOOL_LINE, MS(8000), MS(9000));
+  g_assert_true(waytator_video_edit_trim_end(edit, 0, MS(5000)));
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_trim_end(edit, 0, MS(10000)));
+  g_assert_cmpuint(n_objects(edit), ==, 0);
+  waytator_video_edit_end_group(edit);
+  while (waytator_video_edit_undo(edit));
+  gone = add_object(edit, WAYTATOR_TOOL_LINE, MS(8000), MS(9000));
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_trim_end(edit, 0, MS(5000)));
+  waytator_video_edit_end_group(edit);
+  g_assert_true(waytator_video_edit_trim_end(edit, 0, MS(10000)));
+  g_assert_cmpuint(n_objects(edit), ==, 0);
+}
+
+//a speed set and set back in two edits rounds an object by a microsecond, which doesn't make it another video
+static void
+test_objects_rounded(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(30, MS(10000));
+  const guint id = add_object(edit, WAYTATOR_TOOL_LINE, 66667, MS(1000));
+
+  waytator_video_edit_mark_saved(edit);
+  set_speed(edit, 0, MS(10000), 3.0);
+  settle(edit);
+  g_assert_true(waytator_video_edit_has_unsaved_changes(edit));
+  set_speed(edit, 0, MS(10000), 1.0);
+  assert_object(edit, id, 66666, 999999);
+  g_assert_false(waytator_video_edit_has_unsaved_changes(edit));
+}
+
+//footage changed in the middle of dragging an object doesn't put the object back
+static void
+test_objects_mixed_group(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(10000));
+  const guint id = add_object(edit, WAYTATOR_TOOL_LINE, MS(2000), MS(3000));
+
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_trim_start(edit, 0, MS(1000)));
+  assert_object(edit, id, MS(1000), MS(2000));
+  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(6000), MS(7000)));
+  g_assert_true(waytator_video_edit_split(edit, MS(6500)));
+  assert_object(edit, id, MS(6000), MS(7000));
+  g_assert_true(waytator_video_edit_remove(edit, MS(1000), MS(2000)));
+  assert_object(edit, id, MS(5000), MS(6000));
+  waytator_video_edit_end_group(edit);
+  g_assert_true(waytator_video_edit_undo(edit));
+  assert_object(edit, id, MS(2000), MS(3000));
+}
+
+//footage pulled back in at an edge an object reaches is covered by it, also when the object carries on across the cut
+static void
+test_objects_grow(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(10000));
+  guint across;
+  guint first;
+  guint second;
+  guint clear;
+
+  g_assert_true(waytator_video_edit_remove(edit, MS(3000), MS(5000)));
+  across = add_object(edit, WAYTATOR_TOOL_BLUR, MS(2000), MS(4000));
+  first = add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(3000));
+  second = add_object(edit, WAYTATOR_TOOL_LINE, MS(3000), MS(5000));
+  clear = add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(2900));
+  settle(edit);
+
+  g_assert_true(waytator_video_edit_trim_end(edit, 0, MS(4000)));
+  assert_object(edit, across, MS(2000), MS(5000));
+  assert_object(edit, first, MS(1000), MS(4000));
+  assert_object(edit, second, MS(4000), MS(6000));
+  assert_object(edit, clear, MS(1000), MS(2900));
+  g_assert_true(waytator_video_edit_undo(edit));
+
+  g_assert_true(waytator_video_edit_trim_start(edit, 1, MS(4000)));
+  assert_object(edit, across, MS(2000), MS(5000));
+  assert_object(edit, first, MS(1000), MS(3000));
+  assert_object(edit, second, MS(3000), MS(6000));
+  g_assert_cmpuint(n_objects(edit), ==, 4);
+}
+
+//footage a blur covers stays covered when other footage is moved in between, with a blur on either side
+static void
+test_blur_comes_apart(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(9000));
+  g_autoptr(WaytatorVideoState) apart = NULL;
+  g_autoptr(WaytatorVideoState) later = NULL;
+  const GArray *objects;
+  guint blur;
+  guint line;
+  guint part;
+
+  g_assert_true(waytator_video_edit_split(edit, MS(3000)));
+  g_assert_true(waytator_video_edit_split(edit, MS(6000)));
+  blur = add_object(edit, WAYTATOR_TOOL_BLUR, MS(2000), MS(5000));
+  line = add_object(edit, WAYTATOR_TOOL_LINE, MS(2000), MS(5000));
+
+  g_assert_true(waytator_video_edit_move(edit, 2, 1, 1));
+  assert_object(edit, line, MS(6000), MS(8000));
+  assert_object(edit, blur, MS(6000), MS(8000));
+  apart = waytator_video_edit_get_state(edit);
+  objects = waytator_video_state_get_objects(apart);
+  g_assert_cmpuint(objects->len, ==, 3);
+  //right above the blur it was part of
+  part = waytator_video_objects_get(objects, 1)->id;
+  g_assert_true(waytator_video_object_is_blur(waytator_video_objects_get(objects, 1)->object));
+  assert_object(edit, part, MS(2000), MS(3000));
+  g_assert_cmpuint(waytator_video_objects_get(objects, 2)->id, ==, line);
+
+  //the next edit leaves it the same object, still selected where it was
+  g_assert_true(waytator_video_edit_split(edit, MS(1000)));
+  assert_object(edit, part, MS(2000), MS(3000));
+  g_assert_cmpuint(n_objects(edit), ==, 3);
+
+  //and with the footage back in place it is one blur again
+  g_assert_true(waytator_video_edit_move(edit, 2, 1, 4));
+  later = waytator_video_edit_get_state(edit);
+  g_assert_cmpuint(waytator_video_state_get_objects(later)->len, ==, 2);
+  assert_object(edit, blur, MS(2000), MS(5000));
+}
+
+//the source in milliseconds, each looked at in its middle
+#define TICK MS(1)
+
+//whether an object covers each tick of the source on a segment, going by nothing but where the tick plays
+static void
+mark_covered(const WaytatorVideoState        *state,
+             guint                            index,
+             const WaytatorVideoPlacedObject *placed,
+             gboolean                        *covered)
+{
+  const WaytatorVideoSegment *segment = waytator_video_state_get_segment(state, index);
+  const gint64 segment_start = waytator_video_state_get_segment_start(state, index);
+  const gint64 segment_end = waytator_video_state_get_segment_end(state, index);
+  gint64 start = MAX(placed->start, segment_start);
+  gint64 end = MIN(placed->end, segment_end);
+
+  //within a hair of an edge is on it
+  if (end - start <= 50)
+    return;
+  if (start - segment_start <= 50)
+    start = segment_start - MS(1);
+  if (segment_end - end <= 50)
+    end = segment_end + MS(1);
+
+  for (gint64 tick = (segment->source_start + TICK / 2) / TICK; tick * TICK + TICK / 2 < segment->source_end; tick++) {
+    const double time = segment_start + (tick * TICK + TICK / 2 - segment->source_start) / segment->speed;
+
+    if (time >= start && time < end)
+      covered[tick] = TRUE;
+  }
+}
+
+//what an object should cover after an edit, tick by tick in the order they play: the footage it covered that is still
+//there, and footage that wasn't in the video before from there on up to where some that was starts
+static guint
+expect_covered(const WaytatorVideoState        *before,
+               const WaytatorVideoState        *after,
+               const WaytatorVideoPlacedObject *placed,
+               guint                            n_ticks,
+               gint64                          *ticks,
+               guint                           *segments,
+               gboolean                        *expected)
+{
+  g_autofree gboolean *used = g_new0(gboolean, n_ticks);
+  g_autofree gboolean *covered = g_new0(gboolean, n_ticks);
+  guint n = 0;
+
+  for (guint i = 0; i < waytator_video_state_get_n_segments(before); i++) {
+    const WaytatorVideoSegment *segment = waytator_video_state_get_segment(before, i);
+
+    for (gint64 tick = (segment->source_start + TICK / 2) / TICK; tick * TICK + TICK / 2 < segment->source_end; tick++)
+      used[tick] = TRUE;
+    mark_covered(before, i, placed, covered);
+  }
+
+  for (guint i = 0; i < waytator_video_state_get_n_segments(after); i++) {
+    const WaytatorVideoSegment *segment = waytator_video_state_get_segment(after, i);
+    const gint64 first = (segment->source_start + TICK / 2) / TICK;
+    const guint from = n;
+    gint64 tick;
+
+    for (tick = first; tick * TICK + TICK / 2 < segment->source_end; tick++, n++) {
+      ticks[n] = tick;
+      segments[n] = i;
+      expected[n] = used[tick] ? covered[tick] : n > from && expected[n - 1];
+    }
+    for (guint j = n; j-- > from + 1;) {
+      if (expected[j] && !used[ticks[j - 1]])
+        expected[j - 1] = TRUE;
+    }
+  }
+
+  return n;
+}
+
+//ticks at the ends of what an object covers can go either way by rounding, at 16 times the speed a hair is most of one
+static void
+check_covered(const WaytatorVideoState        *before,
+              const WaytatorVideoState        *after,
+              const WaytatorVideoPlacedObject *placed)
+{
+  const guint n_ticks = (guint) (waytator_video_state_get_frames(after)->duration / TICK) + 1;
+  const GArray *objects = waytator_video_state_get_objects(after);
+  g_autofree gint64 *ticks = g_new(gint64, n_ticks);
+  g_autofree guint *segments = g_new(guint, n_ticks);
+  g_autofree gboolean *expected = g_new0(gboolean, n_ticks);
+  g_autofree gboolean *covered = g_new0(gboolean, n_ticks);
+  const guint n = expect_covered(before, after, placed, n_ticks, ticks, segments, expected);
+  const gboolean blur = waytator_video_object_is_blur(placed->object);
+  double longest = 0.0;
+  double length = 0.0;
+  double kept = 0.0;
+  guint wrong = 0;
+  guint n_parts = 0;
+
+  for (guint i = 0; i < objects->len; i++) {
+    const WaytatorVideoPlacedObject *part = waytator_video_objects_get(objects, i);
+
+    //the parts of one that came apart share its object, and no two were added with the same one
+    if (part->object == placed->object) {
+      n_parts++;
+      kept += (double) (part->end - part->start);
+      for (guint j = 0; j < waytator_video_state_get_n_segments(after); j++)
+        mark_covered(after, j, part, covered);
+    }
+  }
+  g_assert_cmpuint(n_parts, <=, blur ? n_ticks : 1);
+
+  for (guint i = 0; i < n; i++) {
+    const double speed = waytator_video_state_get_segment(after, segments[i])->speed;
+
+    length = expected[i] ? length + TICK / speed : 0.0;
+    longest = MAX(longest, length);
+    //a blur covers all of it and nothing else. anything else covers nothing else, and as much as the longest stretch
+    wrong = covered[ticks[i]] != expected[i] && (blur || covered[ticks[i]]) ? wrong + 1 : 0;
+    g_assert_cmpuint(wrong, <=, 2);
+  }
+
+  if (!blur)
+    g_assert_cmpfloat(ABS(kept - longest), <=, 3.0 * TICK / WAYTATOR_VIDEO_MIN_SPEED);
+}
+
+static gint64
+random_time(GRand  *random,
+            gint64  length)
+{
+  return (gint64) (g_rand_double(random) * (double) length);
+}
+
+static gboolean
+random_edit(WaytatorVideoEdit *edit,
+            GRand             *random)
+{
+  static const double speeds[] = { 0.25, 0.3, 0.5, 0.7, 0.9, 1.0, 1.0, 1.0, 1.1, 1.75, 2.0, 3.5, 16.0 };
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
+  const guint n = waytator_video_state_get_n_segments(state);
+  const gint64 length = waytator_video_state_get_duration(state);
+  const guint index = (guint) g_rand_int_range(random, 0, (gint32) n);
+  const WaytatorVideoSegment *segment = waytator_video_state_get_segment(state, index);
+  const gint64 by = random_time(random, MS(1000)) - MS(500);
+  const WaytatorVideoSegment values = { .speed = speeds[g_rand_int_range(random, 0, G_N_ELEMENTS(speeds))] };
+  gint64 start = waytator_video_state_get_segment_start(state, index);
+  gint64 end = waytator_video_state_get_segment_end(state, index);
+
+  //whole segments as often as any other stretch
+  if (g_rand_boolean(random)) {
+    start = random_time(random, length);
+    end = MIN(start + random_time(random, length / 3), length);
+  }
+
+  switch (g_rand_int_range(random, 0, 8)) {
+    case 0:
+      return n < 12 && waytator_video_edit_split(edit, start);
+    case 1:
+      return end - start < length / 2 && waytator_video_edit_remove(edit, start, end);
+    case 2:
+      return waytator_video_edit_move(edit, index, 1, (guint) g_rand_int_range(random, 0, (gint32) n + 1));
+    case 3:
+      return waytator_video_edit_trim_start(edit, index, segment->source_start + by);
+    case 4:
+      return waytator_video_edit_trim_end(edit, index, segment->source_end + by);
+    case 5:
+      return waytator_video_edit_move_edge(edit, index, segment->source_start + by);
+    case 6:
+      return n < 12 && waytator_video_edit_set(edit, start, end, &values, WAYTATOR_VIDEO_FIELD_SPEED);
+    default:
+      return waytator_video_edit_join(edit, index);
+  }
+}
+
+//whatever is done to the footage, an object ends up over the footage it covered and nothing else, whether each edit is
+//on its own or several of them follow from the same start. the seed is fixed, so it always tries the same edits
+static void
+test_objects_cover_their_footage(void)
+{
+  static const int rates[] = { 10, 24, 30, 50, 60 };
+  g_autoptr(GRand) random = g_rand_new_with_seed(152);
+  guint n_checked = 0;
+
+  for (guint video = 0; video < 150; video++) {
+    const int rate = rates[g_rand_int_range(random, 0, G_N_ELEMENTS(rates))];
+    g_autoptr(WaytatorVideoEdit) edit = make_long_edit(rate, MS(2000) + random_time(random, MS(2000)));
+    g_autoptr(WaytatorVideoState) before = NULL;
+    const gboolean one_run = video % 2 == 1;
+
+    for (guint i = 0; i < 6; i++) {
+      const gint64 start = random_time(random, duration(edit));
+
+      add_object(edit,
+                 i % 2 == 0 ? WAYTATOR_TOOL_LINE : WAYTATOR_TOOL_BLUR,
+                 start,
+                 start + random_time(random, duration(edit)));
+    }
+    before = waytator_video_edit_get_state(edit);
+
+    for (guint i = 0; i < (one_run ? 6 : 14); i++) {
+      g_autoptr(WaytatorVideoState) after = NULL;
+      const GArray *objects = waytator_video_state_get_objects(before);
+      const GArray *now;
+
+      if (!random_edit(edit, random))
+        continue;
+
+      after = waytator_video_edit_get_state(edit);
+      now = waytator_video_state_get_objects(after);
+      for (guint j = 0; j < now->len; j++) {
+        const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(now, j);
+
+        g_assert_cmpint(placed->start, >=, 0);
+        g_assert_cmpint(placed->start, <, placed->end);
+        g_assert_cmpint(placed->end, <=, waytator_video_state_get_duration(after));
+        g_assert_true(waytator_video_objects_find(now, placed->id) == placed);
+      }
+      for (guint j = 0; j < objects->len; j++) {
+        //the parts of a blur share its object, and can't be told apart once they came apart again
+        const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(objects, j);
+        guint n_alike = 0;
+
+        for (guint k = 0; k < objects->len; k++)
+          n_alike += waytator_video_objects_get(objects, k)->object == placed->object;
+        if (n_alike == 1) {
+          check_covered(before, after, placed);
+          n_checked++;
+        }
+      }
+
+      if (!one_run) {
+        settle(edit);
+        g_clear_pointer(&before, waytator_video_state_unref);
+        before = waytator_video_state_ref(after);
+      }
+    }
+  }
+
+  g_test_message("%u objects followed", n_checked);
+  g_assert_cmpuint(n_checked, >, 2000);
+}
+
 static void
 test_new_object_times(void)
 {
@@ -1189,6 +1706,15 @@ main(int   argc,
   g_test_add_func("/video-edit/object-times-off-grid", test_object_times_off_grid);
   g_test_add_func("/video-edit/objects-times-together", test_objects_times_together);
   g_test_add_func("/video-edit/set-objects", test_set_objects);
+  g_test_add_func("/video-edit/objects-follow-footage", test_objects_follow_footage);
+  g_test_add_func("/video-edit/object-goes-with-block", test_object_goes_with_block);
+  g_test_add_func("/video-edit/object-beside-cut", test_object_beside_cut);
+  g_test_add_func("/video-edit/objects-through-drag", test_objects_through_drag);
+  g_test_add_func("/video-edit/objects-rounded", test_objects_rounded);
+  g_test_add_func("/video-edit/objects-mixed-group", test_objects_mixed_group);
+  g_test_add_func("/video-edit/objects-grow", test_objects_grow);
+  g_test_add_func("/video-edit/blur-comes-apart", test_blur_comes_apart);
+  g_test_add_func("/video-edit/objects-cover-their-footage", test_objects_cover_their_footage);
 
   return g_test_run();
 }
