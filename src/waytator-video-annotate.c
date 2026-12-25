@@ -56,6 +56,7 @@ struct _WaytatorVideoAnnotate {
 
   WaytatorVideoView *view;
   gulong place_changed_id;
+  gulong unmap_id;
   GtkGesture *gesture;
   GtkEventController *touches;
   GtkEventController *motion;
@@ -1554,6 +1555,16 @@ waytator_video_annotate_drag_cancelled(GtkGesture            *gesture,
     waytator_video_annotate_call_off_press(self);
 }
 
+//a view that is gone from the window gets no more of a drag. newer versions of GTK end it by themselves, 4.18 doesn't
+static void
+waytator_video_annotate_unmapped(GtkWidget             *view,
+                                 WaytatorVideoAnnotate *self)
+{
+  (void) view;
+
+  gtk_event_controller_reset(GTK_EVENT_CONTROLLER(self->gesture));
+}
+
 //gives up the touches the gesture has. dropped rather than turned away: a gesture holding a point of one device ignores
 //every other until that point ends, and a resting palm would keep the pen from drawing
 static void
@@ -1718,6 +1729,7 @@ waytator_video_annotate_dispose(GObject *object)
     waytator_video_annotate_set_active(self, FALSE);
     waytator_video_annotate_set_edit(self, NULL);
     g_clear_signal_handler(&self->place_changed_id, self->view);
+    g_clear_signal_handler(&self->unmap_id, self->view);
     gtk_widget_remove_controller(GTK_WIDGET(self->view), GTK_EVENT_CONTROLLER(g_steal_pointer(&self->gesture)));
     gtk_widget_remove_controller(GTK_WIDGET(self->view), g_steal_pointer(&self->touches));
     gtk_widget_remove_controller(GTK_WIDGET(self->view), g_steal_pointer(&self->motion));
@@ -1827,6 +1839,7 @@ waytator_video_annotate_new(WaytatorVideoView *view)
                                             "place-changed",
                                             G_CALLBACK(waytator_video_annotate_place_changed),
                                             self);
+  self->unmap_id = g_signal_connect(view, "unmap", G_CALLBACK(waytator_video_annotate_unmapped), self);
 
   self->gesture = gtk_gesture_drag_new();
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(self->gesture), GDK_BUTTON_PRIMARY);
