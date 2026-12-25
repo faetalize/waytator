@@ -1,9 +1,14 @@
 //the timeline on its own over a made up recording, to look at it without the rest of the editor. it is built
 //from the timeline's own source so --scenario and --check can drive the handlers its gestures call, since
-//synthetic input is unreliable on the backends this runs on
+//synthetic input is unreliable on the backends this runs on. --check is a test of its own, on a Broadway display that
+//nobody sees: it skips where gtk4-broadwayd isn't installed, and fails where it is but doesn't come up
 #include "waytator-video-timeline.c"
 
 #include <adwaita.h>
+#include <glib/gstdio.h>
+#include <signal.h>
+#include <sys/prctl.h>
+#include <sys/un.h>
 
 #define DEMO_RATE 60
 #define DEMO_SECONDS 120
@@ -57,7 +62,7 @@ static const GOptionEntry demo_options[] = {
   { "objects", 0, 0, G_OPTION_ARG_INT, &option_objects, "Put objects on the video, up to seven at the same time", "N" },
   { "annotating", 0, 0, G_OPTION_ARG_NONE, &option_annotating, "As while drawing on the video", NULL },
   { "pill", 0, 0, G_OPTION_ARG_NONE, &option_pill, "Put the timeline on a dark floating pill", NULL },
-  { "check", 0, 0, G_OPTION_ARG_NONE, &option_check, "Drive the handlers, check the results and quit", NULL },
+  { "check", 0, 0, G_OPTION_ARG_NONE, &option_check, "Drive the handlers on a display of its own, check the results and quit", NULL },
   { "playhead", 0, 0, G_OPTION_ARG_DOUBLE, &option_playhead, "Where the playhead is, in seconds", "S" },
   { "stock-colors", 0, 0, G_OPTION_ARG_NONE, &option_stock_colors, "Libadwaita's own colours over any the user set", NULL },
   { "render", 0, 0, G_OPTION_ARG_FILENAME, &option_render, "Render the timeline to a PNG and quit", "FILE" },
@@ -1453,9 +1458,9 @@ demo_activate(GApplication *application,
   g_timeout_add(300, demo_start, demo);
 }
 
-int
-main(int    argc,
-     char **argv)
+static int
+demo_run(int    argc,
+         char **argv)
 {
   g_autoptr(AdwApplication) application = adw_application_new("dev.faetalize.waytator.TimelineDemo",
                                                                G_APPLICATION_NON_UNIQUE);
@@ -1469,4 +1474,128 @@ main(int    argc,
   g_clear_object(&demo.edit);
   g_clear_pointer(&demo.thumbnails, g_hash_table_unref);
   return status != 0 ? status : demo.failures > 0;
+}
+
+static void
+demo_remove_tree(const char *path)
+{
+  g_autoptr(GDir) dir = g_dir_open(path, 0, NULL);
+  const char *name;
+
+  while (dir != NULL && (name = g_dir_read_name(dir)) != NULL) {
+    g_autofree char *child = g_build_filename(path, name, NULL);
+
+    if (g_file_test(child, G_FILE_TEST_IS_DIR))
+      demo_remove_tree(child);
+    else
+      g_remove(child);
+  }
+  g_rmdir(path);
+}
+
+static void
+demo_die_with_us(gpointer data)
+{
+  (void) data;
+
+  prctl(PR_SET_PDEATHSIG, SIGKILL);
+}
+
+//a folder of the check's own for broadwayd's sockets. in TMPDIR, unless that is long enough to make a socket's path
+//longer than a Unix socket can have, in /tmp then
+static char *
+demo_make_folder(void)
+{
+  const gsize longest = sizeof ((struct sockaddr_un *) NULL)->sun_path - 1;
+  g_autofree char *folder = g_dir_make_tmp("waytator-timeline-XXXXXX", NULL);
+
+  if (folder != NULL && strlen(folder) + strlen("/broadway6.socket") <= longest)
+    return g_steal_pointer(&folder);
+  if (folder != NULL)
+    g_rmdir(folder);
+  g_free(folder);
+  folder = g_strdup("/tmp/waytator-timeline-XXXXXX");
+  return g_mkdtemp(folder) != NULL ? g_steal_pointer(&folder) : NULL;
+}
+
+//program, a broadwayd, keeping its sockets in folder and listening on no network port. NULL when it doesn't come up
+static GSubprocess *
+demo_start_broadway(const char *program,
+                    const char *folder)
+{
+  g_autofree char *http = g_build_filename(folder, "http", NULL);
+  g_autofree char *socket_path = g_build_filename(folder, "broadway6.socket", NULL);
+  g_autoptr(GSubprocessLauncher) launcher = NULL;
+  GSubprocess *broadway;
+
+  launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
+  g_subprocess_launcher_set_child_setup(launcher, demo_die_with_us, NULL, NULL);
+  broadway = g_subprocess_launcher_spawn(launcher, NULL, program, "--unixsocket", http, ":5", NULL);
+  for (int i = 0; broadway != NULL && i < 500; i++) {
+    if (g_file_test(socket_path, G_FILE_TEST_EXISTS))
+      return broadway;
+    g_usleep(10000);
+  }
+
+  g_clear_object(&broadway);
+  return NULL;
+}
+
+//runs the check with nothing of the desktop's within reach: its display, session, settings and portals stay out of it
+static int
+demo_run_check(int    argc,
+               char **argv)
+{
+  g_autofree char *program = g_find_program_in_path("gtk4-broadwayd");
+  g_autofree char *folder = NULL;
+  g_autoptr(GSubprocess) broadway = NULL;
+  int result = 1;
+
+  if (program == NULL) {
+    g_print("skipped, gtk4-broadwayd isn't installed\n");
+    return 77;
+  }
+
+  folder = demo_make_folder();
+  g_assert_nonnull(folder);
+  //set before anything of GTK or GLib reads them
+  g_unsetenv("WAYLAND_DISPLAY");
+  g_unsetenv("DISPLAY");
+  g_setenv("XDG_RUNTIME_DIR", folder, TRUE);
+  g_setenv("XDG_CONFIG_HOME", folder, TRUE);
+  g_setenv("XDG_DATA_HOME", folder, TRUE);
+  g_setenv("XDG_CACHE_HOME", folder, TRUE);
+  g_setenv("HOME", folder, TRUE);
+  g_setenv("GDK_BACKEND", "broadway", TRUE);
+  g_setenv("BROADWAY_DISPLAY", ":5", TRUE);
+  g_setenv("GDK_DEBUG", "no-portals", TRUE);
+  g_setenv("GTK_USE_PORTAL", "0", TRUE);
+  g_setenv("ADW_DISABLE_PORTAL", "1", TRUE);
+  g_setenv("GTK_A11Y", "none", TRUE);
+  g_setenv("GSETTINGS_BACKEND", "memory", TRUE);
+  g_setenv("DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
+
+  broadway = demo_start_broadway(program, folder);
+  if (broadway == NULL) {
+    g_print("%s didn't bring up a display with its sockets in %s\n", program, folder);
+  } else {
+    g_log_set_always_fatal(G_LOG_LEVEL_CRITICAL | G_LOG_FATAL_MASK);
+    result = demo_run(argc, argv);
+    g_subprocess_force_exit(broadway);
+    g_subprocess_wait(broadway, NULL, NULL);
+  }
+  demo_remove_tree(folder);
+  return result;
+}
+
+int
+main(int    argc,
+     char **argv)
+{
+  for (int i = 1; i < argc; i++) {
+    if (g_str_equal(argv[i], "--check"))
+      return demo_run_check(argc, argv);
+  }
+
+  return demo_run(argc, argv);
 }

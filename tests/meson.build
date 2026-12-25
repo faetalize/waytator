@@ -81,8 +81,8 @@ test_video_source = executable(
 )
 test('video-source', test_video_source, timeout: 120)
 
-#the timeline on its own, for looking at it by hand. built with the rest but not a test, it needs a display
-executable(
+#the timeline on its own, for looking at it by hand. with --check it tests itself, on a Broadway display of its own
+demo_video_timeline = executable(
   'demo-video-timeline',
   'demo-video-timeline.c',
   files('../src/waytator-video-lanes.c'),
@@ -91,8 +91,9 @@ executable(
   waytator_annotate_sources,
   waytator_video_edit_sources,
   include_directories: waytator_include,
-  dependencies: [gtk_dep, adw_dep, m_dep],
+  dependencies: [gio_unix_dep, gtk_dep, adw_dep, m_dep],
 )
+test('video-timeline', demo_video_timeline, args: ['--check'], timeout: 60)
 
 #the sound of the editor against a stand-in for the source, so it builds without the decoder
 test_video_audio = executable(
