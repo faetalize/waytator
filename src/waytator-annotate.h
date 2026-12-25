@@ -24,6 +24,10 @@ const char *waytator_annotate_get_tool_name(WaytatorTool tool);
 gboolean waytator_annotate_has_size(WaytatorTool tool);
 gboolean waytator_annotate_has_text_size(WaytatorTool tool);
 gboolean waytator_annotate_has_size_presets(WaytatorTool tool);
+//whether what it draws can be filled in: the two shapes with an inside, and on a video a text, whose fill is the plate
+//under it
+gboolean waytator_annotate_has_fill(WaytatorTool tool,
+                                    gboolean     on_video);
 //index from 0 to WAYTATOR_N_SIZE_PRESETS - 1, in pixels of an image
 double waytator_annotate_get_size_preset(WaytatorTool tool,
                                          guint        index);

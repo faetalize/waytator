@@ -1501,13 +1501,28 @@ test_deletes_and_duplicates(void)
 
 //--- a text and keys
 
-//a new text is upright and starts where it was clicked, however the picture lies and however long it gets
+//the text tool with a fill, which is a plate under the words
+static void
+test_set_plate(TestVideo *test)
+{
+  const WaytatorVideoAnnotateStyle style = {
+    .tool = WAYTATOR_TOOL_TEXT,
+    .size = 48.0,
+    .color = { 1.0f, 1.0f, 1.0f, 1.0f },
+    .fill_color = { 0.0f, 0.0f, 0.0f, 0.8f },
+  };
+
+  waytator_video_annotate_set_style(test->annotate, &style);
+}
+
+//a new text is upright and starts where it was clicked, however the picture lies and however long it gets, on a plate
+//as well as without
 static void
 test_writes_a_text(void)
 {
   g_autoptr(TestVideo) test = test_video_new();
 
-  for (int way = 0; way < 16; way++) {
+  for (int way = 0; way < 32; way++) {
     const WaytatorStroke *stroke;
     WaytatorVideoPlace place;
     cairo_matrix_t matrix;
@@ -1519,9 +1534,11 @@ test_writes_a_text(void)
     double y;
 
     test_undo_all(test);
-    test_lay(test, way);
+    test_lay(test, way % 16);
     place = test_place(test);
     test_set_tool(test, WAYTATOR_TOOL_TEXT);
+    if (way >= 16)
+      test_set_plate(test);
     test_press_and_release(test, 300, 200);
     g_assert_true(waytator_video_annotate_get_writing(test->annotate, &tool, &text, &area));
     g_assert_cmpint(tool, ==, WAYTATOR_TOOL_TEXT);
@@ -1783,6 +1800,97 @@ test_clicks_open_words(void)
   waytator_video_annotate_finish_writing(test->annotate, FALSE);
   g_assert_false(waytator_video_annotate_write_object(test->annotate, test_object(test, 1)->id));
   g_assert_false(waytator_video_annotate_write_object(test->annotate, 999));
+}
+
+//a plate is all of the text there is to press and to see, and with it or without the words stay where they are
+static void
+test_a_plate_is_part_of_the_text(void)
+{
+  g_autoptr(TestVideo) test = test_video_new();
+
+  for (int way = 0; way < 16; way++) {
+    const WaytatorVideoAnnotateStyle bare = { .tool = WAYTATOR_TOOL_TEXT };
+    WaytatorVideoAnnotateStyle plate;
+    g_autoptr(GBytes) with = NULL;
+    g_autoptr(GBytes) without = NULL;
+    WaytatorVideoPlace place;
+    WaytatorSelectArea area;
+    GdkRectangle writing;
+    double middle_x;
+    double middle_y;
+    double x;
+    double y;
+
+    waytator_video_annotate_set_edit(test->annotate, NULL);
+    test_undo_all(test);
+    waytator_video_annotate_set_edit(test->annotate, test->edit);
+    test_lay(test, way);
+    place = test_place(test);
+    test_set_plate(test);
+    test_press_and_release(test, 300, 200);
+    waytator_video_annotate_set_text(test->annotate, "Hey");
+    waytator_video_annotate_get_writing(test->annotate, NULL, NULL, &writing);
+    //as far to the left as to the right of the words, over and under them
+    g_assert_cmpint(writing.x, <, 300 - 5);
+    g_assert_cmpint(writing.y + writing.height, >, 200 + 5);
+    waytator_video_annotate_finish_writing(test->annotate, TRUE);
+    g_assert_true(waytator_video_annotate_get_selected_style(test->annotate, &plate));
+    g_assert_cmpfloat_with_epsilon(plate.fill_color.alpha, 0.8, 0.001);
+
+    //the box and the buttons go around it
+    g_assert_true(waytator_video_annotate_get_selection_area(test->annotate, &area));
+    g_assert_cmpfloat(area.left, <, writing.x);
+    g_assert_cmpfloat(area.right, >, writing.x + writing.width);
+    g_assert_cmpfloat(area.bottom, >, writing.y + writing.height);
+
+    //a corner of it, clear of any letter, takes hold of it
+    test_set_tool(test, WAYTATOR_TOOL_SELECT);
+    waytator_video_annotate_set_selected(test->annotate, NULL, 0);
+    with = test_get_picture(test);
+    test_press_and_release(test, writing.x + 4, writing.y + writing.height - 4);
+    test_assert_selected(test, 1, test_object(test, 0)->id);
+
+    g_assert_true(waytator_video_annotate_restyle(test->annotate, &bare, WAYTATOR_VIDEO_ANNOTATE_FIELD_FILL_COLOR));
+    waytator_video_place_get_anchor(&place, test_stroke(test, 0), &x, &y);
+    g_assert_cmpfloat_with_epsilon(x, 300, 0.01);
+    g_assert_cmpfloat_with_epsilon(y, 200, 0.01);
+    waytator_video_annotate_set_selected(test->annotate, NULL, 0);
+    without = test_get_picture(test);
+    g_assert_false(g_bytes_equal(with, without));
+    waytator_video_annotate_set_selected(test->annotate, &test_object(test, 0)->id, 1);
+    g_assert_true(waytator_video_annotate_restyle(test->annotate, &plate, WAYTATOR_VIDEO_ANNOTATE_FIELD_FILL_COLOR));
+    waytator_video_place_get_anchor(&place, test_stroke(test, 0), &x, &y);
+    g_assert_cmpfloat_with_epsilon(x, 300, 0.01);
+    g_assert_cmpfloat_with_epsilon(y, 200, 0.01);
+
+    //pulled by a corner, the one across from it stays and the plate grows with the letters
+    test_get_handle(test, 0, WAYTATOR_HANDLE_TOP_LEFT, &middle_x, &middle_y);
+    test_get_handle(test, 0, WAYTATOR_HANDLE_BOTTOM_RIGHT, &x, &y);
+    test_drag(test, (int) lround(x), (int) lround(y), (int) lround(2 * x - middle_x), (int) lround(2 * y - middle_y));
+    g_assert_cmpfloat(test_stroke(test, 0)->width, >, 80.0);
+    {
+      double still_x;
+      double still_y;
+
+      test_get_handle(test, 0, WAYTATOR_HANDLE_TOP_LEFT, &still_x, &still_y);
+      g_assert_cmpfloat_with_epsilon(still_x, middle_x, 0.1);
+      g_assert_cmpfloat_with_epsilon(still_y, middle_y, 0.1);
+    }
+
+    //low in the middle of the picture it is the plate that is centered
+    waytator_video_annotate_set_edit(test->annotate, NULL);
+    test_undo_all(test);
+    waytator_video_annotate_set_edit(test->annotate, test->edit);
+    test_lay(test, way);
+    place = test_place(test);
+    test_set_plate(test);
+    g_assert_true(waytator_video_annotate_write_new(test->annotate));
+    waytator_video_annotate_set_text(test->annotate, "Hey");
+    waytator_video_annotate_get_writing(test->annotate, NULL, NULL, &writing);
+    g_assert_cmpfloat_with_epsilon(writing.x + writing.width / 2.0, place.x + place.width / 2.0, 1.0);
+    g_assert_cmpfloat(writing.y + writing.height, <, place.y + place.height);
+    waytator_video_annotate_finish_writing(test->annotate, TRUE);
+  }
 }
 
 //with the tool for it a text is taken hold of whether it is selected or not, or the new one would end up on top of it.
@@ -2444,6 +2552,7 @@ test_add_all(void)
   g_test_add_func("/video-annotate/big-words-stay-on-the-picture", test_big_words_stay_on_the_picture);
   g_test_add_func("/video-annotate/keys-are-written-one-way", test_keys_are_written_one_way);
   g_test_add_func("/video-annotate/clicks-open-words", test_clicks_open_words);
+  g_test_add_func("/video-annotate/a-plate-is-part-of-the-text", test_a_plate_is_part_of_the_text);
   g_test_add_func("/video-annotate/a-words-tool-takes-its-own", test_a_words_tool_takes_its_own);
   g_test_add_func("/video-annotate/words-are-kept", test_words_are_kept);
   g_test_add_func("/video-annotate/everything-can-be-cut-short", test_everything_can_be_cut_short);

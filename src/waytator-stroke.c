@@ -199,8 +199,17 @@ waytator_stroke_set_last_point(WaytatorStroke *stroke,
   g_array_index(stroke->points, WaytatorPoint, stroke->points->len - 1) = point;
 }
 
+//the plate under a text that has a fill, in sizes of its letters like the one under key caps. as high for any words: from
+//over the capitals to under the line they stand on, which leaves the tails of a g or a p in the room below
+#define WAYTATOR_TEXT_PLATE_BESIDE 0.58
+#define WAYTATOR_TEXT_PLATE_ABOVE 0.5
+#define WAYTATOR_TEXT_PLATE_BELOW 0.54
+//what stays clear round ink that reaches further than letters do as a rule, like an accent on a capital
+#define WAYTATOR_TEXT_PLATE_CLEAR 0.24
+#define WAYTATOR_TEXT_PLATE_RADIUS 0.5
+
 //cairo rounds how far apart letters are to whole pixels of whatever it draws on, and that a text comes out wider on one
-//zoom than on another. without the rounding its ink is always where waytator_text_extents says
+//zoom than on another. without the rounding its ink is always where waytator_text_get_box says
 static void
 waytator_text_set_font(cairo_t              *cr,
                        const WaytatorStroke *stroke)
@@ -216,11 +225,15 @@ waytator_text_set_font(cairo_t              *cr,
   cairo_set_font_size(cr, stroke->width);
 }
 
-//the ink of a text from where it starts, FALSE when it has none
+//around a text from where it starts: its ink, or with a fill the plate under it. FALSE when it says nothing
 static gboolean
-waytator_text_extents(const WaytatorStroke *stroke,
-                      cairo_text_extents_t *extents)
+waytator_text_get_box(const WaytatorStroke *stroke,
+                      double               *left,
+                      double               *top,
+                      double               *right,
+                      double               *bottom)
 {
+  cairo_text_extents_t extents;
   cairo_surface_t *surface;
   cairo_t *cr;
 
@@ -232,11 +245,60 @@ waytator_text_extents(const WaytatorStroke *stroke,
 
   waytator_stroke_unhint_text(cr);
   waytator_text_set_font(cr, stroke);
-  cairo_text_extents(cr, stroke->text, extents);
+  cairo_text_extents(cr, stroke->text, &extents);
+  *left = extents.x_bearing;
+  *top = extents.y_bearing;
+  *right = extents.x_bearing + extents.width;
+  *bottom = extents.y_bearing + extents.height;
+
+  if (stroke->fill_a > 0.0) {
+    const double clear = WAYTATOR_TEXT_PLATE_CLEAR * stroke->width;
+    cairo_text_extents_t capital;
+
+    cairo_text_extents(cr, "H", &capital);
+    //a space at the end counts, so the plate goes along with what is typed
+    *left = MIN(*left, 0.0) - WAYTATOR_TEXT_PLATE_BESIDE * stroke->width;
+    *right = MAX(*right, extents.x_advance) + WAYTATOR_TEXT_PLATE_BESIDE * stroke->width;
+    *top = MIN(capital.y_bearing - WAYTATOR_TEXT_PLATE_ABOVE * stroke->width, *top - clear);
+    *bottom = MAX(WAYTATOR_TEXT_PLATE_BELOW * stroke->width, *bottom + clear);
+  }
 
   cairo_destroy(cr);
   cairo_surface_destroy(surface);
   return TRUE;
+}
+
+static void
+waytator_text_render(cairo_t              *cr,
+                     const WaytatorStroke *stroke)
+{
+  const WaytatorPoint *point = &g_array_index(stroke->points, WaytatorPoint, 0);
+  double left;
+  double top;
+  double right;
+  double bottom;
+
+  if (stroke->text == NULL)
+    return;
+
+  cairo_save(cr);
+  if (stroke->fill_a > 0.0 && waytator_text_get_box(stroke, &left, &top, &right, &bottom)) {
+    const double radius = WAYTATOR_TEXT_PLATE_RADIUS * stroke->width;
+
+    cairo_new_path(cr);
+    cairo_arc(cr, point->x + right - radius, point->y + top + radius, radius, -G_PI / 2.0, 0.0);
+    cairo_arc(cr, point->x + right - radius, point->y + bottom - radius, radius, 0.0, G_PI / 2.0);
+    cairo_arc(cr, point->x + left + radius, point->y + bottom - radius, radius, G_PI / 2.0, G_PI);
+    cairo_arc(cr, point->x + left + radius, point->y + top + radius, radius, G_PI, 1.5 * G_PI);
+    cairo_close_path(cr);
+    cairo_set_source_rgba(cr, stroke->fill_r, stroke->fill_g, stroke->fill_b, stroke->fill_a);
+    cairo_fill(cr);
+  }
+  waytator_text_set_font(cr, stroke);
+  cairo_move_to(cr, point->x, point->y);
+  cairo_set_source_rgba(cr, stroke->r, stroke->g, stroke->b, stroke->a);
+  cairo_show_text(cr, stroke->text);
+  cairo_restore(cr);
 }
 
 gboolean
@@ -256,15 +318,14 @@ waytator_stroke_get_bounds(const WaytatorStroke *stroke,
 
   if (stroke->tool == WAYTATOR_TOOL_TEXT) {
     const WaytatorPoint *point = &g_array_index(stroke->points, WaytatorPoint, 0);
-    cairo_text_extents_t extents;
 
-    if (!waytator_text_extents(stroke, &extents))
+    if (!waytator_text_get_box(stroke, left, top, right, bottom))
       return FALSE;
 
-    *left = point->x + extents.x_bearing;
-    *top = point->y + extents.y_bearing;
-    *right = *left + extents.width;
-    *bottom = *top + extents.height;
+    *left += point->x;
+    *top += point->y;
+    *right += point->x;
+    *bottom += point->y;
     return TRUE;
   }
 
@@ -564,6 +625,10 @@ waytator_stroke_render_unturned(cairo_t              *cr,
     waytator_keycaps_render(cr, stroke);
     return;
   }
+  if (stroke->tool == WAYTATOR_TOOL_TEXT) {
+    waytator_text_render(cr, stroke);
+    return;
+  }
 
   cairo_new_path(cr);
   cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
@@ -577,25 +642,9 @@ waytator_stroke_render_unturned(cairo_t              *cr,
   case WAYTATOR_TOOL_BLUR:
     cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.6);
     break;
-  case WAYTATOR_TOOL_TEXT:
-    cairo_set_source_rgba(cr, stroke->r, stroke->g, stroke->b, stroke->a);
-    break;
   default:
     cairo_set_source_rgba(cr, stroke->r, stroke->g, stroke->b, solid ? 1.0 : stroke->a);
     break;
-  }
-
-  if (stroke->tool == WAYTATOR_TOOL_TEXT) {
-    if (stroke->text != NULL && len >= 1) {
-      const WaytatorPoint *point = &g_array_index(stroke->points, WaytatorPoint, 0);
-
-      cairo_save(cr);
-      waytator_text_set_font(cr, stroke);
-      cairo_move_to(cr, point->x, point->y);
-      cairo_show_text(cr, stroke->text);
-      cairo_restore(cr);
-    }
-    return;
   }
 
   if (stroke->tool == WAYTATOR_TOOL_MARKER) {

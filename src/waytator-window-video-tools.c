@@ -83,14 +83,17 @@ waytator_window_change_options(WaytatorWindow                   *self,
     if ((fields & WAYTATOR_VIDEO_ANNOTATE_FIELD_COLOR) != 0) {
       for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
         if (tool == (int) options->tool
-            || (waytator_tool_shares_color(options->tool) && waytator_tool_shares_color(tool)))
+            || (waytator_tool_shares_color(options->tool, self->tools_lent)
+                && waytator_tool_shares_color(tool, self->tools_lent)))
           self->tool_colors[tool] = options->color;
       }
     }
-    //the shapes share their fill as the drawing tools share their color
+    //the shapes share their fill as the drawing tools share their color, and a text on a video has one of its own
     if ((fields & WAYTATOR_VIDEO_ANNOTATE_FIELD_FILL_COLOR) != 0) {
-      for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++)
-        self->tool_fill_colors[tool] = options->fill_color;
+      for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
+        if (!self->tools_lent || (tool == WAYTATOR_TOOL_TEXT) == (options->tool == WAYTATOR_TOOL_TEXT))
+          self->tool_fill_colors[tool] = options->fill_color;
+      }
     }
     if ((fields & WAYTATOR_VIDEO_ANNOTATE_FIELD_BLUR_TYPE) != 0)
       self->blur_type = options->blur_type;
@@ -198,7 +201,7 @@ waytator_window_first_video_tools(WaytatorWindow   *self,
     tools->widths[tool] = waytator_tool_width(tool);
   tools->widths[WAYTATOR_TOOL_TEXT] = 48.0;
   tools->widths[WAYTATOR_TOOL_KEYS] = 48.0;
-  waytator_window_default_tool_colors(self, tools->colors, tools->fill_colors);
+  waytator_window_default_tool_colors(self, TRUE, tools->colors, tools->fill_colors);
   if (self->remember_last_tool)
     waytator_last_tool_load(tools, WAYTATOR_LAST_VIDEO_TOOL_GROUP);
   if (!waytator_tool_works_on_videos(tools->tool))

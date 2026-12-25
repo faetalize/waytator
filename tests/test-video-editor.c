@@ -790,7 +790,8 @@ test_options_follow_the_selection(void)
   test_click_on(test, window->palette_buttons[1]);
   g_assert_true(test_is_color(test_stroke(test, 2), &window->palette_colors[1]));
   g_assert_true(test_is_color(test_stroke(test, 1), &window->palette_colors[2]));
-  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_TEXT], &window->palette_colors[2]));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[2]));
+  g_assert_false(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_TEXT], &window->palette_colors[1]));
   gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
   test_assert_shows_color(test, 0);
 
@@ -802,6 +803,62 @@ test_options_follow_the_selection(void)
 
   test_press_key(test, GDK_KEY_t, 0);
   g_assert_cmpfloat(gtk_spin_button_get_value(window->text_size_spin), ==, 48.0);
+}
+
+//a text on a video is a caption, white on a dark plate, whose colors are its own: nobody wants one in the red of the last
+//arrow, or a box filled with the last caption's plate
+static void
+test_captions_have_their_own_colors(void)
+{
+  g_autofree char *path = waytator_settings_path();
+  g_autofree char *folder = g_path_get_dirname(path);
+  const GdkRGBA yellow = { 1.0f, 1.0f, 0.0f, 0.5f };
+  const GdkRGBA blue = { 0.0f, 0.0f, 1.0f, 0.5f };
+
+  g_assert_cmpint(g_mkdir_with_parents(folder, 0700), ==, 0);
+  g_assert_true(g_file_set_contents(path, "[preferences]\nremember_last_tool=true\n", -1, NULL));
+  for (int again = 0; again < 2; again++) {
+    g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+    WaytatorWindow *window = test->window;
+    const WaytatorStroke *stroke;
+
+    test_press_key(test, GDK_KEY_b, 0);
+    test_press_key(test, GDK_KEY_2, 0);
+    test_press_key(test, GDK_KEY_t, 0);
+    g_assert_true(gtk_widget_get_mapped(GTK_WIDGET(window->fill_color_button)));
+    test_send_key(GDK_KEY_Return, 0);
+    test_wait(test_find_entry(test) != NULL);
+    gtk_editable_set_text(GTK_EDITABLE(test_find_entry(test)), "One");
+    g_signal_emit_by_name(test_find_entry(test), "activate");
+    test_wait(test_find_entry(test) == NULL);
+    stroke = test_stroke(test, 0);
+    if (again) {
+      g_assert_true(test_is_color(stroke, &window->palette_colors[2]));
+      g_assert_cmpfloat_with_epsilon(stroke->fill_r, 1.0, 0.01);
+      g_assert_cmpfloat_with_epsilon(stroke->fill_a, 0.5, 0.01);
+      break;
+    }
+    g_assert_cmpfloat(MIN(stroke->r, MIN(stroke->g, stroke->b)), ==, 1.0);
+    g_assert_cmpfloat(MAX(stroke->fill_r, MAX(stroke->fill_g, stroke->fill_b)), <, 0.2);
+    g_assert_cmpfloat(stroke->fill_a, >, 0.7);
+    g_assert_cmpfloat(stroke->fill_a, <, 1.0);
+
+    //what the caption is given changes it and the next one, and nothing that is drawn
+    gtk_color_dialog_button_set_rgba(window->fill_color_button, &yellow);
+    test_press_key(test, GDK_KEY_3, 0);
+    stroke = test_stroke(test, 0);
+    g_assert_cmpfloat(stroke->fill_r, ==, 1.0);
+    g_assert_true(test_is_color(stroke, &window->palette_colors[2]));
+    test_press_key(test, GDK_KEY_r, 0);
+    test_assert_shows_color(test, 1);
+    g_assert_cmpfloat(gtk_color_dialog_button_get_rgba(window->fill_color_button)->alpha, ==, 0.0);
+    gtk_color_dialog_button_set_rgba(window->fill_color_button, &blue);
+    g_assert_true(gdk_rgba_equal(&window->tool_fill_colors[WAYTATOR_TOOL_CIRCLE], &blue));
+    test_press_key(test, GDK_KEY_t, 0);
+    test_assert_shows_color(test, 2);
+    g_assert_true(gdk_rgba_equal(gtk_color_dialog_button_get_rgba(window->fill_color_button), &yellow));
+  }
+  g_unlink(path);
 }
 
 //a slider goes through many sizes on the way to one, and undo goes back to where it began. a preset is a step by itself
@@ -1530,6 +1587,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/undo-calls-off-a-drag", test_undo_calls_off_a_drag);
   g_test_add_func("/video-editor/duplicates", test_duplicates);
   g_test_add_func("/video-editor/options-follow-the-selection", test_options_follow_the_selection);
+  g_test_add_func("/video-editor/captions-have-their-own-colors", test_captions_have_their_own_colors);
   g_test_add_func("/video-editor/a-slider-is-one-step", test_a_slider_is_one_step);
   g_test_add_func("/video-editor/size-clicks-are-one-step", test_size_clicks_are_one_step);
   g_test_add_func("/video-editor/a-slider-lost-is-let-go", test_a_slider_lost_is_let_go);

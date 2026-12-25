@@ -98,6 +98,15 @@ waytator_annotate_has_size_presets(WaytatorTool tool)
   return waytator_annotate_has_size(tool) && !waytator_annotate_has_text_size(tool);
 }
 
+gboolean
+waytator_annotate_has_fill(WaytatorTool tool,
+                           gboolean     on_video)
+{
+  return tool == WAYTATOR_TOOL_RECTANGLE
+      || tool == WAYTATOR_TOOL_CIRCLE
+      || (on_video && tool == WAYTATOR_TOOL_TEXT);
+}
+
 double
 waytator_annotate_get_size_preset(WaytatorTool tool,
                                   guint        index)

@@ -6,6 +6,8 @@ double waytator_tool_width(WaytatorTool tool);
 gboolean waytator_tool_is_shape(WaytatorTool tool);
 gboolean waytator_tool_is_non_drawing(WaytatorTool tool);
 
+//the fill is what is inside a rectangle or a circle, and the plate under a text, which only a text on a video has: give
+//NULL for one on an image
 WaytatorStroke *waytator_stroke_new(WaytatorTool    tool,
                                     double          width,
                                     const GdkRGBA  *color,
@@ -28,8 +30,9 @@ double waytator_stroke_point_width(const WaytatorStroke *stroke,
 void waytator_stroke_set_last_point(WaytatorStroke *stroke,
                                     double          x,
                                     double          y);
-//the box around a stroke before it is turned: the ink of a text, of key caps or of a freehand line, the two points of a
-//shape without its outline. FALSE when there is nothing to put a box around
+//the box around a stroke before it is turned: the ink of a text or the plate under it when it has a fill, that of key
+//caps, the ink of a freehand line, the two points of a shape without its outline. FALSE when there is nothing to put a
+//box around
 gboolean waytator_stroke_get_bounds(const WaytatorStroke *stroke,
                                     double               *left,
                                     double               *top,

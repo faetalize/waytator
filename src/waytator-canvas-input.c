@@ -596,7 +596,9 @@ waytator_window_begin_draw_stroke(WaytatorWindow *self)
   self->current_stroke = waytator_stroke_new(self->active_tool,
                                              self->tool_widths[self->active_tool],
                                              &self->tool_colors[self->active_tool],
-                                             &self->tool_fill_colors[self->active_tool],
+                                             waytator_annotate_has_fill(self->active_tool, FALSE)
+                                               ? &self->tool_fill_colors[self->active_tool]
+                                               : NULL,
                                              self->blur_type);
   waytator_window_add_draw_point(self, self->last_draw_x, self->last_draw_y);
 

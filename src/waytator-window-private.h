@@ -490,6 +490,7 @@ void waytator_window_show_options(WaytatorWindow *self);
 void waytator_window_focus_picture(WaytatorWindow *self);
 //what tools draw with before anything else is picked, WAYTATOR_N_TOOLS of each
 void waytator_window_default_tool_colors(WaytatorWindow *self,
+                                         gboolean        on_video,
                                          GdkRGBA        *colors,
                                          GdkRGBA        *fill_colors);
 void waytator_window_update_ocr_overlay(WaytatorWindow *self);
@@ -552,8 +553,10 @@ void waytator_window_palette_sync(WaytatorWindow *self);
 gboolean waytator_window_palette_fit(WaytatorWindow *self);
 //the tools the pinned colors are for
 gboolean waytator_tool_has_stroke_color(WaytatorTool tool);
-//the drawing tools, which all draw with the same one
-gboolean waytator_tool_shares_color(WaytatorTool tool);
+//the drawing tools, which all draw with the same one. a text on a video isn't among them, there it is a caption that is
+//read on its plate
+gboolean waytator_tool_shares_color(WaytatorTool tool,
+                                    gboolean     on_video);
 //one color for the tools sharing it, and one fill, after a remembered tool brought back one each
 void waytator_window_share_tool_colors(WaytatorWindow *self);
 //the tool in use draws with this color from now on

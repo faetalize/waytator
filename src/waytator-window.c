@@ -64,6 +64,7 @@ static void waytator_window_update_widget_appearance(WaytatorWindow *self);
 
 void
 waytator_window_default_tool_colors(WaytatorWindow *self,
+                                    gboolean        on_video,
                                     GdkRGBA        *colors,
                                     GdkRGBA        *fill_colors)
 {
@@ -76,14 +77,19 @@ waytator_window_default_tool_colors(WaytatorWindow *self,
   colors[WAYTATOR_TOOL_BLUR] = (GdkRGBA){0.0, 0.0, 0.0, 1.0};
   colors[WAYTATOR_TOOL_ERASER] = (GdkRGBA){1.0, 1.0, 1.0, 1.0};
   colors[WAYTATOR_TOOL_KEYS] = (GdkRGBA){1.0, 1.0, 1.0, 1.0};
+  //a caption, on a dark plate like the one of the key caps. it hides a little more of the picture, there are words to read
+  if (on_video) {
+    colors[WAYTATOR_TOOL_TEXT] = (GdkRGBA){1.0, 1.0, 1.0, 1.0};
+    fill_colors[WAYTATOR_TOOL_TEXT] = (GdkRGBA){0.08, 0.08, 0.1, 0.82};
+  }
 }
 
 static void
 waytator_window_apply_default_tool_colors(WaytatorWindow *self)
 {
-  waytator_window_default_tool_colors(self, self->tool_colors, self->tool_fill_colors);
   //an image's and a video's, whichever of them the tools are set for now
-  waytator_window_default_tool_colors(self, self->other_tools.colors, self->other_tools.fill_colors);
+  waytator_window_default_tool_colors(self, self->tools_lent, self->tool_colors, self->tool_fill_colors);
+  waytator_window_default_tool_colors(self, !self->tools_lent, self->other_tools.colors, self->other_tools.fill_colors);
 }
 
 static void

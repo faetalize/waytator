@@ -742,6 +742,96 @@ test_highlighter_is_its_nib_dragged(void)
   waytator_stroke_free(stroke);
 }
 
+//the words on a plate are drawn like the ones without, and the plate is as high for any of them
+static void
+test_a_text_can_have_a_plate(void)
+{
+  static const char *const texts[] = { "a", "Hey", "gypsum", "Éa" };
+  const GdkRGBA black = { 0.0, 0.0, 0.0, 1.0 };
+  const GdkRGBA green = { 0.0, 1.0, 0.0, 1.0 };
+  double height = 0.0;
+
+  for (guint i = 0; i < G_N_ELEMENTS(texts); i++) {
+    WaytatorStroke *bare = waytator_stroke_new(WAYTATOR_TOOL_TEXT, 40.0, &black, NULL, 0);
+    WaytatorStroke *plate = waytator_stroke_new(WAYTATOR_TOOL_TEXT, 40.0, &black, &green, 0);
+    cairo_surface_t *surfaces[2];
+    double left;
+    double top;
+    double right;
+    double bottom;
+    double ink[4];
+    guint n_black = 0;
+
+    bare->text = g_strdup(texts[i]);
+    plate->text = g_strdup(texts[i]);
+    waytator_stroke_add_point(bare, 60.0, 90.0);
+    waytator_stroke_add_point(plate, 60.0, 90.0);
+    if (!waytator_stroke_get_bounds(bare, &ink[0], &ink[1], &ink[2], &ink[3]) || ink[2] - ink[0] < 1.0) {
+      g_test_skip("no font to measure text with");
+      waytator_stroke_free(bare);
+      waytator_stroke_free(plate);
+      return;
+    }
+
+    g_assert_true(waytator_stroke_get_bounds(plate, &left, &top, &right, &bottom));
+    g_assert_cmpfloat(ink[0] - left, >, 15.0);
+    g_assert_cmpfloat(right - ink[2], >, 15.0);
+    g_assert_cmpfloat(ink[1] - top, >, 8.0);
+    g_assert_cmpfloat(bottom - ink[3], >, 8.0);
+    //an accent on a capital may need more
+    if (i == 0)
+      height = bottom - top;
+    else if (i < 3)
+      g_assert_cmpfloat(bottom - top, ==, height);
+
+    for (int k = 0; k < 2; k++) {
+      cairo_t *cr;
+
+      surfaces[k] = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 300, 160);
+      cr = cairo_create(surfaces[k]);
+      waytator_stroke_unhint_text(cr);
+      //without a plate of its own, one is put under it by hand
+      if (k == 0) {
+        cairo_rectangle(cr, 0, 0, 300, 160);
+        cairo_set_source_rgb(cr, 0.0, 1.0, 0.0);
+        cairo_fill(cr);
+      }
+      waytator_stroke_render(cr, k == 0 ? bare : plate, NULL);
+      cairo_destroy(cr);
+      cairo_surface_flush(surfaces[k]);
+    }
+    for (int y = 0; y < 160; y++) {
+      const guint32 *first = (const guint32 *) (const void *) (cairo_image_surface_get_data(surfaces[0])
+                                                               + y * cairo_image_surface_get_stride(surfaces[0]));
+      const guint32 *second = (const guint32 *) (const void *) (cairo_image_surface_get_data(surfaces[1])
+                                                                + y * cairo_image_surface_get_stride(surfaces[1]));
+
+      for (int x = 0; x < 300; x++) {
+        if (x > ink[0] - 2 && x < ink[2] + 2 && y > ink[1] - 2 && y < ink[3] + 2) {
+          g_assert_cmphex(first[x], ==, second[x]);
+          n_black += second[x] == 0xff000000;
+        }
+        if (x + 1 < left || x > right || y + 1 < top || y > bottom)
+          g_assert_cmphex(second[x], ==, 0);
+      }
+      //its sides are straight, the corners round
+      if (y > top + 20 && y < bottom - 20)
+        g_assert_cmphex(second[(int) left + 2], ==, 0xff00ff00);
+    }
+    g_assert_cmpuint(n_black, >, 10);
+    g_assert_cmphex(((const guint32 *) (const void *) (cairo_image_surface_get_data(surfaces[1])
+                                                       + (int) (top + 2) * cairo_image_surface_get_stride(surfaces[1])))
+                    [(int) left + 2], ==, 0);
+
+    g_assert_true(waytator_stroke_hit(plate, left + 3.0, bottom - 3.0, 0.0));
+    g_assert_false(waytator_stroke_hit(bare, left + 3.0, bottom - 3.0, 0.0));
+    waytator_stroke_free(bare);
+    waytator_stroke_free(plate);
+    cairo_surface_destroy(surfaces[0]);
+    cairo_surface_destroy(surfaces[1]);
+  }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -767,6 +857,7 @@ main(int argc, char **argv)
   g_test_add_func("/stroke/unhinted-text-keeps-its-width", test_unhinted_text_keeps_its_width);
 
   g_test_add_func("/stroke/text-fills-its-box", test_text_fills_its_box);
+  g_test_add_func("/stroke/a-text-can-have-a-plate", test_a_text_can_have_a_plate);
   g_test_add_func("/stroke/blur-is-hit-inside", test_blur_is_hit_inside);
   g_test_add_func("/stroke/highlighter-is-its-nib-dragged", test_highlighter_is_its_nib_dragged);
   return g_test_run();

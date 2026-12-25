@@ -137,6 +137,34 @@ test_button_mid_stroke_asks_for_text(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//the fill picked for the shapes is no plate under a text on an image, which has none
+static void
+test_a_text_has_no_plate(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  const GdkRGBA blue = { 0.0f, 0.0f, 1.0f, 1.0f };
+
+  test_show(window);
+  gtk_toggle_button_set_active(window->rectangle_tool_button, TRUE);
+  gtk_color_dialog_button_set_rgba(window->fill_color_button, &blue);
+  gtk_toggle_button_set_active(window->text_tool_button, TRUE);
+  g_assert_false(gtk_widget_get_visible(GTK_WIDGET(window->fill_color_button)));
+  test_begin_drag(window);
+  g_assert_nonnull(window->current_stroke);
+  g_assert_cmpint(window->current_stroke->tool, ==, WAYTATOR_TOOL_TEXT);
+  g_assert_cmpfloat(window->current_stroke->fill_a, ==, 0.0);
+  test_end_without_point(window->draw_gesture);
+  gtk_popover_popdown(GTK_POPOVER(test_find_popover(window)));
+  while (test_find_popover(window) != NULL)
+    g_main_context_iteration(NULL, TRUE);
+
+  gtk_toggle_button_set_active(window->rectangle_tool_button, TRUE);
+  test_begin_drag(window);
+  g_assert_cmpfloat(window->current_stroke->fill_a, ==, 1.0);
+  test_end_without_point(window->draw_gesture);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 //a finger's end reaches the pan gestures too, whatever the tool. called off, its blur takes its undo step along
 static void
 test_finger_blur_called_off_leaves_no_step(void)
@@ -1101,6 +1129,7 @@ test_add_all(void)
   g_test_add_func("/window-tool/button-mid-stroke-finishes-brush", test_button_mid_stroke_finishes_brush);
   g_test_add_func("/window-tool/button-mid-stroke-merges-blur", test_button_mid_stroke_merges_blur);
   g_test_add_func("/window-tool/button-mid-stroke-asks-for-text", test_button_mid_stroke_asks_for_text);
+  g_test_add_func("/window-tool/a-text-has-no-plate", test_a_text_has_no_plate);
   g_test_add_func("/window-tool/finger-blur-called-off-leaves-no-step", test_finger_blur_called_off_leaves_no_step);
   g_test_add_func("/window-tool/finger-select-back-leaves-no-step", test_finger_select_back_leaves_no_step);
   g_test_add_func("/window-tool/pen-calls-off-select-drag-beside-image", test_pen_calls_off_select_drag_beside_image);

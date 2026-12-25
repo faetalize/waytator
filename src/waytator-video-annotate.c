@@ -241,12 +241,6 @@ waytator_video_annotate_is_freehand(WaytatorTool tool)
   return tool == WAYTATOR_TOOL_BRUSH || tool == WAYTATOR_TOOL_MARKER;
 }
 
-static gboolean
-waytator_video_annotate_is_filled(WaytatorTool tool)
-{
-  return tool == WAYTATOR_TOOL_RECTANGLE || tool == WAYTATOR_TOOL_CIRCLE;
-}
-
 static WaytatorVideoSpot *
 waytator_video_annotate_get_spot(WaytatorVideoAnnotate *self,
                                  WaytatorTool           tool)
@@ -971,7 +965,7 @@ waytator_video_annotate_new_stroke(WaytatorVideoAnnotate    *self,
   return waytator_stroke_new(tool,
                              self->style.size * waytator_video_annotate_get_size_scale(state),
                              &self->style.color,
-                             waytator_video_annotate_is_filled(tool) ? &self->style.fill_color : NULL,
+                             waytator_annotate_has_fill(tool, TRUE) ? &self->style.fill_color : NULL,
                              tool == WAYTATOR_TOOL_BLUR ? self->style.blur_type : 0);
 }
 
@@ -2117,26 +2111,23 @@ waytator_video_annotate_apply_style(WaytatorStroke                   *stroke,
                                     const WaytatorVideoAnnotateStyle *values,
                                     WaytatorVideoAnnotateField        fields)
 {
-  if ((fields & WAYTATOR_VIDEO_ANNOTATE_FIELD_SIZE) != 0 && stroke->tool == values->tool) {
-    const double width = values->size * size_scale;
+  const double width = stroke->width;
+  const gboolean plate = stroke->fill_a > 0.0;
+  double x = 0.0;
+  double y = 0.0;
 
-    if (waytator_video_annotate_is_words(stroke->tool) && width != stroke->width) {
-      double x;
-      double y;
+  if (waytator_video_annotate_is_words(stroke->tool))
+    waytator_video_place_get_anchor(place, stroke, &x, &y);
 
-      waytator_video_place_get_anchor(place, stroke, &x, &y);
-      stroke->width = width;
-      waytator_video_place_set_anchor(place, stroke, x, y);
-    }
-    stroke->width = width;
-  }
+  if ((fields & WAYTATOR_VIDEO_ANNOTATE_FIELD_SIZE) != 0 && stroke->tool == values->tool)
+    stroke->width = values->size * size_scale;
   if ((fields & WAYTATOR_VIDEO_ANNOTATE_FIELD_COLOR) != 0 && stroke->tool != WAYTATOR_TOOL_BLUR) {
     stroke->r = values->color.red;
     stroke->g = values->color.green;
     stroke->b = values->color.blue;
     stroke->a = values->color.alpha;
   }
-  if ((fields & WAYTATOR_VIDEO_ANNOTATE_FIELD_FILL_COLOR) != 0 && waytator_video_annotate_is_filled(stroke->tool)) {
+  if ((fields & WAYTATOR_VIDEO_ANNOTATE_FIELD_FILL_COLOR) != 0 && waytator_annotate_has_fill(stroke->tool, TRUE)) {
     stroke->fill_r = values->fill_color.red;
     stroke->fill_g = values->fill_color.green;
     stroke->fill_b = values->fill_color.blue;
@@ -2144,6 +2135,10 @@ waytator_video_annotate_apply_style(WaytatorStroke                   *stroke,
   }
   if ((fields & WAYTATOR_VIDEO_ANNOTATE_FIELD_BLUR_TYPE) != 0 && stroke->tool == WAYTATOR_TOOL_BLUR)
     stroke->blur_type = values->blur_type;
+
+  //in a mirrored segment a text is mirrored back about the middle of its box, which is another one now
+  if (waytator_video_annotate_is_words(stroke->tool) && (stroke->width != width || plate != (stroke->fill_a > 0.0)))
+    waytator_video_place_set_anchor(place, stroke, x, y);
 }
 
 gboolean

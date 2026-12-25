@@ -58,9 +58,11 @@ waytator_window_palette_sync(WaytatorWindow *self)
 
 //the drawing tools draw in one color, so what is picked stays picked whichever of them is in use. the highlighter keeps
 //its own: translucent yellow to start with, and switching between marking up and highlighting shouldn't make either
-//pick its color again. so do the key caps, which start out white like the ones on a keyboard
+//pick its color again. so do the key caps, which start out white like the ones on a keyboard, and the captions of a
+//video, which are read on a plate of their own rather than on the picture
 gboolean
-waytator_tool_shares_color(WaytatorTool tool)
+waytator_tool_shares_color(WaytatorTool tool,
+                           gboolean     on_video)
 {
   switch (tool) {
   case WAYTATOR_TOOL_BRUSH:
@@ -68,8 +70,9 @@ waytator_tool_shares_color(WaytatorTool tool)
   case WAYTATOR_TOOL_CIRCLE:
   case WAYTATOR_TOOL_LINE:
   case WAYTATOR_TOOL_ARROW:
-  case WAYTATOR_TOOL_TEXT:
     return TRUE;
+  case WAYTATOR_TOOL_TEXT:
+    return !on_video;
   default:
     return FALSE;
   }
@@ -78,7 +81,7 @@ waytator_tool_shares_color(WaytatorTool tool)
 gboolean
 waytator_tool_has_stroke_color(WaytatorTool tool)
 {
-  return waytator_tool_shares_color(tool) || tool == WAYTATOR_TOOL_MARKER || tool == WAYTATOR_TOOL_KEYS;
+  return waytator_tool_shares_color(tool, FALSE) || tool == WAYTATOR_TOOL_MARKER || tool == WAYTATOR_TOOL_KEYS;
 }
 
 //a remembered tool saved when each tool kept a color of its own: the tools sharing one take the color of the tool in
@@ -86,15 +89,18 @@ waytator_tool_has_stroke_color(WaytatorTool tool)
 void
 waytator_window_share_tool_colors(WaytatorWindow *self)
 {
-  const WaytatorTool from = waytator_tool_shares_color(self->active_tool) ? self->active_tool : WAYTATOR_TOOL_BRUSH;
+  const gboolean on_video = self->tools_lent;
+  const WaytatorTool from = waytator_tool_shares_color(self->active_tool, on_video) ? self->active_tool : WAYTATOR_TOOL_BRUSH;
   const WaytatorTool fill_from = self->active_tool == WAYTATOR_TOOL_CIRCLE ? WAYTATOR_TOOL_CIRCLE : WAYTATOR_TOOL_RECTANGLE;
   const GdkRGBA color = self->tool_colors[from];
   const GdkRGBA fill = self->tool_fill_colors[fill_from];
 
   for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
-    if (waytator_tool_shares_color(tool))
+    if (waytator_tool_shares_color(tool, on_video))
       self->tool_colors[tool] = color;
-    self->tool_fill_colors[tool] = fill;
+    //the plate under a caption is no shape's fill
+    if (!on_video || tool != WAYTATOR_TOOL_TEXT)
+      self->tool_fill_colors[tool] = fill;
   }
 }
 

@@ -695,7 +695,7 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
                               || self->active_tool == WAYTATOR_TOOL_ARROW;
 
   waytator_window_get_options(self, &options);
-  has_fill_color = options.tool == WAYTATOR_TOOL_RECTANGLE || options.tool == WAYTATOR_TOOL_CIRCLE;
+  has_fill_color = waytator_annotate_has_fill(options.tool, self->tools_lent);
   is_pan_tool = options.tool == WAYTATOR_TOOL_PAN || options.tool == WAYTATOR_TOOL_SELECT;
 
   if (is_shape_menu) {
