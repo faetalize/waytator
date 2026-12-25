@@ -1169,11 +1169,20 @@ test_escape_goes_back_one_level_at_a_time(void)
   g_assert_cmpstr(test_scope(test), ==, "");
 }
 
+//a click on one of the three lanes the rail shows
+static void
+test_click_lane(TestEditor *test,
+                guint       shown)
+{
+  GtkWidget *timeline = test_child(test, "timeline");
+
+  test_click_at(test, timeline, 48 + 30, gtk_widget_get_height(timeline) - 10 - 64 + shown * 22 + 10);
+}
+
 static void
 test_delete_leaves_the_footage(void)
 {
   g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
-  GtkWidget *timeline = test_child(test, "timeline");
   GtkWidget *view = test_child(test, "view");
   double x;
   double y;
@@ -1206,7 +1215,7 @@ test_delete_leaves_the_footage(void)
   waytator_video_editor_set_annotating(test->editor, FALSE);
   g_assert_cmpuint(test_n_selected(test), ==, 0);
   test_lay_out(test->window);
-  test_click_at(test, timeline, 48 + 30, gtk_widget_get_height(timeline) - 10 - 64 + 10);
+  test_click_lane(test, 0);
   g_assert_true(waytator_video_editor_get_annotating(test->editor));
   g_assert_cmpint(test->window->active_tool, ==, WAYTATOR_TOOL_SELECT);
   {
@@ -1218,6 +1227,107 @@ test_delete_leaves_the_footage(void)
     g_assert_cmpuint(test_n_objects(test), ==, n);
   }
   g_assert_cmpint(test_duration(test), ==, 10 * WAYTATOR_VIDEO_SECOND);
+}
+
+static guint
+test_selected(TestEditor *test)
+{
+  g_assert_cmpuint(test_n_selected(test), ==, 1);
+  return waytator_video_timeline_get_selected_objects(WAYTATOR_VIDEO_TIMELINE(test_child(test, "timeline")), NULL)[0];
+}
+
+//toward the user, or away from them when turns is below 0
+static void
+test_turn_wheel(TestEditor *test,
+                GtkWidget  *widget,
+                double      across,
+                double      down,
+                int         turns)
+{
+  test_pointer(test, TEST_WIRE_MOVE, widget, across, down);
+  for (int i = 0; i < ABS(turns); i++)
+    test_send(test,
+              (const gint32[]) { TEST_WIRE_SCROLL, 0, test_clock += 20, test->surface, test->surface,
+                                 test->x, test->y, test->x, test->y, 0, turns > 0 ? 1 : 0 }, 11);
+}
+
+//phase is 0 for down, 1 for along and 2 for up
+static void
+test_touch(TestEditor *test,
+           GtkWidget  *widget,
+           int         phase,
+           double      across,
+           double      down)
+{
+  graphene_rect_t bounds;
+  double shift_x;
+  double shift_y;
+  int x;
+  int y;
+
+  g_assert_true(gtk_widget_compute_bounds(widget, GTK_WIDGET(test->window), &bounds));
+  gtk_native_get_surface_transform(GTK_NATIVE(test->window), &shift_x, &shift_y);
+  x = (int) lround(bounds.origin.x + shift_x + across);
+  y = (int) lround(bounds.origin.y + shift_y + down);
+  test_send(test,
+            (const gint32[]) { TEST_WIRE_TOUCH, 0, test_clock += 20, phase, test->surface, 1, TRUE, x, y, x, y, 0 },
+            12);
+}
+
+//more at the same time than the rail shows: the wheel gets to the others, and so does whatever selects one
+static void
+test_many_at_once(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkWidget *timeline = test_child(test, "timeline");
+  GtkWidget *view = test_child(test, "view");
+  guint ids[6];
+  double chips_y;
+  double x;
+  double y;
+
+  test_press_key(test, GDK_KEY_r, 0);
+  for (guint i = 0; i < 6; i++) {
+    test_drag(test, 0.05 + 0.15 * i, 0.3, 0.15 + 0.15 * i, 0.5);
+    g_assert_cmpuint(test_n_objects(test), ==, i + 1);
+    ids[i] = test_object(test, i)->id;
+  }
+  test_lay_out(test->window);
+  chips_y = gtk_widget_get_height(timeline) - 10 - 32;
+
+  //the last one drawn is on the last lane, in view
+  test_click_lane(test, 2);
+  g_assert_cmpuint(test_selected(test), ==, ids[5]);
+  test_click_lane(test, 0);
+  g_assert_cmpuint(test_selected(test), ==, ids[3]);
+  test_turn_wheel(test, timeline, 100, chips_y, -2);
+  test_click_lane(test, 0);
+  g_assert_cmpuint(test_selected(test), ==, ids[1]);
+  test_turn_wheel(test, timeline, 100, chips_y, -5);
+  test_click_lane(test, 0);
+  g_assert_cmpuint(test_selected(test), ==, ids[0]);
+
+  //pressed on the video, another one and one that is selected already but was scrolled away from
+  test_get_point(test, 0.05 + 0.15 * 4, 0.4, &x, &y);
+  test_click_at(test, view, x, y);
+  g_assert_cmpuint(test_selected(test), ==, ids[4]);
+  test_click_lane(test, 1);
+  g_assert_cmpuint(test_selected(test), ==, ids[3]);
+  test_turn_wheel(test, timeline, 100, chips_y, -5);
+  test_get_point(test, 0.05 + 0.15 * 3, 0.4, &x, &y);
+  test_click_at(test, view, x, y);
+  g_assert_cmpuint(test_selected(test), ==, ids[3]);
+  test_click_lane(test, 1);
+  g_assert_cmpuint(test_selected(test), ==, ids[2]);
+
+  //and a finger takes them along, up by two lanes
+  test_turn_wheel(test, timeline, 100, chips_y, -5);
+  test_touch(test, timeline, 0, 300, chips_y + 20);
+  for (int up = 10; up <= 50; up += 10)
+    test_touch(test, timeline, 1, 300, chips_y + 20 - up);
+  test_touch(test, timeline, 2, 300, chips_y + 20 - 44);
+  test_click_lane(test, 0);
+  g_assert_cmpuint(test_selected(test), ==, ids[2]);
 }
 
 static void
@@ -1740,6 +1850,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/a-slider-lost-is-let-go", test_a_slider_lost_is_let_go);
   g_test_add_func("/video-editor/escape-one-level-at-a-time", test_escape_goes_back_one_level_at_a_time);
   g_test_add_func("/video-editor/delete-leaves-the-footage", test_delete_leaves_the_footage);
+  g_test_add_func("/video-editor/many-at-once", test_many_at_once);
   g_test_add_func("/video-editor/nudges", test_nudges);
   g_test_add_func("/video-editor/writes-a-text", test_writes_a_text);
   g_test_add_func("/video-editor/records-a-shortcut", test_records_a_shortcut);

@@ -162,6 +162,7 @@ enum {
   SIGNAL_AREA_CHANGED,
   SIGNAL_WRITING_CHANGED,
   SIGNAL_PAUSE,
+  SIGNAL_PRESSED,
   SIGNAL_SEEK,
   N_SIGNALS,
 };
@@ -1090,6 +1091,7 @@ waytator_video_annotate_begin_press(WaytatorVideoAnnotate *self,
     const gboolean selected = ids->len > 0 && waytator_video_annotate_ids_equal(ids, self->selected);
 
     waytator_video_annotate_select(self, (const guint *) ids->data, ids->len);
+    g_signal_emit(self, waytator_video_annotate_signals[SIGNAL_PRESSED], 0);
     if (!self->active || self->edit == NULL)
       return;
     //with a drawing tool it is only being put right, and the next thing is still what the tool is for
@@ -1795,6 +1797,15 @@ waytator_video_annotate_class_init(WaytatorVideoAnnotateClass *klass)
                                                                NULL,
                                                                G_TYPE_NONE,
                                                                0);
+  waytator_video_annotate_signals[SIGNAL_PRESSED] = g_signal_new("pressed",
+                                                                 G_TYPE_FROM_CLASS(klass),
+                                                                 G_SIGNAL_RUN_LAST,
+                                                                 0,
+                                                                 NULL,
+                                                                 NULL,
+                                                                 NULL,
+                                                                 G_TYPE_NONE,
+                                                                 0);
   waytator_video_annotate_signals[SIGNAL_SEEK] = g_signal_new("seek",
                                                               G_TYPE_FROM_CLASS(klass),
                                                               G_SIGNAL_RUN_LAST,

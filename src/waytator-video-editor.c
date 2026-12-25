@@ -1291,6 +1291,16 @@ waytator_video_editor_video_selection_changed(WaytatorVideoAnnotate *annotate,
   g_signal_emit(self, waytator_video_editor_signals[SIGNAL_OPTIONS_CHANGED], 0);
 }
 
+//the rail can have been scrolled away from it since it was selected
+static void
+waytator_video_editor_object_pressed(WaytatorVideoAnnotate *annotate,
+                                     gpointer               user_data)
+{
+  (void) annotate;
+
+  waytator_video_timeline_show_selected_objects(WAYTATOR_VIDEO_EDITOR(user_data)->timeline);
+}
+
 //something was pressed on the video. the keys go to it from then on, not to what was typed in before
 static void
 waytator_video_editor_annotate_pause(WaytatorVideoAnnotate *annotate,
@@ -1576,6 +1586,7 @@ waytator_video_editor_make_annotate(WaytatorVideoEditor *self)
 
   g_signal_connect(self->annotate, "selection-changed", G_CALLBACK(waytator_video_editor_video_selection_changed), self);
   g_signal_connect(self->annotate, "area-changed", G_CALLBACK(waytator_video_editor_area_changed), self);
+  g_signal_connect(self->annotate, "pressed", G_CALLBACK(waytator_video_editor_object_pressed), self);
   g_signal_connect(self->annotate, "pause", G_CALLBACK(waytator_video_editor_annotate_pause), self);
   g_signal_connect(self->annotate, "seek", G_CALLBACK(waytator_video_editor_annotate_seek), self);
   g_signal_connect(self->annotate, "writing-changed", G_CALLBACK(waytator_video_editor_area_changed), self);

@@ -34,6 +34,7 @@ typedef enum {
 //  "area-changed"        waytator_video_annotate_get_selection_area gives something else, or what is being written is
 //                        somewhere else or another size
 //  "writing-changed"     a text or keys began to be written, or no longer are, see waytator_video_annotate_get_writing
+//  "pressed"             what is selected was pressed on the video, also when it was selected already
 //  "pause"               something on the video was pressed, playback has to stop where it is
 //  "seek" (gint64 time)  the playhead is wanted there, for something to be seen
 //the last two are done by the time the handler returns, with waytator_video_annotate_set_playhead told as always
