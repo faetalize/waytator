@@ -2023,6 +2023,52 @@ waytator_video_annotate_set_selected(WaytatorVideoAnnotate *self,
   }
 }
 
+guint
+waytator_video_annotate_find_at(WaytatorVideoAnnotate *self,
+                                double                 x,
+                                double                 y)
+{
+  g_autoptr(WaytatorVideoState) state = NULL;
+  g_autoptr(GArray) showing = NULL;
+  const WaytatorVideoPlacedObject *picked;
+  WaytatorVideoPlace place;
+
+  g_return_val_if_fail(WAYTATOR_IS_VIDEO_ANNOTATE(self), 0);
+
+  if (self->edit == NULL
+      || !waytator_video_view_get_place(self->view, &place)
+      || !waytator_video_annotate_is_inside(&place, x, y))
+    return 0;
+
+  state = waytator_video_annotate_get_state(self);
+  showing = waytator_video_annotate_get_showing(self, state);
+  waytator_video_place_point_to_source(&place, &x, &y);
+  picked = waytator_video_annotate_pick(showing,
+                                        WAYTATOR_TOOL_SELECT,
+                                        x,
+                                        y,
+                                        waytator_annotate_get_metrics(waytator_video_place_get_scale(&place),
+                                                                      FALSE).reach);
+  return picked != NULL ? picked->id : 0;
+}
+
+void
+waytator_video_annotate_choose(WaytatorVideoAnnotate *self,
+                               guint                  id)
+{
+  g_autoptr(WaytatorVideoState) state = NULL;
+  g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(guint));
+
+  g_return_if_fail(WAYTATOR_IS_VIDEO_ANNOTATE(self));
+
+  if (self->edit == NULL)
+    return;
+
+  state = waytator_video_annotate_get_state(self);
+  waytator_video_annotate_add_chip(state, id, ids);
+  waytator_video_annotate_set_selected(self, (const guint *) ids->data, ids->len);
+}
+
 gboolean
 waytator_video_annotate_get_selected_style(WaytatorVideoAnnotate      *self,
                                            WaytatorVideoAnnotateStyle *style)

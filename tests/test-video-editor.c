@@ -657,6 +657,90 @@ test_draws_and_undoes(void)
   g_assert_cmpuint(test_n_selected(test), ==, 0);
 }
 
+//with the tools for the footage in the strip a click on something drawn is for that too
+static void
+test_a_click_takes_up_an_object(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorVideoEdit *edit = waytator_video_editor_get_edit(test->editor);
+  GtkWidget *view = test_child(test, "view");
+  guint text;
+  double x;
+  double y;
+
+  test_press_key(test, GDK_KEY_r, 0);
+  test_drag(test, 0.2, 0.3, 0.4, 0.5);
+  test_press_key(test, GDK_KEY_t, 0);
+  test_get_point(test, 0.5, 0.9, &x, &y);
+  test_click_at(test, view, x, y);
+  test_wait(test_find_entry(test) != NULL);
+  gtk_editable_set_text(GTK_EDITABLE(test_find_entry(test)), "One");
+  g_signal_emit_by_name(test_find_entry(test), "activate");
+  test_wait(test_find_entry(test) == NULL);
+  text = test_object(test, 1)->id;
+  waytator_video_editor_set_annotating(test->editor, FALSE);
+
+  //beside everything, and where something only shows later, nothing happens
+  test_get_point(test, 0.8, 0.2, &x, &y);
+  test_click_at(test, view, x, y);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  test_press_key(test, GDK_KEY_End, 0);
+  test_get_point(test, 0.3, 0.3, &x, &y);
+  test_click_at(test, view, x, y);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  test_press_key(test, GDK_KEY_Home, 0);
+  //nor for a drag that ends on it
+  test_drag(test, 0.6, 0.2, 0.3, 0.3);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+
+  test_get_point(test, 0.3, 0.3, &x, &y);
+  test_pointer(test, TEST_WIRE_MOVE, view, x, y);
+  g_assert_cmpstr(gdk_cursor_get_name(gtk_widget_get_cursor(view)), ==, "pointer");
+  test_press_key(test, GDK_KEY_space, 0);
+  test_click_at(test, view, x, y);
+  g_assert_true(waytator_video_editor_get_annotating(test->editor));
+  g_assert_cmpstr(gtk_button_get_icon_name(GTK_BUTTON(test_child(test, "play_button"))), ==,
+                  "media-playback-start-symbolic");
+  g_assert_cmpint(test->window->active_tool, ==, WAYTATOR_TOOL_SELECT);
+  g_assert_cmpuint(test_n_selected(test), ==, 1);
+  g_assert_cmpstr(test_scope(test), ==, "Rectangle, 3.00 s, 0:00.00 to 0:03.00");
+
+  //the second half of a double click counts for what the first was on, though the picture is another size by then
+  test_press_key(test, GDK_KEY_Home, 0);
+  waytator_video_editor_set_annotating(test->editor, FALSE);
+  test_lay_out(test->window);
+  test_get_point(test, 0.52, 0.89, &x, &y);
+  for (int i = 0; i < 2; i++) {
+    test_pointer(test, TEST_WIRE_MOVE, view, x, y);
+    test_pointer(test, TEST_WIRE_PRESS, view, x, y);
+    if (i == 0)
+      test_pointer(test, TEST_WIRE_RELEASE, view, x, y);
+    else
+      test_wire_send((const gint32[]) { TEST_WIRE_RELEASE, 0, test_clock += 20, test->surface, test->surface,
+                                        test->x, test->y, test->x, test->y, GDK_BUTTON1_MASK, 1 }, 11);
+    if (i == 0)
+      g_assert_cmpuint(waytator_video_timeline_get_selected_objects(WAYTATOR_VIDEO_TIMELINE(test_child(test, "timeline")),
+                                                                    NULL)[0], ==, text);
+  }
+  test->state = 0;
+  test_wait(test_find_entry(test) != NULL);
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(test_find_entry(test))), ==, "One");
+  gtk_popover_popdown(GTK_POPOVER(gtk_widget_get_ancestor(test_find_entry(test), GTK_TYPE_POPOVER)));
+
+  //cropping has the picture to itself, and what is being saved can't be changed
+  test_press_key(test, GDK_KEY_c, 0);
+  test_lay_out(test->window);
+  test_click_at(test, view, gtk_widget_get_width(view) * 0.5, gtk_widget_get_height(view) * 0.5);
+  g_assert_true(waytator_video_view_get_cropping(WAYTATOR_VIDEO_VIEW(view)));
+  test_press_key(test, GDK_KEY_Escape, 0);
+  waytator_video_edit_set_locked(edit, TRUE);
+  test_lay_out(test->window);
+  test_get_point(test, 0.3, 0.3, &x, &y);
+  test_click_at(test, view, x, y);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  waytator_video_edit_set_locked(edit, FALSE);
+}
+
 //in the middle of a drag or a stroke undo is about that, and not about the step before it
 static void
 test_undo_calls_off_a_drag(void)
@@ -1584,6 +1668,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/selects-all", test_selects_all);
   g_test_add_func("/video-editor/strip-fits", test_strip_fits);
   g_test_add_func("/video-editor/draws-and-undoes", test_draws_and_undoes);
+  g_test_add_func("/video-editor/a-click-takes-up-an-object", test_a_click_takes_up_an_object);
   g_test_add_func("/video-editor/undo-calls-off-a-drag", test_undo_calls_off_a_drag);
   g_test_add_func("/video-editor/duplicates", test_duplicates);
   g_test_add_func("/video-editor/options-follow-the-selection", test_options_follow_the_selection);

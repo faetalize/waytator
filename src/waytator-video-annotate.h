@@ -84,6 +84,14 @@ const guint *waytator_video_annotate_get_selected(WaytatorVideoAnnotate *self,
 void waytator_video_annotate_set_selected(WaytatorVideoAnnotate *self,
                                           const guint           *ids,
                                           guint                  n_ids);
+//the topmost object showing at a point of the view, as a press with Select would pick it, or 0. also while this isn't
+//active, for a click that is to make it so
+guint waytator_video_annotate_find_at(WaytatorVideoAnnotate *self,
+                                      double                 x,
+                                      double                 y);
+//selects it with everything that shares its chip, as that press would
+void waytator_video_annotate_choose(WaytatorVideoAnnotate *self,
+                                    guint                  id);
 //how the selection looks, for the options to show. of several it is the topmost one. FALSE when nothing is selected
 gboolean waytator_video_annotate_get_selected_style(WaytatorVideoAnnotate      *self,
                                                     WaytatorVideoAnnotateStyle *style);

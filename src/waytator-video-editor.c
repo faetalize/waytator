@@ -394,6 +394,18 @@ struct _WaytatorVideoEditor {
   gboolean options_button;
   gboolean options_step;
   guint restyle_id;
+  //the pointer is a hand, over something a click would take up
+  gboolean over_object;
+  //what is under a click on the way to doing that, 0 for nothing
+  guint pressed_object;
+  //what the last click did that to, when and where on the window. the picture moves up for the options after it, so a
+  //second one there is for this and not for what the pointer is on by then
+  guint clicked_object;
+  guint32 clicked_time;
+  double clicked_x;
+  double clicked_y;
+  //that second click is on its way
+  gboolean clicked_again;
   //set while the rail is told what is selected on the video, so it isn't taken for a choice made on the rail
   gboolean telling_rail;
 
@@ -1087,6 +1099,7 @@ waytator_video_editor_set_cropping(WaytatorVideoEditor *self,
   if (cropping)
     waytator_video_editor_set_annotating(self, FALSE);
   self->cropping = cropping;
+  self->over_object = FALSE;
   waytator_video_view_set_cropping(self->view, cropping);
   gtk_widget_set_visible(self->crop_status, cropping);
   gtk_toggle_button_set_active(self->transform_button, cropping);
@@ -1346,6 +1359,23 @@ waytator_video_editor_is_step(GtkWidget *button)
   return button != NULL && gtk_widget_get_ancestor(button, GTK_TYPE_SPIN_BUTTON) != NULL;
 }
 
+//the second half of a double click on something that was taken up by the first
+static gboolean
+waytator_video_editor_is_second_click(WaytatorVideoEditor *self,
+                                      GdkEvent            *event)
+{
+  int double_click_time = 400;
+  double x;
+  double y;
+
+  if (self->clicked_object == 0 || !gdk_event_get_position(event, &x, &y))
+    return FALSE;
+
+  g_object_get(gtk_widget_get_settings(GTK_WIDGET(self)), "gtk-double-click-time", &double_click_time, NULL);
+  return gdk_event_get_time(event) - self->clicked_time <= (guint32) double_click_time
+      && hypot(x - self->clicked_x, y - self->clicked_y) < WAYTATOR_ANNOTATE_DRAG_THRESHOLD;
+}
+
 //a press anywhere in the editor begins something else, so it is a step of its own to undo, save for the next one on + or
 //-. ahead of everything it could be on
 static gboolean
@@ -1362,8 +1392,19 @@ waytator_video_editor_pressed(GtkEventControllerLegacy *controller,
       && self->adjusting == self->options_slot
       && !waytator_video_editor_is_step(waytator_video_editor_get_option_button(self, event)))
     waytator_video_editor_stop_adjusting(self);
-  if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN)
+  if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN) {
     waytator_video_annotate_settle(self->annotate);
+    self->clicked_again = waytator_video_editor_is_second_click(self, event);
+    if (self->clicked_again)
+      return TRUE;
+    self->clicked_object = 0;
+  } else if (self->clicked_again && (type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END)) {
+    self->clicked_again = FALSE;
+    //nothing for what has no words
+    waytator_video_annotate_write_object(self->annotate, self->clicked_object);
+    self->clicked_object = 0;
+    return TRUE;
+  }
   return FALSE;
 }
 
@@ -1517,6 +1558,7 @@ waytator_video_editor_set_annotating(WaytatorVideoEditor *self,
   }
 
   self->annotating = annotating;
+  self->over_object = FALSE;
   //options that are gone never hear of what is let go on them
   self->options_held = FALSE;
   waytator_video_view_set_annotating(self->view, annotating, WAYTATOR_VIDEO_OPTIONS_ROOM);
@@ -1674,6 +1716,86 @@ waytator_video_editor_restyle(WaytatorVideoEditor              *self,
   waytator_video_annotate_restyle(self->annotate, values, fields);
   if (!self->options_held)
     waytator_video_editor_after_restyle(self, WAYTATOR_VIDEO_RESTYLE_PAUSE, waytator_video_editor_restyle_done);
+}
+
+//with the tools for the footage in the strip, what is drawn at a point of the view, 0 for nothing. the view has the
+//pointer to itself while cropping
+static guint
+waytator_video_editor_find_object(WaytatorVideoEditor *self,
+                                  double               x,
+                                  double               y)
+{
+  g_autoptr(WaytatorVideoState) state = NULL;
+
+  if (self->annotating || self->cropping || !waytator_video_editor_can_annotate(self))
+    return 0;
+
+  state = waytator_video_editor_state(self);
+  if (waytator_video_state_get_objects(state)->len == 0)
+    return 0;
+  if (self->annotate == NULL)
+    waytator_video_editor_make_annotate(self);
+  return waytator_video_annotate_find_at(self->annotate, x, y);
+}
+
+static void
+waytator_video_editor_view_motion(GtkEventControllerMotion *controller,
+                                  double                    x,
+                                  double                    y,
+                                  gpointer                  user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+  const gboolean over_object = waytator_video_editor_find_object(self, x, y) != 0;
+
+  (void) controller;
+
+  if (self->annotating || self->cropping || over_object == self->over_object)
+    return;
+  self->over_object = over_object;
+  gtk_widget_set_cursor_from_name(GTK_WIDGET(self->view), over_object ? "pointer" : NULL);
+}
+
+static void
+waytator_video_editor_view_pressed(GtkGestureClick *gesture,
+                                   int              n_press,
+                                   double           x,
+                                   double           y,
+                                   gpointer         user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+
+  (void) gesture;
+  (void) n_press;
+
+  self->pressed_object = waytator_video_editor_find_object(self, x, y);
+}
+
+//something drawn is worked on where it is clicked: the tools for it come in and it is selected. what lies beside it is
+//the footage, which a click has never done anything to
+static void
+waytator_video_editor_view_released(GtkGestureClick *gesture,
+                                    int              n_press,
+                                    double           x,
+                                    double           y,
+                                    gpointer         user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+  GdkEvent *event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(gesture));
+  const guint id = waytator_video_editor_find_object(self, x, y);
+
+  (void) n_press;
+
+  if (id == 0 || id != self->pressed_object)
+    return;
+
+  waytator_video_player_pause(self->player);
+  waytator_video_editor_set_annotating(self, TRUE);
+  g_signal_emit(self, waytator_video_editor_signals[SIGNAL_PICK_TOOL], 0, WAYTATOR_TOOL_SELECT);
+  waytator_video_annotate_choose(self->annotate, id);
+  if (event != NULL && gdk_event_get_position(event, &self->clicked_x, &self->clicked_y)) {
+    self->clicked_object = id;
+    self->clicked_time = gdk_event_get_time(event);
+  }
 }
 
 //what was picked on the rail: the tools to change it with come into the strip, and Select with them, so its options show
@@ -3234,9 +3356,19 @@ waytator_video_editor_class_init(WaytatorVideoEditorClass *klass)
 static void
 waytator_video_editor_init(WaytatorVideoEditor *self)
 {
+  GtkGesture *click = gtk_gesture_click_new();
+  GtkEventController *motion = gtk_event_controller_motion_new();
+
   self->spool_fd = -1;
   self->copy_hold = -1;
   gtk_widget_init_template(GTK_WIDGET(self));
+
+  gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_PRIMARY);
+  g_signal_connect(click, "pressed", G_CALLBACK(waytator_video_editor_view_pressed), self);
+  g_signal_connect(click, "released", G_CALLBACK(waytator_video_editor_view_released), self);
+  gtk_widget_add_controller(GTK_WIDGET(self->view), GTK_EVENT_CONTROLLER(click));
+  g_signal_connect(motion, "motion", G_CALLBACK(waytator_video_editor_view_motion), self);
+  gtk_widget_add_controller(GTK_WIDGET(self->view), motion);
 
   {
     static const struct {
