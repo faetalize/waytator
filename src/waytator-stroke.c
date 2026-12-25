@@ -182,6 +182,23 @@ waytator_stroke_set_last_point(WaytatorStroke *stroke,
   g_array_index(stroke->points, WaytatorPoint, stroke->points->len - 1) = point;
 }
 
+//cairo rounds how far apart letters are to whole pixels of whatever it draws on, and that a text comes out wider on one
+//zoom than on another. without the rounding its ink is always where waytator_text_extents says
+static void
+waytator_text_set_font(cairo_t              *cr,
+                       const WaytatorStroke *stroke)
+{
+  cairo_font_options_t *options = cairo_font_options_create();
+
+  cairo_get_font_options(cr, options);
+  cairo_font_options_set_hint_metrics(options, CAIRO_HINT_METRICS_OFF);
+  cairo_set_font_options(cr, options);
+  cairo_font_options_destroy(options);
+
+  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+  cairo_set_font_size(cr, stroke->width);
+}
+
 //the ink of a text from where it starts, FALSE when it has none
 static gboolean
 waytator_text_extents(const WaytatorStroke *stroke,
@@ -196,8 +213,8 @@ waytator_text_extents(const WaytatorStroke *stroke,
   surface = cairo_image_surface_create(CAIRO_FORMAT_A8, 1, 1);
   cr = cairo_create(surface);
 
-  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-  cairo_set_font_size(cr, stroke->width);
+  waytator_stroke_unhint_text(cr);
+  waytator_text_set_font(cr, stroke);
   cairo_text_extents(cr, stroke->text, extents);
 
   cairo_destroy(cr);
@@ -556,8 +573,7 @@ waytator_stroke_render_unturned(cairo_t              *cr,
       const WaytatorPoint *point = &g_array_index(stroke->points, WaytatorPoint, 0);
 
       cairo_save(cr);
-      cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-      cairo_set_font_size(cr, stroke->width);
+      waytator_text_set_font(cr, stroke);
       cairo_move_to(cr, point->x, point->y);
       cairo_show_text(cr, stroke->text);
       cairo_restore(cr);
@@ -1020,7 +1036,8 @@ waytator_segment_intersects_rect(double x0,
   return TRUE;
 }
 
-//a text and key caps are taken hold of anywhere in their box, the gaps in them are too small to miss on purpose
+//a text and key caps are taken hold of anywhere in their box, the gaps in them are too small to miss on purpose, and a
+//blur is all there is between its corners
 static gboolean
 waytator_box_intersects_segment(const WaytatorStroke *stroke,
                                 double                x0,
@@ -1061,7 +1078,7 @@ waytator_stroke_intersects_segment(const WaytatorStroke *stroke,
   waytator_stroke_from_image(stroke, &x0, &y0);
   waytator_stroke_from_image(stroke, &x1, &y1);
 
-  if (stroke->tool == WAYTATOR_TOOL_TEXT || stroke->tool == WAYTATOR_TOOL_KEYS)
+  if (stroke->tool == WAYTATOR_TOOL_TEXT || stroke->tool == WAYTATOR_TOOL_KEYS || stroke->tool == WAYTATOR_TOOL_BLUR)
     return waytator_box_intersects_segment(stroke, x0, y0, x1, y1, radius);
 
   if (waytator_tool_is_shape(stroke->tool) && stroke->points->len >= 2) {
@@ -1090,7 +1107,6 @@ waytator_stroke_intersects_segment(const WaytatorStroke *stroke,
     }
       G_GNUC_FALLTHROUGH;
     case WAYTATOR_TOOL_LINE:
-    case WAYTATOR_TOOL_BLUR:
       return waytator_segment_distance(x0, y0, x1, y1, start->x, start->y, end->x, end->y) <= reach;
     case WAYTATOR_TOOL_RECTANGLE:
       return waytator_segment_distance(x0, y0, x1, y1, left, top, right, top) <= reach

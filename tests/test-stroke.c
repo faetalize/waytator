@@ -627,6 +627,71 @@ test_unhinted_text_keeps_its_width(void)
   g_assert_cmpfloat_with_epsilon(waytator_test_text_width(2.0, TRUE), width, width * 0.005);
 }
 
+//what the box of a text says is where its ink is, on screen at any zoom and in a file, or the handles don't sit on it
+static void
+test_text_fills_its_box(void)
+{
+  const double scales[] = { 0.4, 0.75, 1.0, 2.5 };
+  WaytatorStroke *stroke = waytator_test_stroke_new(1.0);
+  double left;
+  double top;
+  double right;
+  double bottom;
+
+  stroke->tool = WAYTATOR_TOOL_TEXT;
+  stroke->text = g_strdup("Fill in the title, then click");
+  waytator_stroke_add_point(stroke, 30.0, 60.0);
+  if (!waytator_stroke_get_bounds(stroke, &left, &top, &right, &bottom) || right - left < 1.0) {
+    g_test_skip("no font to measure text with");
+    waytator_stroke_free(stroke);
+    return;
+  }
+
+  for (guint i = 0; i < G_N_ELEMENTS(scales); i++) {
+    cairo_surface_t *surface = cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, NULL);
+    cairo_t *cr = cairo_create(surface);
+    double x;
+    double y;
+    double width;
+    double height;
+
+    cairo_scale(cr, scales[i], scales[i]);
+    waytator_stroke_render(cr, stroke, NULL);
+    cairo_destroy(cr);
+    cairo_recording_surface_ink_extents(surface, &x, &y, &width, &height);
+    cairo_surface_destroy(surface);
+
+    g_test_message("at %g: %f to %f, the box is %f to %f",
+                   scales[i], x / scales[i], (x + width) / scales[i], left, right);
+    //ink is counted in whole pixels
+    g_assert_cmpfloat_with_epsilon(x, left * scales[i], 1.5);
+    g_assert_cmpfloat_with_epsilon(x + width, right * scales[i], 1.5);
+    g_assert_cmpfloat_with_epsilon(y, top * scales[i], 1.5);
+    g_assert_cmpfloat_with_epsilon(y + height, bottom * scales[i], 1.5);
+  }
+
+  waytator_stroke_free(stroke);
+}
+
+//a blur hides everything between its corners, so a press anywhere in it is on it
+static void
+test_blur_is_hit_inside(void)
+{
+  const GdkRGBA clear = {0.0, 0.0, 0.0, 0.0};
+  WaytatorStroke *blur = waytator_stroke_new(WAYTATOR_TOOL_BLUR, 60.0, &clear, &clear, 0);
+
+  waytator_stroke_add_point(blur, 180.0, 80.0);
+  waytator_stroke_add_point(blur, 20.0, 20.0);
+  g_assert_true(waytator_stroke_hit(blur, 100.0, 50.0, 2.0));
+  g_assert_true(waytator_stroke_hit(blur, 25.0, 75.0, 2.0));
+  g_assert_true(waytator_stroke_hit(blur, 181.0, 50.0, 2.0));
+  //its width is how strong it is and adds nothing around it
+  g_assert_false(waytator_stroke_hit(blur, 190.0, 50.0, 2.0));
+  g_assert_false(waytator_stroke_hit(blur, 100.0, 90.0, 2.0));
+
+  waytator_stroke_free(blur);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -651,5 +716,7 @@ main(int argc, char **argv)
   g_test_add_func("/stroke/parts-make-the-whole", test_parts_make_the_whole);
   g_test_add_func("/stroke/unhinted-text-keeps-its-width", test_unhinted_text_keeps_its_width);
 
+  g_test_add_func("/stroke/text-fills-its-box", test_text_fills_its_box);
+  g_test_add_func("/stroke/blur-is-hit-inside", test_blur_is_hit_inside);
   return g_test_run();
 }
