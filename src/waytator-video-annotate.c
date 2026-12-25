@@ -20,9 +20,6 @@
 //how long after a nudge the next one still undoes together with it, in milliseconds. longer than it takes a held key to
 //begin repeating
 #define WAYTATOR_VIDEO_ANNOTATE_NUDGE_PAUSE 1000
-//how far down the picture the middle of a text or keys goes that nothing says a place for, and what stays free below
-#define WAYTATOR_VIDEO_ANNOTATE_LOW 0.86
-#define WAYTATOR_VIDEO_ANNOTATE_LOW_MARGIN 0.04
 //the cursor of a pen, on screen: a finer one still has a ring to find it by, and a bigger one is shown no bigger
 #define WAYTATOR_VIDEO_ANNOTATE_MIN_RING 8.0
 #define WAYTATOR_VIDEO_ANNOTATE_MAX_RING 256.0
@@ -2428,16 +2425,16 @@ waytator_video_annotate_lay_out_writing(WaytatorVideoAnnotate    *self,
   }
 
   x = place->x + place->width / 2.0;
-  y = place->y + place->height * WAYTATOR_VIDEO_ANNOTATE_LOW;
+  y = place->y + place->height * WAYTATOR_ANNOTATE_VIDEO_LOW;
   waytator_video_place_set_anchor(place, self->writing, x, y);
   waytator_video_annotate_get_words_area(self->writing, place, &area);
   //big ones move up, so they stay in the picture
   y = MIN(y,
-          place->y + place->height * (1.0 - WAYTATOR_VIDEO_ANNOTATE_LOW_MARGIN) - (area.bottom - area.top) / 2.0);
+          place->y + place->height * (1.0 - WAYTATOR_ANNOTATE_VIDEO_LOW_MARGIN) - (area.bottom - area.top) / 2.0);
   waytator_video_place_set_anchor(place,
                                   self->writing,
                                   2.0 * x - (area.left + area.right) / 2.0,
-                                  y + place->y + place->height * WAYTATOR_VIDEO_ANNOTATE_LOW
+                                  y + place->y + place->height * WAYTATOR_ANNOTATE_VIDEO_LOW
                                     - (area.top + area.bottom) / 2.0);
 }
 
@@ -2541,7 +2538,7 @@ waytator_video_annotate_write_new(WaytatorVideoAnnotate *self)
   spot = waytator_video_annotate_get_spot(self, self->style.tool);
   //low in the middle until there is one, which is where waytator_video_annotate_lay_out_writing centers it
   x = place.x + place.width * (spot->known ? spot->across : 0.5);
-  y = place.y + place.height * (spot->known ? spot->down : WAYTATOR_VIDEO_ANNOTATE_LOW);
+  y = place.y + place.height * (spot->known ? spot->down : WAYTATOR_ANNOTATE_VIDEO_LOW);
   waytator_video_place_point_to_source(&place, &x, &y);
 
   //another one at the same place and moment would only hide it. one from a little earlier is let be, though it still shows:
