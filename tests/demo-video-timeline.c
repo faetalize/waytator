@@ -59,7 +59,7 @@ static const GOptionEntry demo_options[] = {
   { "zoom", 0, 0, G_OPTION_ARG_STRING, &option_zoom, "fit, out, seconds or frames", "ZOOM" },
   { "scenario", 0, 0, G_OPTION_ARG_STRING, &option_scenario, "select, range, move, trim, grow, hover, hover-end, hover-start, "
     "or with objects chip, chip-narrow, chip-word, chip-several, chip-move, chip-end, chip-hover or chip-hover-end", "NAME" },
-  { "objects", 0, 0, G_OPTION_ARG_INT, &option_objects, "Put objects on the video, up to seven at the same time", "N" },
+  { "objects", 0, 0, G_OPTION_ARG_INT, &option_objects, "Put objects on the video, up to nine at the same time", "N" },
   { "annotating", 0, 0, G_OPTION_ARG_NONE, &option_annotating, "As while drawing on the video", NULL },
   { "pill", 0, 0, G_OPTION_ARG_NONE, &option_pill, "Put the timeline on a dark floating pill", NULL },
   { "check", 0, 0, G_OPTION_ARG_NONE, &option_check, "Drive the handlers on a display of its own, check the results and quit", NULL },
@@ -295,6 +295,8 @@ demo_add_objects(WaytatorVideoEdit *edit,
     { WAYTATOR_TOOL_LINE, 30, 36, 0x3584e4ff, NULL },
     { WAYTATOR_TOOL_RECTANGLE, 32, 44, 0x9141acff, NULL },
     { WAYTATOR_TOOL_TEXT, 31, 34, 0xf6d32dff, "Here" },
+    { WAYTATOR_TOOL_ARROW, 31, 34, 0xe01b24ff, NULL },
+    { WAYTATOR_TOOL_KEYS, 36, 40, 0xffffffff, "Ctrl+S" },
   };
 
   if (overlapping <= 0)
@@ -952,6 +954,24 @@ demo_is_accent(Demo         *demo,
       && fabs((pixel & 0xff) / 255.0 - accent.blue) < 0.1;
 }
 
+//whether the white icon of a red chip is there, clear of the chip's edges
+static gboolean
+demo_shows_icon(Demo  *demo,
+                guint  id)
+{
+  const graphene_rect_t chip = demo_chip(demo, id);
+  g_autofree guchar *pixels = NULL;
+  guint n_white = 0;
+  int stride;
+
+  pixels = demo_picture(demo, &stride);
+  for (int y = (int) chip.origin.y + 1; y < chip.origin.y + chip.size.height - 1; y++) {
+    for (int x = (int) ceil(chip.origin.x); x < chip.origin.x + MIN(chip.size.width, 20); x++)
+      n_white += demo_redness(pixels, stride, x, y) < 0.35 && (pixels[y * stride + x * 4 + 1] > 150);
+  }
+  return n_white >= 4;
+}
+
 //whether a press somewhere on the rail gets to each chip, whatever is selected
 static gboolean
 demo_reaches_all(Demo *demo)
@@ -1032,6 +1052,26 @@ demo_check_shared_lane(Demo *demo)
                 held ? "a chip that is dragged is over the others" : "and under them again when it is put back");
     pieces = waytator_video_timeline_lane_pieces(timeline, WAYTATOR_VIDEO_MAX_LANES - 1);
     demo_expect(demo, pieces->len == (held ? 1 : 2), held ? "without the others making way for it" : "each where it shows");
+  }
+  while (waytator_video_state_get_objects(timeline->state)->len > 0)
+    waytator_video_edit_undo(edit);
+
+  //what a chip has room for, with one to four and then five lanes
+  for (guint i = 0; i < 5; i++) {
+    const guint wide = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 20, 40, 0xe00000ff, NULL);
+
+    demo_rail_height(demo);
+    demo_expect(demo, timeline->lanes->n_lanes == i + 1 && demo_shows_icon(demo, wide), "a chip has its icon on each of up to five lanes");
+    if (i == 0) {
+      const double pixel = timeline->scale / WAYTATOR_VIDEO_SECOND;
+      const guint icon = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 50, 50 + 17 * pixel, 0xe00000ff, NULL);
+      const guint least = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 60, 60 + 15.5 * pixel, 0xe00000ff, NULL);
+      const guint bare = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 70, 70 + 11 * pixel, 0xe00000ff, NULL);
+
+      demo_expect(demo, demo_chip(demo, icon).size.width < 16 && demo_shows_icon(demo, icon) && demo_shows_icon(demo, least),
+                  "one too narrow for more has it on all of its color");
+      demo_expect(demo, !demo_shows_icon(demo, bare), "and only the color where it wouldn't fit");
+    }
   }
   while (waytator_video_state_get_objects(timeline->state)->len > 0)
     waytator_video_edit_undo(edit);

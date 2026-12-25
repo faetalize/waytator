@@ -1721,12 +1721,13 @@ waytator_video_timeline_cut_chip(graphene_rect_t *bounds,
   return TRUE;
 }
 
-//how wide and high the badge of a chip is, and how far it is from the edges
+//how wide and high the badge of a chip is, and how far it is from the edges. on the thinnest lanes it goes up to them, so
+//there is height for an icon
 static double
 waytator_video_timeline_badge_size(const graphene_rect_t *bounds,
                                    double                *inset)
 {
-  *inset = bounds->size.height >= 12 && bounds->size.height < 16 ? 1 : 2;
+  *inset = bounds->size.height >= 16 ? 2 : bounds->size.height >= 13 ? 1 : 0;
   return bounds->size.height - 2 * *inset;
 }
 
@@ -1771,6 +1772,32 @@ waytator_video_timeline_draw_chip_ring(GtkSnapshot                   *snapshot,
                              &ring,
                              (float[4]) { 1, 1, 1, 1 },
                              (GdkRGBA[4]) { base, base, base, base });
+}
+
+//the tool of a chip in the middle of what is in its color, if that has room for it
+static void
+waytator_video_timeline_draw_mark(WaytatorVideoTimeline *self,
+                                  GtkSnapshot           *snapshot,
+                                  WaytatorTool           tool,
+                                  const graphene_rect_t *area,
+                                  const GdkRGBA         *color)
+{
+  const double room = MIN(area->size.width, area->size.height);
+  const int size = room >= 14 ? 12 : room >= 10 ? 10 : 8;
+  const GdkRGBA mark = waytator_video_timeline_brightness(color) > 0.6f
+                     ? (GdkRGBA) { 0, 0, 0, 0.8f }
+                     : (GdkRGBA) { 1, 1, 1, 0.95f };
+
+  if (room < size)
+    return;
+
+  waytator_video_timeline_draw_icon(self,
+                                    snapshot,
+                                    waytator_annotate_get_icon_name(tool),
+                                    area->origin.x + (area->size.width - size) / 2,
+                                    area->origin.y + (area->size.height - size) / 2,
+                                    size,
+                                    &mark);
 }
 
 //a chip where bounds says, with its icon and its words on the piece of it that shows
@@ -1841,6 +1868,11 @@ waytator_video_timeline_draw_chip(WaytatorVideoTimeline         *self,
                                &outline,
                                (float[4]) { 1, 1, 1, 1 },
                                (GdkRGBA[4]) { border, border, border, border });
+  if (narrow) {
+    graphene_rect_inset_r(&bounds, 1, 0, &badge);
+    waytator_video_timeline_draw_mark(self, snapshot, stroke->tool, &badge, &color);
+    return;
+  }
   //one that runs off the left shows its badge for as long as there is room for it
   if (room < size)
     return;
@@ -1857,24 +1889,11 @@ waytator_video_timeline_draw_chip(WaytatorVideoTimeline         *self,
                                (float[4]) { 1, 1, 1, 1 },
                                (GdkRGBA[4]) { rim, rim, rim, rim });
   }
-  if (size >= 10) {
-    const int icon = size >= 14 ? 12 : 10;
-    const GdkRGBA mark = waytator_video_timeline_brightness(&color) > 0.6f
-                       ? (GdkRGBA) { 0, 0, 0, 0.8f }
-                       : (GdkRGBA) { 1, 1, 1, 0.95f };
-
-    waytator_video_timeline_draw_icon(self,
-                                      snapshot,
-                                      waytator_annotate_get_icon_name(stroke->tool),
-                                      x + (size - icon) / 2,
-                                      badge.origin.y + (size - icon) / 2,
-                                      icon,
-                                      &mark);
-  }
+  waytator_video_timeline_draw_mark(self, snapshot, stroke->tool, &badge, &color);
 
   x += size + 4;
   room -= size + 4 + 4;
-  if (room >= 14 && size >= 10) {
+  if (room >= 14 && bounds.size.height >= 14) {
     const GdkRGBA text = waytator_video_timeline_alpha(&palette->foreground, 0.92f);
     PangoRectangle extents;
 
