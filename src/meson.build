@@ -173,6 +173,8 @@ waytator_sources = files(
   'waytator-video-view.c',
   'waytator-video-view.h',
   'waytator-video-waveform.c',
+  'waytator-video-writer.c',
+  'waytator-video-writer.h',
   'waytator-window.c',
   'waytator-window.h',
   'waytator-window-private.h',
