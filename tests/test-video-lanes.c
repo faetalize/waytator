@@ -2,8 +2,10 @@
 
 #define MS(ms) ((gint64) (ms) * 1000)
 
+//adds an object on a row, as the edit has it there
 static void
 add(GArray       *objects,
+    guint         row,
     guint         id,
     WaytatorTool  tool,
     gint64        start,
@@ -16,6 +18,7 @@ add(GArray       *objects,
   stroke->points = g_array_new(FALSE, FALSE, sizeof(WaytatorPoint));
   object = waytator_video_object_new(stroke);
   waytator_video_objects_add(objects, id, start, end, object);
+  g_array_index(objects, WaytatorVideoPlacedObject, objects->len - 1).row = row;
 }
 
 //moves an object without touching the others, like a drag on the rail
@@ -86,74 +89,31 @@ test_nothing(void)
   g_assert_null(waytator_video_lanes_find(lanes, 1));
 }
 
-//side by side on one lane, also when one starts just as another ends
+//a lane is a row of the edit, whatever would fit where
 static void
-test_first_fit(void)
+test_lanes_are_rows(void)
 {
   g_autoptr(GArray) objects = waytator_video_objects_new();
   g_autoptr(WaytatorVideoLanes) lanes = NULL;
 
-  add(objects, 1, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
-  add(objects, 2, WAYTATOR_TOOL_TEXT, MS(50), MS(150));
-  add(objects, 3, WAYTATOR_TOOL_LINE, MS(100), MS(200));
-  add(objects, 4, WAYTATOR_TOOL_TEXT, MS(150), MS(180));
-  add(objects, 5, WAYTATOR_TOOL_BLUR, MS(300), MS(400));
+  add(objects, 3, 1, WAYTATOR_TOOL_BLUR, MS(300), MS(400));
+  add(objects, 2, 5, WAYTATOR_TOOL_TEXT, MS(0), MS(10));
+  add(objects, 1, 3, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
+  add(objects, 1, 2, WAYTATOR_TOOL_LINE, MS(100), MS(200));
+  add(objects, 0, 4, WAYTATOR_TOOL_TEXT, MS(50), MS(150));
   lanes = waytator_video_lanes_new(objects, NULL);
   check_layout(lanes, objects);
 
   g_assert_cmpuint(lanes->n_chips, ==, 5);
-  g_assert_cmpuint(lanes->n_lanes, ==, 2);
-  g_assert_cmpuint(lane_of(lanes, 1), ==, 0);
+  g_assert_cmpuint(lanes->n_lanes, ==, 4);
+  g_assert_cmpuint(lane_of(lanes, 1), ==, 3);
   g_assert_cmpuint(lane_of(lanes, 2), ==, 1);
-  g_assert_cmpuint(lane_of(lanes, 3), ==, 0);
-  g_assert_cmpuint(lane_of(lanes, 4), ==, 1);
-  g_assert_cmpuint(lane_of(lanes, 5), ==, 0);
+  g_assert_cmpuint(lane_of(lanes, 3), ==, 1);
+  g_assert_cmpuint(lane_of(lanes, 4), ==, 0);
+  g_assert_cmpuint(lane_of(lanes, 5), ==, 2);
 }
 
-//bringing an object to the front changes the list, but nothing on the rail
-static void
-test_order_does_not_matter(void)
-{
-  g_autoptr(GArray) one = waytator_video_objects_new();
-  g_autoptr(GArray) other = waytator_video_objects_new();
-  g_autoptr(WaytatorVideoLanes) first = NULL;
-  g_autoptr(WaytatorVideoLanes) second = NULL;
-
-  add(one, 1, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
-  add(one, 2, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
-  add(one, 3, WAYTATOR_TOOL_ARROW, MS(20), MS(60));
-  add(other, 3, WAYTATOR_TOOL_ARROW, MS(20), MS(60));
-  add(other, 2, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
-  add(other, 1, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
-  first = waytator_video_lanes_new(one, NULL);
-  second = waytator_video_lanes_new(other, NULL);
-
-  for (guint id = 1; id <= 3; id++) {
-    g_assert_cmpuint(lane_of(first, id), ==, id - 1);
-    g_assert_cmpuint(lane_of(second, id), ==, id - 1);
-  }
-}
-
-//every one of many at once has a lane to itself, and no more lanes than that takes
-static void
-test_many(void)
-{
-  g_autoptr(GArray) objects = waytator_video_objects_new();
-  g_autoptr(WaytatorVideoLanes) lanes = NULL;
-
-  for (guint id = 1; id <= 100; id++)
-    add(objects, id, WAYTATOR_TOOL_ARROW, MS(10 * id), MS(5000));
-  add(objects, 101, WAYTATOR_TOOL_ARROW, MS(5000), MS(6000));
-  lanes = waytator_video_lanes_new(objects, NULL);
-  check_layout(lanes, objects);
-
-  g_assert_cmpuint(lanes->n_lanes, ==, 100);
-  for (guint id = 1; id <= 100; id++)
-    g_assert_cmpuint(lane_of(lanes, id), ==, id - 1);
-  g_assert_cmpuint(lane_of(lanes, 101), ==, 0);
-}
-
-//however they lie, there are just as many lanes as there are chips at the same time where most of them are
+//drawn one after another however they lie, each has a chip that nothing covers and is in front when it is new
 static void
 test_any(void)
 {
@@ -161,23 +121,20 @@ test_any(void)
     const guint n = g_test_rand_int_range(1, 40);
     g_autoptr(GArray) objects = waytator_video_objects_new();
     g_autoptr(WaytatorVideoLanes) lanes = NULL;
-    guint most = 1;
 
     for (guint id = 1; id <= n; id++) {
       const gint64 start = g_test_rand_int_range(0, 60);
+      WaytatorStroke *stroke = g_new0(WaytatorStroke, 1);
+      g_autoptr(WaytatorVideoObject) object = waytator_video_object_new(stroke);
 
-      add(objects, id, WAYTATOR_TOOL_ARROW, MS(start), MS(start + g_test_rand_int_range(1, 30)));
+      stroke->tool = g_test_rand_bit() ? WAYTATOR_TOOL_BRUSH : WAYTATOR_TOOL_ARROW;
+      stroke->points = g_array_new(FALSE, FALSE, sizeof(WaytatorPoint));
+      waytator_video_objects_add_in_front(objects, id, MS(start), MS(start + g_test_rand_int_range(1, 30)), object);
     }
     lanes = waytator_video_lanes_new(objects, NULL);
     check_layout(lanes, objects);
-    for (int time = 0; time < 90; time++) {
-      guint at_once = 0;
-
-      for (guint i = 0; i < lanes->n_chips; i++)
-        at_once += lanes->chips[i].start <= MS(time) && lanes->chips[i].end > MS(time);
-      most = MAX(most, at_once);
-    }
-    g_assert_cmpuint(lanes->n_lanes, ==, most);
+    g_assert_cmpuint(lanes->n_lanes, ==, waytator_video_objects_get_n_rows(objects));
+    g_assert_cmpuint(lane_of(lanes, n), <=, waytator_video_lanes_find(lanes, n)->n_ids > 1 ? lanes->n_lanes : 0);
   }
 }
 
@@ -188,20 +145,20 @@ test_strokes_share_a_chip(void)
   g_autoptr(WaytatorVideoLanes) lanes = NULL;
   const WaytatorVideoChip *chip;
 
-  //a word of three strokes
-  add(objects, 1, WAYTATOR_TOOL_BRUSH, MS(0), MS(100));
-  add(objects, 2, WAYTATOR_TOOL_BRUSH, MS(0), MS(100));
-  add(objects, 3, WAYTATOR_TOOL_BRUSH, MS(0), MS(100));
-  //two for other times, one after something else, and two with another tool
-  add(objects, 4, WAYTATOR_TOOL_BRUSH, MS(0), MS(90));
-  add(objects, 11, WAYTATOR_TOOL_BRUSH, MS(10), MS(90));
-  add(objects, 5, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
-  add(objects, 6, WAYTATOR_TOOL_BRUSH, MS(0), MS(100));
-  add(objects, 7, WAYTATOR_TOOL_MARKER, MS(0), MS(100));
-  add(objects, 8, WAYTATOR_TOOL_MARKER, MS(0), MS(100));
+  //a word of three strokes, and one for other times beside it
+  add(objects, 6, 1, WAYTATOR_TOOL_BRUSH, MS(0), MS(100));
+  add(objects, 6, 2, WAYTATOR_TOOL_BRUSH, MS(0), MS(100));
+  add(objects, 6, 3, WAYTATOR_TOOL_BRUSH, MS(0), MS(100));
+  add(objects, 6, 11, WAYTATOR_TOOL_BRUSH, MS(100), MS(190));
+  //two for other times, one on a row of its own, and two with another tool
+  add(objects, 5, 4, WAYTATOR_TOOL_BRUSH, MS(0), MS(90));
+  add(objects, 4, 5, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
+  add(objects, 3, 6, WAYTATOR_TOOL_BRUSH, MS(0), MS(100));
+  add(objects, 2, 7, WAYTATOR_TOOL_MARKER, MS(0), MS(100));
+  add(objects, 2, 8, WAYTATOR_TOOL_MARKER, MS(0), MS(100));
   //two arrows are two things
-  add(objects, 9, WAYTATOR_TOOL_ARROW, MS(200), MS(300));
-  add(objects, 10, WAYTATOR_TOOL_ARROW, MS(200), MS(300));
+  add(objects, 1, 9, WAYTATOR_TOOL_ARROW, MS(200), MS(300));
+  add(objects, 0, 10, WAYTATOR_TOOL_ARROW, MS(200), MS(300));
   lanes = waytator_video_lanes_new(objects, NULL);
   check_layout(lanes, objects);
 
@@ -215,9 +172,11 @@ test_strokes_share_a_chip(void)
   g_assert_cmpuint(waytator_video_lanes_find(lanes, 6)->n_ids, ==, 1);
   g_assert_cmpuint(waytator_video_lanes_find(lanes, 7)->n_ids, ==, 2);
   g_assert_cmpuint(waytator_video_lanes_find(lanes, 9)->n_ids, ==, 1);
+  g_assert_cmpuint(waytator_video_lanes_find(lanes, 11)->n_ids, ==, 1);
 }
 
-//what is dragged over another chip stays on its lane, and goes on one of its own once it is let go
+//what is dragged over another chip stays on its lane, whichever row the edit has it on by then, and goes on that once it is
+//let go
 static void
 test_keep(void)
 {
@@ -227,16 +186,17 @@ test_keep(void)
   g_autoptr(WaytatorVideoLanes) after = NULL;
   const WaytatorVideoChip *chip;
 
-  add(objects, 1, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
-  add(objects, 2, WAYTATOR_TOOL_ARROW, MS(200), MS(300));
-  add(objects, 3, WAYTATOR_TOOL_BRUSH, MS(400), MS(500));
-  add(objects, 4, WAYTATOR_TOOL_BRUSH, MS(600), MS(700));
+  add(objects, 0, 1, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
+  add(objects, 0, 2, WAYTATOR_TOOL_ARROW, MS(200), MS(300));
+  add(objects, 0, 3, WAYTATOR_TOOL_BRUSH, MS(400), MS(500));
+  add(objects, 0, 4, WAYTATOR_TOOL_BRUSH, MS(600), MS(700));
   before = waytator_video_lanes_new(objects, NULL);
   g_assert_cmpuint(before->n_lanes, ==, 1);
 
   //the arrow over the other, and the one pen stroke on just the times of the other
   set_times(objects, 1, MS(150), MS(250));
   set_times(objects, 3, MS(600), MS(700));
+  waytator_video_objects_arrange(objects);
   dragged = waytator_video_lanes_new(objects, before);
   g_assert_cmpuint(dragged->n_lanes, ==, 1);
   g_assert_cmpuint(dragged->n_chips, ==, 4);
@@ -250,6 +210,8 @@ test_keep(void)
   check_layout(after, objects);
   g_assert_cmpuint(after->n_lanes, ==, 2);
   g_assert_cmpuint(after->n_chips, ==, 3);
+  g_assert_cmpuint(lane_of(after, 1), ==, 0);
+  g_assert_cmpuint(lane_of(after, 2), ==, 1);
 }
 
 //a cut trimmed over objects takes them away and brings them back, and can split a blur in two
@@ -264,19 +226,19 @@ test_keep_what_comes_and_goes(void)
   g_autoptr(WaytatorVideoLanes) apart = NULL;
   const WaytatorVideoChip *chip;
 
-  add(objects, 1, WAYTATOR_TOOL_BLUR, MS(0), MS(1000));
-  add(objects, 2, WAYTATOR_TOOL_BRUSH, MS(100), MS(200));
-  add(objects, 3, WAYTATOR_TOOL_BRUSH, MS(100), MS(200));
-  add(objects, 4, WAYTATOR_TOOL_TEXT, MS(150), MS(250));
+  add(objects, 2, 4, WAYTATOR_TOOL_TEXT, MS(150), MS(250));
+  add(objects, 1, 2, WAYTATOR_TOOL_BRUSH, MS(100), MS(200));
+  add(objects, 1, 3, WAYTATOR_TOOL_BRUSH, MS(100), MS(200));
+  add(objects, 0, 1, WAYTATOR_TOOL_BLUR, MS(0), MS(1000));
   before = waytator_video_lanes_new(objects, NULL);
   g_assert_cmpuint(before->n_lanes, ==, 3);
 
   //the first stroke of the word and the blur are gone, and there is a blur nobody has seen yet
-  add(fewer, 3, WAYTATOR_TOOL_BRUSH, MS(100), MS(200));
-  add(fewer, 4, WAYTATOR_TOOL_TEXT, MS(150), MS(250));
-  add(fewer, 9, WAYTATOR_TOOL_BLUR, MS(160), MS(900));
-  //and one that ends just where that starts
-  add(fewer, 10, WAYTATOR_TOOL_BLUR, MS(150), MS(160));
+  add(fewer, 2, 10, WAYTATOR_TOOL_BLUR, MS(150), MS(160));
+  //and one that starts just where that ends
+  add(fewer, 2, 9, WAYTATOR_TOOL_BLUR, MS(160), MS(900));
+  add(fewer, 1, 4, WAYTATOR_TOOL_TEXT, MS(150), MS(250));
+  add(fewer, 0, 3, WAYTATOR_TOOL_BRUSH, MS(100), MS(200));
   without = waytator_video_lanes_new(fewer, before);
   check_layout(without, fewer);
   g_assert_cmpuint(without->n_lanes, ==, 3);
@@ -307,10 +269,10 @@ test_keep_leaves_room(void)
   g_autoptr(WaytatorVideoLanes) before = NULL;
   g_autoptr(WaytatorVideoLanes) after = NULL;
 
-  add(objects, 1, WAYTATOR_TOOL_ARROW, MS(100), MS(200));
+  add(objects, 0, 1, WAYTATOR_TOOL_ARROW, MS(100), MS(200));
   before = waytator_video_lanes_new(objects, NULL);
-  add(objects, 2, WAYTATOR_TOOL_ARROW, MS(50), MS(100));
-  add(objects, 3, WAYTATOR_TOOL_ARROW, MS(200), MS(250));
+  add(objects, 0, 2, WAYTATOR_TOOL_ARROW, MS(50), MS(100));
+  add(objects, 0, 3, WAYTATOR_TOOL_ARROW, MS(200), MS(250));
   after = waytator_video_lanes_new(objects, before);
   check_layout(after, objects);
   g_assert_cmpuint(after->n_lanes, ==, 1);
@@ -323,7 +285,7 @@ test_outlives_the_objects(void)
   GArray *objects = waytator_video_objects_new();
   g_autoptr(WaytatorVideoLanes) lanes = NULL;
 
-  add(objects, 1, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
+  add(objects, 0, 1, WAYTATOR_TOOL_ARROW, MS(0), MS(100));
   lanes = waytator_video_lanes_new(objects, NULL);
   g_array_unref(objects);
 
@@ -383,7 +345,7 @@ test_scroll_to(void)
   };
 
   for (guint id = 1; id <= 10; id++)
-    add(objects, id, WAYTATOR_TOOL_ARROW, MS(id), MS(500));
+    add(objects, id - 1, id, WAYTATOR_TOOL_ARROW, MS(id), MS(500));
   lanes = waytator_video_lanes_new(objects, NULL);
 
   for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
@@ -427,6 +389,54 @@ test_thumb(void)
   g_assert_cmpfloat(height, ==, 12);
 }
 
+//where a chip on the third of five lanes goes, pixel by pixel. a lane and its gap are 22
+static void
+test_aim(void)
+{
+  static const struct { double down; gboolean left; int rows; gboolean between; gboolean above; } cases[] = {
+    //it takes a little to leave its own, and until then a new one would go beneath unless it is well on its way up
+    { 0, FALSE, 0, FALSE, FALSE },
+    { 11.9, FALSE, 0, FALSE, FALSE },
+    { -5.9, FALSE, 0, FALSE, FALSE },
+    { -6, FALSE, 0, FALSE, TRUE },
+    { -11.9, FALSE, 0, FALSE, TRUE },
+    { 12, FALSE, 1, TRUE, TRUE },
+    { -12, FALSE, -1, TRUE, FALSE },
+    //and none to be near the edge of it once it has
+    { 5.5, TRUE, 0, FALSE, FALSE },
+    { 5.6, TRUE, 0, TRUE, FALSE },
+    { -5.6, TRUE, 0, TRUE, TRUE },
+    { -3, TRUE, 0, FALSE, TRUE },
+    //the middle half of each lane is that lane, and the quarters either side are between it and the next
+    { 16.4, FALSE, 1, TRUE, TRUE },
+    { 16.5, FALSE, 1, FALSE, TRUE },
+    { 21, FALSE, 1, FALSE, TRUE },
+    { 23, FALSE, 1, FALSE, FALSE },
+    { 27.5, FALSE, 1, FALSE, FALSE },
+    { 27.6, FALSE, 1, TRUE, FALSE },
+    { 32.9, FALSE, 1, TRUE, FALSE },
+    { 33.1, FALSE, 2, TRUE, TRUE },
+    { 44, FALSE, 2, FALSE, FALSE },
+    { -44, FALSE, -2, FALSE, FALSE },
+    //past the last one and past the first, and no farther however far it is dragged
+    { 66, FALSE, 3, FALSE, FALSE },
+    { 88, FALSE, 3, TRUE, FALSE },
+    { 9000, FALSE, 3, TRUE, FALSE },
+    { -66, FALSE, -3, FALSE, FALSE },
+    { -9000, FALSE, -3, TRUE, TRUE },
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
+    WaytatorVideoRowAim aim;
+
+    g_test_message("case %u", i);
+    waytator_video_lanes_aim(cases[i].down, 2, 5, cases[i].left, &aim);
+    g_assert_cmpint(aim.rows, ==, cases[i].rows);
+    g_assert_cmpint(aim.between, ==, cases[i].between);
+    g_assert_cmpint(aim.above, ==, cases[i].above);
+  }
+}
+
 static void
 test_snap(void)
 {
@@ -457,9 +467,7 @@ main(int    argc,
 {
   g_test_init(&argc, &argv, NULL);
   g_test_add_func("/lanes/nothing", test_nothing);
-  g_test_add_func("/lanes/first-fit", test_first_fit);
-  g_test_add_func("/lanes/order-does-not-matter", test_order_does_not_matter);
-  g_test_add_func("/lanes/many", test_many);
+  g_test_add_func("/lanes/are-rows", test_lanes_are_rows);
   g_test_add_func("/lanes/any", test_any);
   g_test_add_func("/lanes/strokes-share-a-chip", test_strokes_share_a_chip);
   g_test_add_func("/lanes/keep", test_keep);
@@ -469,6 +477,7 @@ main(int    argc,
   g_test_add_func("/lanes/farthest", test_farthest);
   g_test_add_func("/lanes/scroll-to", test_scroll_to);
   g_test_add_func("/lanes/thumb", test_thumb);
+  g_test_add_func("/lanes/aim", test_aim);
   g_test_add_func("/lanes/snap", test_snap);
   return g_test_run();
 }

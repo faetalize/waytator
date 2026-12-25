@@ -148,11 +148,12 @@ gint64 waytator_video_state_time_step(const WaytatorVideoState *state,
 gint64 waytator_video_state_snap_time(const WaytatorVideoState *state,
                                       gint64                    time);
 
-//every object, bottom first, which is not the order they are drawn in: see waytator_video_state_objects_at. never NULL,
-//and stays valid as long as the state does
+//every object, from the bottom row of the rail up and along each row, see waytator_video_objects_arrange for what holds of
+//the rows. it is the order they are drawn in save for the blurs, see waytator_video_state_objects_at. never NULL, and stays
+//valid as long as the state does
 const GArray *waytator_video_state_get_objects(const WaytatorVideoState *state);
 //the objects showing with the frame waytator_video_state_frame_at gives for the same time, in the order they are drawn:
-//the blurs, then everything else, each bottom first. so the topmost one under a pointer is the last that it hits. the
+//the blurs, then everything else, each from the bottom row up. so the topmost one under a pointer is the last that it hits. the
 //time has to be that of a step or of a frame of the export, not somewhere in between, or the preview and the file can
 //be a frame apart at the ends of an object. a list of the caller's own, empty when nothing shows
 GArray *waytator_video_state_objects_at(const WaytatorVideoState *state,
@@ -182,7 +183,9 @@ G_DECLARE_FINAL_TYPE(WaytatorVideoEdit, waytator_video_edit, WAYTATOR, VIDEO_EDI
 //including an undo. objects stay with the footage they lie over: a cut takes the part of an object over it along,
 //moved footage carries them, and pulling an edge back out brings back what it had cut off, as long as no object was
 //changed, nothing undone, no group begun or ended, and the segments weren't cut or joined after footage was pulled in.
-//what doesn't find its footage again is gone, and a blur whose footage is taken apart becomes one blur for each piece
+//what doesn't find its footage again is gone, and a blur whose footage is taken apart becomes one blur for each piece.
+//objects keep their rows through all of it. should two meet on a row, the later one goes to the nearest row beneath that
+//is free, and comes back like everything else that a run of changes did
 WaytatorVideoEdit *waytator_video_edit_new(WaytatorVideoFrames *frames,
                                            int                  width,
                                            int                  height,
@@ -240,8 +243,9 @@ gboolean waytator_video_edit_set_crop(WaytatorVideoEdit       *self,
 gboolean waytator_video_edit_set_rotation(WaytatorVideoEdit *self,
                                           int                rotation);
 
-//puts an object on top of the others and gives its id, or 0 when a locked edit refused it. the object stays the
-//caller's to unref. its ends go on steps of the timeline inside the video, at least one step apart, save that an end
+//adds an object and gives its id, or 0 when a locked edit refused it. it goes on the top row, on a new one when that is
+//taken at its time, and a blur beneath everything at its time, see waytator_video_objects_add_in_front. the object stays
+//the caller's to unref. its ends go on steps of the timeline inside the video, at least one step apart, save that an end
 //within a hair of a segment's edge or of another object's end goes exactly there: those can lie between two steps, and
 //rounding would have it show a frame too early or too late
 guint waytator_video_edit_add_object(WaytatorVideoEdit   *self,
@@ -263,7 +267,9 @@ typedef struct {
 //and an end that is left as it was stays exactly there. when both ends move by the same amount the object keeps its
 //length: an end within a hair of an edge goes there, or back where it was before the group when that is as near as a step,
 //or else the start goes on a step, and the other end follows. one that would reach out of the video stops at its end
-//instead of getting shorter. several objects moved alike are held back together
+//instead of getting shorter. several objects moved alike are held back together. when only one end changes the other one
+//never moves, however far past it that goes. what comes to be on its row at the same time as something else goes to the
+//nearest row beneath that is free, or a new one there
 gboolean waytator_video_edit_set_objects_times(WaytatorVideoEdit              *self,
                                                const WaytatorVideoObjectTimes *times,
                                                guint                           n_times);
@@ -271,7 +277,16 @@ gboolean waytator_video_edit_set_object_times(WaytatorVideoEdit *self,
                                               guint              id,
                                               gint64             start,
                                               gint64             end);
-//changes what is drawn and leaves the id, the times and the order. nothing changes when it is drawn the same
+//the same for a drag, which also takes objects to other rows, see waytator_video_objects_drop. before is the state the drag
+//began with, which nothing but the drag has changed since: every move of it goes by that, so what it pushed aside on the
+//way is back, and a drag that ends where it began has changed nothing. landings are filled in on a locked edit too
+gboolean waytator_video_edit_drag_objects(WaytatorVideoEdit              *self,
+                                          const WaytatorVideoState       *before,
+                                          const WaytatorVideoObjectTimes *times,
+                                          guint                           n_times,
+                                          const WaytatorVideoRowAim      *aim,
+                                          int                            *landings);
+//changes what is drawn and leaves the id, the times and the row. nothing changes when it is drawn the same
 gboolean waytator_video_edit_set_object(WaytatorVideoEdit   *self,
                                         guint                id,
                                         WaytatorVideoObject *object);
@@ -281,13 +296,13 @@ gboolean waytator_video_edit_set_objects(WaytatorVideoEdit          *self,
                                          WaytatorVideoObject *const *objects,
                                          guint                       n_ids);
 //puts a copy of the objects right after them in time, as far apart from each other as they are, or up against the end
-//of the video when there isn't room. each copy goes just above its original. new_ids has room for n_ids and gets the
-//copy of each, 0 for an id nothing has, or is NULL
+//of the video when there isn't room. each copy goes on the row of its original when that is free, and otherwise where
+//something new would. new_ids has room for n_ids and gets the copy of each, 0 for an id nothing has, or is NULL
 gboolean waytator_video_edit_duplicate_objects(WaytatorVideoEdit *self,
                                                const guint       *ids,
                                                guint              n_ids,
                                                guint             *new_ids);
-//brings objects to the front, in the order they are among each other
+//brings objects to the front, in the order they are among each other, on the top row or on new ones above it
 gboolean waytator_video_edit_raise_objects(WaytatorVideoEdit *self,
                                            const guint       *ids,
                                            guint              n_ids);

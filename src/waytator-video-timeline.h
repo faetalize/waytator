@@ -28,9 +28,9 @@ typedef struct {
 } WaytatorVideoTimelineSources;
 
 //the video, audio and objects rails under a ruler, scrolled and zoomed from the whole recording with room to
-//spare down to single frames. objects at the same time have a lane each, and from the fourth on the wheel over their
-//rail, a finger moved up or down on it or the bar at its end scrolls those. cuts, trims and moves made on it go
-//straight into the edit
+//spare down to single frames. objects are on the lane of their row, which they can be dragged up and down between, and from
+//the fourth on the wheel over their rail, a finger moved up or down on it or the bar at its end scrolls those. cuts, trims
+//and moves made on it go straight into the edit
 #define WAYTATOR_TYPE_VIDEO_TIMELINE (waytator_video_timeline_get_type())
 G_DECLARE_FINAL_TYPE(WaytatorVideoTimeline, waytator_video_timeline, WAYTATOR, VIDEO_TIMELINE, GtkWidget)
 

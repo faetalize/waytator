@@ -1,18 +1,6 @@
 #include "waytator-video-lanes.h"
 
-//whether a stroke goes on the chip of the one below it in the list. only a line drawn by hand comes in many pieces, and
-//a pen's and a highlighter's have an icon each
-static gboolean
-waytator_video_lanes_share(const WaytatorVideoPlacedObject *below,
-                           const WaytatorVideoPlacedObject *above)
-{
-  const WaytatorTool tool = waytator_video_object_get_stroke(above->object)->tool;
-
-  return (tool == WAYTATOR_TOOL_BRUSH || tool == WAYTATOR_TOOL_MARKER)
-      && waytator_video_object_get_stroke(below->object)->tool == tool
-      && below->start == above->start
-      && below->end == above->end;
-}
+#include <math.h>
 
 static void
 waytator_video_lanes_add_chip(GArray                          *chips,
@@ -132,11 +120,11 @@ waytator_video_lanes_new(const GArray             *objects,
       continue;
 
     if (ids->len == 0)
-      waytator_video_lanes_add_chip(added, object, 0);
+      waytator_video_lanes_add_chip(added, object, object->row);
     g_array_append_val(ids, object->id);
     if (next != NULL
         && !g_hash_table_contains(kept, GUINT_TO_POINTER(next->id))
-        && waytator_video_lanes_share(object, next))
+        && waytator_video_objects_share_chip(object, next))
       continue;
 
     waytator_video_lanes_set_ids(&g_array_index(added, WaytatorVideoChip, added->len - 1), ids);
@@ -147,7 +135,9 @@ waytator_video_lanes_new(const GArray             *objects,
   for (guint i = 0; i < added->len; i++) {
     WaytatorVideoChip *chip = &g_array_index(added, WaytatorVideoChip, i);
 
-    chip->lane = waytator_video_lanes_find_lane(chips, lanes->n_lanes, chip);
+    //the lanes that are kept can be other ones than the rows by now
+    if (keep != NULL)
+      chip->lane = waytator_video_lanes_find_lane(chips, lanes->n_lanes, chip);
     lanes->n_lanes = MAX(lanes->n_lanes, chip->lane + 1);
     g_array_append_vals(chips, chip, 1);
   }
@@ -246,6 +236,28 @@ waytator_video_lanes_get_thumb(guint   n_lanes,
 
   *height = CLAMP(track_height * rail_height / (rail_height + farthest), MIN(least, track_height), track_height);
   *y = farthest > 0 ? (track_height - *height) * scrolled / farthest : 0;
+}
+
+void
+waytator_video_lanes_aim(double               down,
+                         guint                lane,
+                         guint                n_lanes,
+                         gboolean             left,
+                         WaytatorVideoRowAim *aim)
+{
+  const double rows = down / WAYTATOR_VIDEO_LANE_STEP;
+  double beside;
+
+  if (!left && fabs(down) < WAYTATOR_VIDEO_LANE_HOLD) {
+    //a new row goes beneath unless it clearly points up, as it does for what is made longer
+    *aim = (WaytatorVideoRowAim) { 0, FALSE, down <= -WAYTATOR_VIDEO_LANE_HOLD / 2.0 };
+    return;
+  }
+
+  aim->rows = (int) CLAMP(round(rows), -1 - (double) lane, (double) n_lanes - lane);
+  beside = rows - aim->rows;
+  aim->between = fabs(beside) > 0.25;
+  aim->above = beside < 0;
 }
 
 gint64

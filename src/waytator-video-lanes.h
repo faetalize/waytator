@@ -1,8 +1,7 @@
 #pragma once
 
-//how the objects of a video are laid out on their rail: which share a chip, and which lane each chip goes on so that
-//none covers another. there are as many lanes as that takes, always as high, and a rail too low for them all scrolls.
-//plain arithmetic
+//how the objects of a video are laid out on their rail: which share a chip, and which lane each chip is on, one for each
+//row the edit has. they are always as high, and a rail too low for them all scrolls. plain arithmetic
 
 #include "waytator-video-object.h"
 
@@ -13,6 +12,9 @@ G_BEGIN_DECLS
 #define WAYTATOR_VIDEO_LANE_GAP 2
 //from one lane to the next
 #define WAYTATOR_VIDEO_LANE_STEP (WAYTATOR_VIDEO_LANE_HEIGHT + WAYTATOR_VIDEO_LANE_GAP)
+//how far up or down a chip has to be dragged before it leaves its lane, a little more than half way to the next. a hand
+//that drags it sideways doesn't go straight
+#define WAYTATOR_VIDEO_LANE_HOLD 12
 
 //what the rail draws for one object, or for several pen or highlighter strokes that follow each other in the list with
 //the same times: a word written by hand is one thing to look at, to move and to delete
@@ -36,10 +38,9 @@ typedef struct {
   guint n_lanes;
 } WaytatorVideoLanes;
 
-//lays out the objects of a state, see waytator_video_state_get_objects. each goes on the first lane that is free for all
-//of its time, going by start and then by id, so the same objects always come out the same. keep is the layout from when a
-//drag began, or NULL: what is on it stays on its chip and its lane, whatever that covers, or chips would jump about under
-//the pointer
+//lays out the objects of a state, see waytator_video_state_get_objects, each on the lane of its row. keep is the layout from
+//when a drag began, or NULL: what is on it stays on its chip and its lane, whatever that covers and whichever row it is on
+//by now, or chips would jump about under the pointer. what isn't on it goes on the first lane that is free
 WaytatorVideoLanes *waytator_video_lanes_new(const GArray             *objects,
                                              const WaytatorVideoLanes *keep);
 void waytator_video_lanes_free(WaytatorVideoLanes *lanes);
@@ -67,6 +68,14 @@ void waytator_video_lanes_get_thumb(guint   n_lanes,
                                     double  least,
                                     double *y,
                                     double *height);
+//where a chip points that was dragged so many pixels down from its lane, one of n. nearer the middle of a lane it goes on
+//that, and nearer the edge of one in between, from above the first to below the last. until it has left its own lane, which
+//takes WAYTATOR_VIDEO_LANE_HOLD, it stays on that
+void waytator_video_lanes_aim(double               down,
+                              guint                lane,
+                              guint                n_lanes,
+                              gboolean             left,
+                              WaytatorVideoRowAim *aim);
 //how far to shift a stretch of time so one of its ends lands on the nearest of the snaps, 0 when none is within reach
 //of either. for one end alone, give it as both
 gint64 waytator_video_lanes_snap(const gint64 *snaps,

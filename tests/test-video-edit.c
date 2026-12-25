@@ -1121,7 +1121,10 @@ test_objects_at(void)
     g_assert_cmpuint(before->len, ==, 0);
   }
 
-  //the blur was drawn after the line and still lies beneath it
+  //the blur lies beneath the lines, also from the top row
+  g_assert_true(waytator_video_edit_raise_objects(edit, &blur, 1));
+  g_clear_pointer(&state, waytator_video_state_unref);
+  state = waytator_video_edit_get_state(edit);
   {
     g_autoptr(GArray) shown = waytator_video_state_objects_at(state, MS(750));
 
@@ -1129,7 +1132,7 @@ test_objects_at(void)
     g_assert_cmpuint(waytator_video_objects_get(shown, 0)->id, ==, blur);
     g_assert_cmpuint(waytator_video_objects_get(shown, 1)->id, ==, line);
     g_assert_cmpuint(waytator_video_objects_get(shown, 2)->id, ==, after);
-    g_assert_cmpuint(waytator_video_objects_get(waytator_video_state_get_objects(state), 0)->id, ==, line);
+    g_assert_cmpuint(waytator_video_objects_get(waytator_video_state_get_objects(state), 2)->id, ==, blur);
   }
 }
 
@@ -1553,9 +1556,10 @@ test_blur_comes_apart(void)
   apart = waytator_video_edit_get_state(edit);
   objects = waytator_video_state_get_objects(apart);
   g_assert_cmpuint(objects->len, ==, 3);
-  //right above the blur it was part of
-  part = waytator_video_objects_get(objects, 1)->id;
-  g_assert_true(waytator_video_object_is_blur(waytator_video_objects_get(objects, 1)->object));
+  //beside the blur it was part of, on the same row
+  part = waytator_video_objects_get(objects, 0)->id;
+  g_assert_cmpuint(waytator_video_objects_get(objects, 1)->id, ==, blur);
+  g_assert_cmpuint(waytator_video_objects_get(objects, 0)->row, ==, waytator_video_objects_get(objects, 1)->row);
   assert_object(edit, part, MS(2000), MS(3000));
   g_assert_cmpuint(waytator_video_objects_get(objects, 2)->id, ==, line);
 
@@ -1776,6 +1780,632 @@ random_edit(WaytatorVideoEdit *edit,
     default:
       return waytator_video_edit_join(edit, index);
   }
+}
+
+//where the objects of an edit are, as rows from the top one down: the ids on each from left to right, the strokes of a word
+//in the order they were drawn. checks what has to hold of any edit on the way
+static char *
+describe_rows(WaytatorVideoEdit *edit)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
+  const GArray *objects = waytator_video_state_get_objects(state);
+  const guint n_rows = waytator_video_objects_get_n_rows(objects);
+  GString *text = g_string_new(NULL);
+
+  for (guint i = 0; i < objects->len; i++) {
+    const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(objects, i);
+
+    if (i > 0) {
+      const WaytatorVideoPlacedObject *before = waytator_video_objects_get(objects, i - 1);
+
+      //the list goes from the bottom row up, and no row is left out
+      g_assert_cmpuint(placed->row, <=, before->row);
+      g_assert_cmpuint(before->row - placed->row, <=, 1);
+      g_assert_true(placed->row != before->row || placed->start >= before->start);
+    }
+    for (guint j = 0; j < i; j++) {
+      const WaytatorVideoPlacedObject *other = waytator_video_objects_get(objects, j);
+
+      g_assert_cmpuint(other->id, !=, placed->id);
+      if (other->row == placed->row && !waytator_video_objects_share_chip(other, placed))
+        g_assert_cmpint(MIN(other->end, placed->end) - MAX(other->start, placed->start), <=, 50);
+    }
+  }
+  if (objects->len > 0)
+    g_assert_cmpuint(waytator_video_objects_get(objects, objects->len - 1)->row, ==, 0);
+
+  for (guint row = 0; row < n_rows; row++) {
+    if (row > 0)
+      g_string_append(text, " / ");
+    for (guint i = 0, n = 0; i < objects->len; i++) {
+      if (waytator_video_objects_get(objects, i)->row == row)
+        g_string_append_printf(text, n++ > 0 ? " %u" : "%u", waytator_video_objects_get(objects, i)->id);
+    }
+  }
+  return g_string_free(text, FALSE);
+}
+
+#define assert_rows(edit, expected) \
+  G_STMT_START { \
+    g_autofree char *rows_ = describe_rows(edit); \
+\
+    g_assert_cmpstr(rows_, ==, expected); \
+  } G_STMT_END
+
+//a list as it is after its times were changed under it, with all kinds of overlaps on its rows
+static void
+test_arrange(void)
+{
+  static const struct { guint row; gint64 start; gint64 end; WaytatorTool tool; } placed[] = {
+    //over the one before it, and over both, and right beside it
+    { 9, MS(1000), MS(3000), WAYTATOR_TOOL_LINE },
+    { 9, MS(2000), MS(4000), WAYTATOR_TOOL_LINE },
+    { 9, MS(2500), MS(3500), WAYTATOR_TOOL_LINE },
+    { 9, MS(4000), MS(5000), WAYTATOR_TOOL_LINE },
+    //in the way of some of them on the next rows
+    { 12, MS(3900), MS(4500), WAYTATOR_TOOL_LINE },
+    { 14, 0, MS(2400), WAYTATOR_TOOL_LINE },
+    //rounded over each other by a hair, and one that is no longer than that in the middle of another
+    { 2, MS(1000), MS(2000) + 30, WAYTATOR_TOOL_LINE },
+    { 2, MS(2000) - 10, MS(3000), WAYTATOR_TOOL_LINE },
+    { 2, MS(2500), MS(2500) + 40, WAYTATOR_TOOL_LINE },
+    //a word that is in the way of another one, which stays whole
+    { 5, MS(1000), MS(2000), WAYTATOR_TOOL_BRUSH },
+    { 5, MS(1500), MS(2000), WAYTATOR_TOOL_BRUSH },
+    { 5, MS(1000), MS(2000), WAYTATOR_TOOL_BRUSH },
+    { 5, MS(1500), MS(2000), WAYTATOR_TOOL_BRUSH },
+  };
+  static const guint order[] = { 2, 6, 11, 13, 3, 5, 1, 4, 10, 12, 9, 7, 8 };
+  static const guint rows[] = { 5, 4, 3, 3, 3, 3, 2, 2, 1, 1, 1, 0, 0 };
+  g_autoptr(GArray) objects = waytator_video_objects_new();
+
+  for (guint i = 0; i < G_N_ELEMENTS(placed); i++) {
+    g_autoptr(WaytatorVideoObject) object = waytator_video_object_new(make_stroke(placed[i].tool, 5.0));
+
+    waytator_video_objects_add(objects, i + 1, placed[i].start, placed[i].end, object);
+    g_array_index(objects, WaytatorVideoPlacedObject, i).row = placed[i].row;
+  }
+  waytator_video_objects_arrange(objects);
+  for (guint i = 0; i < objects->len; i++) {
+    const WaytatorVideoPlacedObject *one = waytator_video_objects_get(objects, i);
+
+    g_test_message("%u on %u", one->id, one->row);
+    g_assert_cmpuint(one->id, ==, order[i]);
+    g_assert_cmpuint(one->row, ==, rows[i]);
+  }
+}
+
+//the first segment has the first id, so the first object has the second
+static void
+test_new_rows(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(20000));
+
+  //the top row while there is room, and a new one above when there isn't
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(4000));
+  assert_rows(edit, "2");
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(4000), MS(7000));
+  assert_rows(edit, "2 3");
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(6000), MS(9000));
+  assert_rows(edit, "4 / 2 3");
+  //in front of the first two, and there is room right there
+  add_object(edit, WAYTATOR_TOOL_TEXT, MS(2000), MS(5000));
+  assert_rows(edit, "5 4 / 2 3");
+  add_object(edit, WAYTATOR_TOOL_TEXT, MS(3000), MS(6500));
+  assert_rows(edit, "6 / 5 4 / 2 3");
+
+  //a blur is beneath what shows with it and no lower
+  add_object(edit, WAYTATOR_TOOL_BLUR, MS(8000), MS(20000));
+  assert_rows(edit, "6 / 5 4 / 2 3 7");
+  add_object(edit, WAYTATOR_TOOL_BLUR, MS(500), MS(2500));
+  assert_rows(edit, "6 / 5 4 / 2 3 7 / 8");
+  add_object(edit, WAYTATOR_TOOL_BLUR, 0, MS(500));
+  assert_rows(edit, "9 6 / 5 4 / 2 3 7 / 8");
+
+  //a row closes up once nobody is on it, and undo has it back
+  g_assert_true(waytator_video_edit_remove_objects(edit, (guint[]) { 5, 4 }, 2));
+  assert_rows(edit, "9 6 / 2 3 7 / 8");
+  g_assert_true(waytator_video_edit_undo(edit));
+  assert_rows(edit, "9 6 / 5 4 / 2 3 7 / 8");
+  g_assert_true(waytator_video_edit_redo(edit));
+  assert_rows(edit, "9 6 / 2 3 7 / 8");
+}
+
+//the strokes of a word are on one row, which others only join from right in front of it
+static void
+test_word_rows(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(20000));
+  guint copies[3];
+
+  for (guint i = 0; i < 3; i++)
+    add_object(edit, WAYTATOR_TOOL_BRUSH, MS(1000), MS(4000));
+  assert_rows(edit, "2 3 4");
+  add_object(edit, WAYTATOR_TOOL_MARKER, MS(1000), MS(4000));
+  assert_rows(edit, "5 / 2 3 4");
+  add_object(edit, WAYTATOR_TOOL_BRUSH, MS(1000), MS(4000));
+  add_object(edit, WAYTATOR_TOOL_BRUSH, MS(1000), MS(4000));
+  assert_rows(edit, "6 7 / 5 / 2 3 4");
+  //a line is no stroke, and another time is another word
+  add_object(edit, WAYTATOR_TOOL_BRUSH, MS(5000), MS(8000));
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(5000), MS(8000));
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(5000), MS(8000));
+  assert_rows(edit, "10 / 9 / 6 7 8 / 5 / 2 3 4");
+  g_assert_true(waytator_video_edit_remove_objects(edit, (guint[]) { 8, 9, 10 }, 3));
+
+  //another row above has room at that time, and there is still nothing in front of the word
+  add_object(edit, WAYTATOR_TOOL_LINE, 0, MS(2000));
+  g_assert_true(waytator_video_edit_set_object_times(edit, 11, MS(8000), MS(10000)));
+  assert_rows(edit, "11 / 6 7 / 5 / 2 3 4");
+  add_object(edit, WAYTATOR_TOOL_BRUSH, MS(1000), MS(4000));
+  assert_rows(edit, "11 / 6 7 12 / 5 / 2 3 4");
+
+  //a copy goes beside it, and once that is taken on a row of its own at the top. all of the word each time
+  g_assert_true(waytator_video_edit_duplicate_objects(edit, (guint[]) { 2, 3, 4 }, 3, copies));
+  g_assert_cmpuint(copies[2], ==, 15);
+  assert_rows(edit, "11 / 6 7 12 / 5 / 2 3 4 13 14 15");
+  g_assert_true(waytator_video_edit_duplicate_objects(edit, (guint[]) { 2, 3, 4 }, 3, copies));
+  assert_rows(edit, "16 17 18 11 / 6 7 12 / 5 / 2 3 4 13 14 15");
+
+  //with no room after it in time either, it lies over what it is a copy of
+  g_assert_true(waytator_video_edit_set_objects_times(edit,
+                                                      (WaytatorVideoObjectTimes[]) {
+                                                        { 13, MS(17000), MS(20000) },
+                                                        { 14, MS(17000), MS(20000) },
+                                                        { 15, MS(17000), MS(20000) },
+                                                      },
+                                                      3));
+  g_assert_true(waytator_video_edit_duplicate_objects(edit, (guint[]) { 14, 13, 15 }, 3, copies));
+  assert_rows(edit, "16 17 18 11 20 19 21 / 6 7 12 / 5 / 2 3 4 13 14 15");
+
+  //a stroke that gets times of its own leaves the word
+  g_assert_true(waytator_video_edit_set_object_times(edit, 3, MS(1000), MS(3000)));
+  assert_rows(edit, "16 17 18 11 20 19 21 / 6 7 12 / 5 / 2 4 13 14 15 / 3");
+}
+
+//copies of several at once, a blur among them
+static void
+test_copy_rows(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(20000));
+
+  add_object(edit, WAYTATOR_TOOL_BLUR, MS(1000), MS(4000));
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(3000));
+  add_object(edit, WAYTATOR_TOOL_TEXT, MS(2000), MS(4000));
+  assert_rows(edit, "4 / 3 / 2");
+  g_assert_true(waytator_video_edit_duplicate_objects(edit, (guint[]) { 4, 3, 2 }, 3, NULL));
+  assert_rows(edit, "4 5 / 3 6 / 2 7");
+  assert_object(edit, 5, MS(5000), MS(7000));
+
+  //taken. each goes in front of what is there and of the one it was above, and the blur beneath
+  g_assert_true(waytator_video_edit_duplicate_objects(edit, (guint[]) { 4, 3, 2 }, 3, NULL));
+  assert_rows(edit, "8 / 9 / 4 5 / 3 6 / 2 7 / 10");
+}
+
+//an object that comes over another one on its row goes to the nearest row beneath that is free, or a new one there, and is
+//back when the drag that took it there comes back
+static void
+test_retimed_rows(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(20000));
+  g_autoptr(WaytatorVideoState) before = NULL;
+  int landing;
+
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(4000));
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(5000), MS(8000));
+  g_assert_true(waytator_video_edit_set_object_times(edit, 2, MS(1000), MS(6000)));
+  assert_rows(edit, "3 / 2");
+  g_assert_true(waytator_video_edit_undo(edit));
+  assert_rows(edit, "2 3");
+
+  //the row right beneath is taken there, the one after that isn't
+  add_object(edit, WAYTATOR_TOOL_BLUR, MS(3000), MS(5000));
+  add_object(edit, WAYTATOR_TOOL_BLUR, MS(4000), MS(4500));
+  assert_rows(edit, "2 3 / 4 / 5");
+  before = waytator_video_edit_get_state(edit);
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_drag_objects(edit, before, &(WaytatorVideoObjectTimes) { 3, MS(3500), MS(8000) }, 1, NULL, &landing));
+  assert_rows(edit, "2 / 4 / 5 / 3");
+  g_assert_cmpint(landing, ==, 5);
+  g_assert_true(waytator_video_edit_drag_objects(edit, before, &(WaytatorVideoObjectTimes) { 3, MS(4500), MS(8000) }, 1, NULL, &landing));
+  assert_rows(edit, "2 3 / 4 / 5");
+  g_assert_cmpint(landing, ==, 0);
+  g_assert_true(waytator_video_edit_drag_objects(edit, before, &(WaytatorVideoObjectTimes) { 2, MS(1000), MS(5500) }, 1, NULL, &landing));
+  assert_rows(edit, "3 / 4 / 5 / 2");
+  g_assert_true(waytator_video_edit_drag_objects(edit, before, &(WaytatorVideoObjectTimes) { 2, MS(1000), MS(4000) }, 1, NULL, &landing));
+  waytator_video_edit_end_group(edit);
+  assert_rows(edit, "2 3 / 4 / 5");
+  //the adding of the last one, so the drag left no step
+  g_assert_true(waytator_video_edit_undo(edit));
+  assert_rows(edit, "2 3 / 4");
+}
+
+//what a drag does, one at a time from the same rows each time
+static void
+test_drag_rows(void)
+{
+  static const struct {
+    guint ids[3];
+    int by;
+    WaytatorVideoRowAim aim;
+    const char *rows;
+    int landings[3];
+  } cases[] = {
+    //stays, and stays on its row as it goes sideways
+    { { 2 }, 0, { 0, FALSE, FALSE }, "2 3 / 4 / 5 6 / 7", { 0 } },
+    { { 7 }, 9000, { 0, FALSE, FALSE }, "2 3 / 4 / 5 6 / 7", { 6 } },
+    //onto a row that is free there, up or down, where the one it leaves has something else on it
+    { { 2 }, 0, { 3, FALSE, FALSE }, "3 / 4 / 5 6 / 2 7", { 6 } },
+    { { 6 }, 0, { -1, FALSE, FALSE }, "2 3 / 4 6 / 5 / 7", { 2 } },
+    //or nothing, and then that row closes up
+    { { 7 }, 9000, { -1, FALSE, FALSE }, "2 3 / 4 / 5 7 6", { 4 } },
+    { { 4 }, 6000, { 1, FALSE, TRUE }, "2 3 / 5 4 6 / 7", { 4 } },
+    //taken there: on the side of it that it points to
+    { { 2 }, 0, { 1, FALSE, TRUE }, "3 / 2 / 4 / 5 6 / 7", { 1 } },
+    { { 2 }, 0, { 1, FALSE, FALSE }, "3 / 4 / 2 / 5 6 / 7", { 3 } },
+    { { 7 }, 0, { -1, FALSE, TRUE }, "2 3 / 4 / 7 / 5 6", { 3 } },
+    { { 2 }, 4000, { 0, FALSE, FALSE }, "3 / 2 / 4 / 5 6 / 7", { 1 } },
+    { { 2 }, 4000, { 0, FALSE, TRUE }, "2 / 3 / 4 / 5 6 / 7", { -1 } },
+    //between two rows, whether there is room on them or not
+    { { 2 }, 0, { 3, TRUE, TRUE }, "3 / 4 / 5 6 / 2 / 7", { 5 } },
+    { { 6 }, 0, { -1, TRUE, TRUE }, "2 3 / 6 / 4 / 5 / 7", { 1 } },
+    { { 6 }, 0, { -1, TRUE, FALSE }, "2 3 / 4 / 6 / 5 / 7", { 3 } },
+    //beside a row that it has to itself is that row
+    { { 4 }, 0, { 0, TRUE, TRUE }, "2 3 / 4 / 5 6 / 7", { 2 } },
+    { { 4 }, 0, { 0, TRUE, FALSE }, "2 3 / 4 / 5 6 / 7", { 2 } },
+    { { 4 }, 0, { -1, TRUE, FALSE }, "2 3 / 4 / 5 6 / 7", { 2 } },
+    { { 7 }, 0, { 1, FALSE, FALSE }, "2 3 / 4 / 5 6 / 7", { 6 } },
+    //and beside one that it shares isn't
+    { { 3 }, 0, { 0, TRUE, TRUE }, "3 / 2 / 4 / 5 6 / 7", { -1 } },
+    //above the first and below the last
+    { { 7 }, 0, { -4, FALSE, FALSE }, "7 / 2 3 / 4 / 5 6", { -1 } },
+    { { 7 }, 0, { -3, TRUE, TRUE }, "7 / 2 3 / 4 / 5 6", { -1 } },
+    { { 2 }, 0, { 4, FALSE, FALSE }, "3 / 4 / 5 6 / 7 / 2", { 7 } },
+    { { 2 }, 0, { 3, TRUE, FALSE }, "3 / 4 / 5 6 / 7 / 2", { 7 } },
+    //several, on one row and on neighbouring ones
+    { { 5, 6 }, 0, { -1, FALSE, TRUE }, "2 3 / 5 6 / 4 / 7", { 1, 1 } },
+    { { 2, 4 }, 7500, { 0, FALSE, FALSE }, "3 2 / 4 / 5 6 / 7", { 0, 2 } },
+    { { 2, 4 }, 0, { 1, FALSE, FALSE }, "3 / 2 / 5 6 / 4 / 7", { 2, 5 } },
+    { { 4, 2 }, 0, { 1, FALSE, TRUE }, "3 / 2 / 4 / 5 6 / 7", { 3, 2 } },
+    //with one that isn't dragged in between, above and below which they stay
+    { { 2, 3, 6 }, 0, { 1, FALSE, FALSE }, "4 / 2 3 / 5 / 7 6", { 3, 3, 6 } },
+    { { 2, 3, 6 }, 0, { -1, FALSE, FALSE }, "2 3 / 4 6 / 5 / 7", { -1, -1, 2 } },
+    { { 2, 3, 6 }, 0, { 0, TRUE, FALSE }, "2 3 / 4 / 5 / 6 / 7", { 1, 1, 5 } },
+    //far beyond, still one above the other
+    { { 4, 6 }, 0, { 9, FALSE, FALSE }, "2 3 / 5 / 7 / 4 / 6", { 7, 7 } },
+    { { 4, 6 }, 0, { -9, FALSE, FALSE }, "4 / 6 / 2 3 / 5 / 7", { -1, -1 } },
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
+    g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(20000));
+    g_autoptr(WaytatorVideoState) before = NULL;
+    g_autoptr(WaytatorVideoState) after = NULL;
+    WaytatorVideoObjectTimes times[3];
+    int landings[3] = { 99, 99, 99 };
+    guint n = 0;
+
+    add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(3000));
+    add_object(edit, WAYTATOR_TOOL_LINE, MS(5000), MS(8000));
+    add_object(edit, WAYTATOR_TOOL_BLUR, MS(500), MS(6000));
+    add_object(edit, WAYTATOR_TOOL_BLUR, MS(1000), MS(5000));
+    add_object(edit, WAYTATOR_TOOL_LINE, MS(13000), MS(15000));
+    g_assert_true(waytator_video_edit_drag_objects(edit,
+                                                   (before = waytator_video_edit_get_state(edit)),
+                                                   &(WaytatorVideoObjectTimes) { 6, MS(13000), MS(15000) },
+                                                   1,
+                                                   &(WaytatorVideoRowAim) { 2, FALSE, FALSE },
+                                                   NULL));
+    add_object(edit, WAYTATOR_TOOL_BLUR, MS(3000), MS(4000));
+    assert_rows(edit, "2 3 / 4 / 5 6 / 7");
+    g_clear_pointer(&before, waytator_video_state_unref);
+    before = waytator_video_edit_get_state(edit);
+
+    while (n < G_N_ELEMENTS(cases[i].ids) && cases[i].ids[n] != 0) {
+      const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(waytator_video_state_get_objects(before),
+                                                                            cases[i].ids[n]);
+
+      times[n] = (WaytatorVideoObjectTimes) { placed->id, placed->start + MS(cases[i].by), placed->end + MS(cases[i].by) };
+      n++;
+    }
+    g_test_message("case %u", i);
+    waytator_video_edit_begin_group(edit);
+    waytator_video_edit_drag_objects(edit, before, times, n, &cases[i].aim, landings);
+    assert_rows(edit, cases[i].rows);
+    for (guint j = 0; j < n; j++)
+      g_assert_cmpint(landings[j], ==, cases[i].landings[j]);
+    //the state from before still has the rows it had
+    after = waytator_video_edit_get_state(edit);
+    g_assert_true(waytator_video_state_same_footage(before, after));
+    waytator_video_edit_cancel_group(edit);
+    assert_rows(edit, "2 3 / 4 / 5 6 / 7");
+  }
+}
+
+//what lies higher on the rail covers what is lower, and only the blurs are beneath all of it
+static void
+test_rows_are_the_stacking(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(20000));
+  g_autoptr(WaytatorVideoState) before = NULL;
+  const guint first = add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(4000));
+  const guint second = add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(4000));
+  const guint blur = add_object(edit, WAYTATOR_TOOL_BLUR, MS(1000), MS(4000));
+  const guint orders[][3] = { { blur, first, second }, { blur, second, first }, { blur, second, first } };
+  const int rows[] = { 0, 2, -2 };
+
+  before = waytator_video_edit_get_state(edit);
+  for (guint i = 0; i < G_N_ELEMENTS(orders); i++) {
+    const guint moved = i == 2 ? blur : second;
+    g_autoptr(WaytatorVideoState) state = NULL;
+    g_autoptr(GArray) shown = NULL;
+    g_autoptr(GArray) due = NULL;
+
+    waytator_video_edit_drag_objects(edit,
+                                     before,
+                                     &(WaytatorVideoObjectTimes) { moved, MS(1000), MS(4000) },
+                                     1,
+                                     &(WaytatorVideoRowAim) { rows[i], i > 0, FALSE },
+                                     NULL);
+    if (i == 1) {
+      g_clear_pointer(&before, waytator_video_state_unref);
+      before = waytator_video_edit_get_state(edit);
+    }
+    state = waytator_video_edit_get_state(edit);
+    shown = waytator_video_state_objects_at(state, MS(2000));
+    due = waytator_video_state_objects_between(state, 0, MS(20000));
+    for (guint j = 0; j < 3; j++) {
+      g_assert_cmpuint(waytator_video_objects_get(shown, j)->id, ==, orders[i][j]);
+      g_assert_cmpuint(waytator_video_objects_get(due, j)->id, ==, orders[i][j]);
+    }
+  }
+  assert_rows(edit, "4 / 2 / 3");
+}
+
+//footage that is put another way round, or played at another speed, takes objects along on their rows. two that meet on one
+//have the later one make way, until the footage is back
+static void
+test_footage_moves_rows(void)
+{
+  g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(20000));
+
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(6000));
+  add_object(edit, WAYTATOR_TOOL_BLUR, MS(3000), MS(10000));
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(9000), MS(12000));
+  add_object(edit, WAYTATOR_TOOL_LINE, MS(13000), MS(14000));
+  assert_rows(edit, "2 4 5 / 3");
+
+  //a cut that takes the one that was in between leaves the others where they are
+  g_assert_true(waytator_video_edit_remove(edit, MS(8000), MS(12500)));
+  assert_rows(edit, "2 5 / 3");
+  g_assert_true(waytator_video_edit_undo(edit));
+  set_speed(edit, MS(2000), MS(5000), 0.5);
+  assert_rows(edit, "2 4 5 / 3");
+  g_assert_true(waytator_video_edit_undo(edit));
+
+  //with everything on the top row gone the other one is that
+  g_assert_true(waytator_video_edit_remove_objects(edit, (guint[]) { 4, 5 }, 2));
+  g_assert_true(waytator_video_edit_split(edit, MS(6000)));
+  settle(edit);
+  waytator_video_edit_begin_group(edit);
+  g_assert_true(waytator_video_edit_trim_start(edit, 0, MS(6000) - MS(100)));
+  g_assert_true(waytator_video_edit_remove(edit, 0, MS(100)));
+  assert_rows(edit, "3");
+  waytator_video_edit_cancel_group(edit);
+  assert_rows(edit, "2 / 3");
+}
+
+//whether two versions have the same objects at just the same times on the same rows
+static gboolean
+same_objects(const WaytatorVideoState *first,
+             const WaytatorVideoState *second)
+{
+  const GArray *was = waytator_video_state_get_objects(first);
+  const GArray *now = waytator_video_state_get_objects(second);
+
+  if (was->len != now->len)
+    return FALSE;
+  for (guint i = 0; i < was->len; i++) {
+    const WaytatorVideoPlacedObject *one = waytator_video_objects_get(was, i);
+    const WaytatorVideoPlacedObject *other = waytator_video_objects_get(now, i);
+
+    if (one->id != other->id || one->start != other->start || one->end != other->end || one->row != other->row
+        || one->object != other->object)
+      return FALSE;
+  }
+
+  return TRUE;
+}
+
+//edits of every kind one after another, and what has to hold after each: nobody is on a row at the same time as someone
+//else, the order is that of the rows, nobody is lost, those that weren't touched keep to their rows, a drag comes down where
+//it said it would, and undo has every version back as it was
+static void
+test_rows_hold(void)
+{
+  static const WaytatorTool tools[] = {
+    WAYTATOR_TOOL_LINE, WAYTATOR_TOOL_TEXT, WAYTATOR_TOOL_BLUR, WAYTATOR_TOOL_BRUSH, WAYTATOR_TOOL_BRUSH, WAYTATOR_TOOL_MARKER,
+  };
+  g_autoptr(GRand) random = g_rand_new_with_seed(2205);
+  guint n_landed = 0;
+  guint n_opened = 0;
+  guint n_followed = 0;
+
+  for (guint video = 0; video < 250; video++) {
+    g_autoptr(WaytatorVideoEdit) edit = make_long_edit(30, MS(8000));
+    g_autoptr(GPtrArray) versions = g_ptr_array_new_with_free_func((GDestroyNotify) waytator_video_state_unref);
+
+    for (guint i = 0; i < 40; i++) {
+      WaytatorVideoState *before = waytator_video_edit_get_state(edit);
+      const GArray *was = waytator_video_state_get_objects(before);
+      const int kind = g_rand_int_range(random, -3, was->len > 14 ? 9 : 12);
+      const gint64 start = random_time(random, duration(edit));
+      guint ids[4];
+      guint n = 0;
+
+      g_ptr_array_add(versions, before);
+      for (guint j = 0; j < was->len && n < 4; j++) {
+        if (g_rand_int_range(random, 0, (gint32) was->len) < 2)
+          ids[n++] = waytator_video_objects_get(was, j)->id;
+      }
+
+      if (kind <= 0) {
+        random_edit(edit, random);
+      } else if (kind <= 5 && n > 0) {
+        //a drag that wanders about, and ends somewhere or where it began
+        const gboolean back = g_rand_int_range(random, 0, 4) == 0;
+        const guint n_moves = (guint) g_rand_int_range(random, 1, 5);
+        WaytatorVideoRowAim aim = { 0, FALSE, FALSE };
+        WaytatorVideoObjectTimes times[4];
+        const GArray *now;
+        g_autoptr(WaytatorVideoState) after = NULL;
+        int landings[4];
+
+        waytator_video_edit_begin_group(edit);
+        for (guint j = 0; j < n_moves; j++) {
+          const gint64 by = random_time(random, MS(6000)) - MS(3000);
+          const gboolean home = back && j + 1 == n_moves;
+
+          aim = home ? (WaytatorVideoRowAim) { 0, FALSE, FALSE }
+                     : (WaytatorVideoRowAim) { g_rand_int_range(random, -3, 4), g_rand_boolean(random), g_rand_boolean(random) };
+          for (guint k = 0; k < n; k++) {
+            const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(was, ids[k]);
+
+            times[k] = (WaytatorVideoObjectTimes) { ids[k], placed->start, placed->end };
+            if (!home && kind != 5)
+              times[k].start += by;
+            if (!home)
+              times[k].end += by;
+          }
+          waytator_video_edit_drag_objects(edit, before, times, n, kind == 5 && !home ? NULL : &aim, landings);
+          g_free(describe_rows(edit));
+        }
+        waytator_video_edit_end_group(edit);
+        after = waytator_video_edit_get_state(edit);
+        now = waytator_video_state_get_objects(after);
+        g_assert_cmpuint(now->len, ==, was->len);
+        g_assert_true(!back || same_objects(before, after));
+
+        for (guint j = 0; j < was->len; j++) {
+          const WaytatorVideoPlacedObject *one = waytator_video_objects_get(was, j);
+          const WaytatorVideoPlacedObject *one_now = waytator_video_objects_find(now, one->id);
+          int landing = G_MAXINT;
+
+          g_assert_nonnull(one_now);
+          g_assert_true(one_now->object == one->object);
+          for (guint k = 0; k < n; k++) {
+            if (ids[k] == one->id)
+              landing = landings[k];
+          }
+          for (guint k = 0; k < was->len; k++) {
+            const WaytatorVideoPlacedObject *other = waytator_video_objects_get(was, k);
+            const WaytatorVideoPlacedObject *other_now = waytator_video_objects_find(now, other->id);
+            gboolean dragged = FALSE;
+
+            for (guint l = 0; l < n; l++)
+              dragged |= ids[l] == other->id;
+            if (dragged)
+              continue;
+
+            //nobody else has moved, neither to another row nor past anyone
+            if (landing == G_MAXINT) {
+              g_assert_cmpint(one_now->start, ==, one->start);
+              g_assert_cmpint(one_now->end, ==, one->end);
+              g_assert_cmpint(CLAMP((int) one_now->row - (int) other_now->row, -1, 1),
+                              ==,
+                              CLAMP((int) one->row - (int) other->row, -1, 1));
+              continue;
+            }
+            //what was dragged is above, below or beside each of them as its landing said
+            g_assert_cmpint(CLAMP(landing - 2 * (int) other->row, -1, 1),
+                            ==,
+                            CLAMP((int) one_now->row - (int) other_now->row, -1, 1));
+          }
+          n_landed += landing != G_MAXINT && landing % 2 == 0;
+          n_opened += landing != G_MAXINT && landing % 2 != 0;
+        }
+      } else if (kind == 6 && n > 0) {
+        waytator_video_edit_remove_objects(edit, ids, n);
+        g_assert_cmpuint(n_objects(edit), ==, was->len - n);
+      } else if (kind == 7 && n > 0) {
+        waytator_video_edit_duplicate_objects(edit, ids, n, NULL);
+        g_assert_cmpuint(n_objects(edit), ==, was->len + n);
+      } else if (kind == 8 && n > 0) {
+        waytator_video_edit_raise_objects(edit, ids, n);
+        g_assert_cmpuint(n_objects(edit), ==, was->len);
+      } else if (kind > 8) {
+        const WaytatorTool tool = tools[g_rand_int_range(random, 0, G_N_ELEMENTS(tools))];
+        const guint id = add_object(edit, tool, start, start + random_time(random, MS(3000)));
+        g_autoptr(WaytatorVideoState) after = waytator_video_edit_get_state(edit);
+        const GArray *now = waytator_video_state_get_objects(after);
+        const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(now, id);
+
+        //in front of everything at its time, and a blur behind it
+        for (guint j = 0; j < now->len; j++) {
+          const WaytatorVideoPlacedObject *other = waytator_video_objects_get(now, j);
+
+          if (other == placed || other->start >= placed->end - 50 || placed->start >= other->end - 50)
+            continue;
+          g_assert_true(waytator_video_objects_share_chip(other, placed)
+                        || (tool == WAYTATOR_TOOL_BLUR ? other->row < placed->row : other->row > placed->row));
+        }
+      }
+
+      {
+        g_autoptr(WaytatorVideoState) after = waytator_video_edit_get_state(edit);
+        const GArray *now = waytator_video_state_get_objects(after);
+
+        g_free(describe_rows(edit));
+        //what is still there after an edit of the footage is where it was, seen from each other. a part of a blur is new
+        for (guint j = 0; kind <= 0 && j < was->len; j++) {
+          const WaytatorVideoPlacedObject *one = waytator_video_objects_get(was, j);
+          const WaytatorVideoPlacedObject *one_now = waytator_video_objects_find(now, one->id);
+
+          for (guint k = 0; one_now != NULL && k < j; k++) {
+            const WaytatorVideoPlacedObject *other = waytator_video_objects_get(was, k);
+            const WaytatorVideoPlacedObject *other_now = waytator_video_objects_find(now, other->id);
+
+            if (other_now == NULL)
+              continue;
+            g_assert_cmpint(CLAMP((int) one_now->row - (int) other_now->row, -1, 1),
+                            ==,
+                            CLAMP((int) one->row - (int) other->row, -1, 1));
+            n_followed++;
+          }
+        }
+        if (g_rand_boolean(random))
+          settle(edit);
+        //without a change there is no step to undo
+        if (same_objects(before, after) && waytator_video_state_same_footage(before, after))
+          g_ptr_array_remove_index(versions, versions->len - 1);
+      }
+    }
+
+    //and all the way back, and forth again
+    {
+      g_autofree char *last = describe_rows(edit);
+      g_autofree char *again = NULL;
+      guint n_redone = 0;
+
+      for (guint i = versions->len; i-- > 0;) {
+        g_autoptr(WaytatorVideoState) state = NULL;
+
+        g_assert_true(waytator_video_edit_undo(edit));
+        state = waytator_video_edit_get_state(edit);
+        g_assert_true(same_objects(state, g_ptr_array_index(versions, i)));
+      }
+      g_assert_false(waytator_video_edit_can_undo(edit));
+      while (waytator_video_edit_redo(edit))
+        n_redone++;
+      g_assert_cmpuint(n_redone, ==, versions->len);
+      again = describe_rows(edit);
+      g_assert_cmpstr(again, ==, last);
+    }
+  }
+
+  g_test_message("%u landed on rows, %u on new ones, %u pairs went with footage", n_landed, n_opened, n_followed);
+  g_assert_cmpuint(n_landed, >, 1000);
+  g_assert_cmpuint(n_opened, >, 1000);
+  g_assert_cmpuint(n_followed, >, 1000);
 }
 
 //a few microseconds of footage that change sides at an edge are nothing to see at 8 times the speed and a gap at a
@@ -2276,6 +2906,15 @@ main(int   argc,
   g_test_add_func("/video-edit/set-objects", test_set_objects);
   g_test_add_func("/video-edit/duplicate-objects", test_duplicate_objects);
   g_test_add_func("/video-edit/raise-objects", test_raise_objects);
+  g_test_add_func("/video-edit/arrange", test_arrange);
+  g_test_add_func("/video-edit/new-rows", test_new_rows);
+  g_test_add_func("/video-edit/word-rows", test_word_rows);
+  g_test_add_func("/video-edit/copy-rows", test_copy_rows);
+  g_test_add_func("/video-edit/retimed-rows", test_retimed_rows);
+  g_test_add_func("/video-edit/drag-rows", test_drag_rows);
+  g_test_add_func("/video-edit/rows-are-the-stacking", test_rows_are_the_stacking);
+  g_test_add_func("/video-edit/footage-moves-rows", test_footage_moves_rows);
+  g_test_add_func("/video-edit/rows-hold", test_rows_hold);
   g_test_add_func("/video-edit/objects-follow-footage", test_objects_follow_footage);
   g_test_add_func("/video-edit/object-goes-with-block", test_object_goes_with_block);
   g_test_add_func("/video-edit/object-beside-cut", test_object_beside_cut);

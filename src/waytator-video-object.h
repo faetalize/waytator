@@ -34,17 +34,24 @@ typedef struct {
   gint64 start;
   gint64 end;
   WaytatorVideoObject *object;
+  //the row of the rail it is on, 0 for the top one. what is on a higher row is in front, save that blurs are beneath
+  //everything whatever their row
+  guint row;
 } WaytatorVideoPlacedObject;
 
 //a list of WaytatorVideoPlacedObject, bottom first, holding a reference to each object. every list of them here is one
 //of these: freed with g_array_unref, and an entry taken out of it lets its object go
 GArray *waytator_video_objects_new(void);
-//adds an object on top, with a reference of its own
+//adds an object after the others, on the top row, with a reference of its own. nothing on that row is looked at: see
+//waytator_video_objects_add_in_front for that
 void waytator_video_objects_add(GArray              *objects,
                                 guint                id,
                                 gint64               start,
                                 gint64               end,
                                 WaytatorVideoObject *object);
+//adds what another list has, on the same row
+void waytator_video_objects_add_placed(GArray                          *objects,
+                                       const WaytatorVideoPlacedObject *placed);
 //a copy to change. g_array_copy would share the objects without a reference to them
 GArray *waytator_video_objects_copy(const GArray *objects);
 const WaytatorVideoPlacedObject *waytator_video_objects_get(const GArray *objects,
@@ -56,6 +63,60 @@ const WaytatorVideoPlacedObject *waytator_video_objects_find(const GArray *objec
 //shows the other. NULL is a list with nothing in it
 gboolean waytator_video_objects_same(const GArray *first,
                                      const GArray *second);
+
+//the rows of the list an edit has. no two objects are on a row at the same time, but for the strokes of a word written by
+//hand, there is something on every row, and the list goes from the bottom row up and along each of them. each of these
+//leaves a list like that, or takes the last step to it as waytator_video_objects_arrange does
+
+//whether two objects are strokes of one word: with the same tool, on the same row, at just the same times. a line drawn by
+//hand is the one thing that comes in many pieces. they share a chip, and are moved and deleted as one
+gboolean waytator_video_objects_share_chip(const WaytatorVideoPlacedObject *first,
+                                           const WaytatorVideoPlacedObject *second);
+guint waytator_video_objects_get_n_rows(const GArray *objects);
+//puts a list that was changed in order: of two that are on a row at the same time the later one goes to the nearest row
+//beneath that is free for it, or a new one there, and rows with nothing on them close up. overlapping by no more than what
+//rounding leaves is side by side
+void waytator_video_objects_arrange(GArray *objects);
+//adds something new. it goes on the top row, or when that is taken at its time on a new one above, so it is in front and
+//in view. a blur goes on the first row beneath all that shows at the same time, and a stroke right in front of the word it
+//belongs to joins that
+void waytator_video_objects_add_in_front(GArray              *objects,
+                                         guint                id,
+                                         gint64               start,
+                                         gint64               end,
+                                         WaytatorVideoObject *object);
+//adds copies of the objects with those ids, later by shift, on the row of each when it is free there and like something new
+//otherwise. new_ids are the ids the copies get
+void waytator_video_objects_add_copies(GArray      *objects,
+                                       const guint *ids,
+                                       const guint *new_ids,
+                                       guint        n_ids,
+                                       gint64       shift);
+//takes objects off their rows and adds them again in front of everything at their time, each above the last
+void waytator_video_objects_raise(GArray      *objects,
+                                  const guint *ids,
+                                  guint        n_ids);
+
+//where a drag up or down on the rail points, for a row of what is dragged
+typedef struct {
+  //how many rows down, or up when it is negative
+  int rows;
+  //between that row and the next one, for a new row, also when there would be room on it
+  gboolean between;
+  //which side of that row a new one goes, when it is between two or there is no room
+  gboolean above;
+} WaytatorVideoRowAim;
+
+//finds rows for objects whose times were changed, everything being on the rows it was on before. what moves together from
+//one row stays together, in the order the rows were. with an aim they go there. with NULL they stay where they are, or go to
+//the nearest row beneath that is free, or a new one there. landings has room for n_ids, or is NULL, and gets where each
+//comes to lie among the rows as they were: twice the row, or twice the row and one more for a new one right beneath it, so
+//-1 is above the first
+void waytator_video_objects_drop(GArray                    *objects,
+                                 const guint               *ids,
+                                 guint                      n_ids,
+                                 const WaytatorVideoRowAim *aim,
+                                 int                       *landings);
 
 //a blur averages the picture into cells that belong to the picture and not to its box, so they hold still while the
 //box is dragged. the preview and the export both take the cells from here, or the export would hide something else than

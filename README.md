@@ -243,7 +243,8 @@ Press the Annotate button at the start of the toolbar, or a tool's key. Then dra
 
 * an annotation shows for 3 seconds from there, a keyboard shortcut for 1.5, a blur until the end of the video
 * it gets a chip on the timeline's third track: drag it to another time, or drag an end to show it for longer or shorter
-* annotations that show at the same time get a row each. With more than three rows, scroll the track with the wheel, a finger or the bar at its end. `Shift` and the wheel scroll through time
+* drag a chip up or down to put it on another row, or between two rows for a new one. What is on a higher row is in front, only blurs are beneath everything. Something new goes on top
+* with more than three rows, scroll the track with the wheel, a finger or the bar at its end. `Shift` and the wheel scroll through time
 * click it, on the video or on the timeline, to move, resize, turn or recolor it, also before you press Annotate. The buttons beside it edit its words, put a copy right after it, or delete it
 * cut, move or speed up the footage and its annotations go along
 
