@@ -55,8 +55,8 @@ gboolean waytator_video_annotate_get_active(WaytatorVideoAnnotate *self);
 //lets go of the selection, save for Select, so set the tool before the selection
 void waytator_video_annotate_set_style(WaytatorVideoAnnotate            *self,
                                        const WaytatorVideoAnnotateStyle *style);
-//the keys that hold a shape, a turn or a move to straight ones while down, 0 for none, and whether a pen draws thicker
-//the harder it presses
+//the keys that hold a shape or a turn to straight ones while they are down, and keep a move from stopping at the middle
+//of the picture, 0 for none. and whether a pen draws thicker the harder it presses
 void waytator_video_annotate_set_input(WaytatorVideoAnnotate *self,
                                        GdkModifierType        snap_modifiers,
                                        gboolean               pen_pressure);
