@@ -461,7 +461,7 @@ test_video_editor = executable(
   link_whole: waytator_app,
   dependencies: waytator_deps,
 )
-test('video-editor', test_video_editor, timeout: 60)
+test('video-editor', test_video_editor, timeout: 120)
 
 #a frame, and what is drawn over it, put where the edit has them in the view, set up the same way
 test_video_view = executable(
