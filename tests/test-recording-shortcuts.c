@@ -308,6 +308,7 @@ static struct {
   guint edits;
   gboolean copy;
   guint overs;
+  int percent;
   WaytatorWindow *window;
 } ended;
 
@@ -413,9 +414,30 @@ over(gpointer user_data)
   ended.overs++;
 }
 
+//what the recording's bar says about how far saving it is, 0 for nothing
+static int
+get_percent(GtkWidget *widget)
+{
+  int percent = 0;
+
+  if (GTK_IS_LABEL(widget) && sscanf(gtk_label_get_text(GTK_LABEL(widget)), "Saving %d%%", &percent) == 1)
+    return percent;
+  for (GtkWidget *child = gtk_widget_get_first_child(widget); child != NULL && percent == 0;
+       child = gtk_widget_get_next_sibling(child))
+    percent = get_percent(child);
+  return percent;
+}
+
 static gboolean
 is_over(void)
 {
+  GListModel *toplevels = gtk_window_get_toplevels();
+
+  for (guint i = 0; i < g_list_model_get_n_items(toplevels); i++) {
+    g_autoptr(GtkWidget) toplevel = g_list_model_get_item(toplevels, i);
+
+    ended.percent = MAX(ended.percent, get_percent(toplevel));
+  }
   return ended.overs > 0;
 }
 
@@ -818,6 +840,11 @@ test_whole_way(Fixture      *fixture,
   waytator_recording_end();
   wait_until(is_over);
 
+  //the editor says that itself
+  if (way->editor)
+    g_assert_cmpint(ended.percent, ==, 0);
+  else
+    g_assert_cmpint(ended.percent, >, 0);
   if (!way->editor) {
     g_assert_cmpuint(ended.edits, ==, 0);
     assert_file_shows(fixture->path, pressed);

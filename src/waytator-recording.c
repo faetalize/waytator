@@ -155,7 +155,7 @@ waytator_recording_fail(WaytatorRecording *rec,
 {
   g_printerr("Recording failed: %s\n", reason);
   if (rec->notification != NULL)
-    waytator_notification_post(rec->notification, "Recording failed", reason);
+    waytator_notification_post(rec->notification, "Recording failed", reason, FALSE);
   waytator_recording_free(rec);
 }
 
@@ -302,7 +302,7 @@ waytator_recording_saved(WaytatorRecording *rec)
       waytator_recording_append_shortcuts(body, rec);
       g_printerr("%s\n", body->str);
       if (rec->notification != NULL)
-        waytator_notification_post(rec->notification, "The recording has no shortcuts on it", body->str);
+        waytator_notification_post(rec->notification, "The recording has no shortcuts on it", body->str, FALSE);
     }
     //without an editor to open it is only saved and copied. with one the shortcuts are its to put on the picture, and so
     //is the copy that has them
@@ -357,6 +357,16 @@ waytator_recording_copy(WaytatorRecording *rec)
 }
 
 static void
+waytator_recording_export_progress(double   fraction,
+                                   gpointer user_data)
+{
+  WaytatorRecording *rec = user_data;
+
+  if (rec->bar != NULL)
+    waytator_recording_bar_set_saving(rec->bar, fraction);
+}
+
+static void
 waytator_recording_exported(GObject      *source_object,
                             GAsyncResult *result,
                             gpointer      user_data)
@@ -406,12 +416,20 @@ waytator_recording_stopped(GObject      *source_object,
     return;
   }
 
-  //this can take as long as the recording did, and the bar goes on saying that it is being saved
-  if (rec->bar == NULL && rec->notification != NULL)
+  //this can take as long as the recording did, and the bar goes on saying that it is being saved. without layer shell the
+  //bar is a window like any other, which waytator's own have just come back in front of
+  if ((rec->bar == NULL || !gtk_layer_is_supported()) && rec->notification != NULL)
     waytator_notification_post(rec->notification,
                                "Saving the recording",
-                               "The shortcuts you pressed are being put on it.");
-  waytator_recorded_export_async(rec->file, rec->settings.recording_rate, NULL, waytator_recording_exported, rec);
+                               "The shortcuts you pressed are being put on it.",
+                               TRUE);
+  waytator_recorded_export_async(rec->file,
+                                 rec->settings.recording_rate,
+                                 NULL,
+                                 waytator_recording_export_progress,
+                                 rec,
+                                 waytator_recording_exported,
+                                 rec);
 }
 
 //the shortcuts that were pressed while it was recorded go in the file. it listens from before the countdown on, and what was
@@ -448,7 +466,7 @@ waytator_recording_stop(WaytatorRecording *rec)
   rec->state = WAYTATOR_RECORDING_SAVING;
   waytator_recording_changed(rec);
   if (rec->bar != NULL)
-    waytator_recording_bar_set_saving(rec->bar);
+    waytator_recording_bar_set_saving(rec->bar, 0.0);
   waytator_recorder_stop_async(rec->recorder, waytator_recording_stopped, rec);
 }
 

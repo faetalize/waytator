@@ -9,6 +9,8 @@
 typedef struct {
   GFile *file;
   int rate;
+  WaytatorVideoExportProgress progress;
+  gpointer progress_data;
 } WaytatorRecordedExport;
 
 static void
@@ -90,18 +92,20 @@ waytator_recorded_export_opened(GObject      *source_object,
                               export->file,
                               NULL,
                               cancellable,
-                              NULL,
-                              NULL,
+                              export->progress,
+                              export->progress_data,
                               waytator_recorded_export_exported,
                               g_steal_pointer(&task));
 }
 
 void
-waytator_recorded_export_async(GFile              *file,
-                               int                 rate,
-                               GCancellable       *cancellable,
-                               GAsyncReadyCallback callback,
-                               gpointer            user_data)
+waytator_recorded_export_async(GFile                      *file,
+                               int                         rate,
+                               GCancellable               *cancellable,
+                               WaytatorVideoExportProgress progress,
+                               gpointer                    progress_data,
+                               GAsyncReadyCallback         callback,
+                               gpointer                    user_data)
 {
   GTask *task = g_task_new(NULL, cancellable, callback, user_data);
   g_autofree char *path = g_file_get_path(file);
@@ -109,6 +113,8 @@ waytator_recorded_export_async(GFile              *file,
 
   export->file = g_object_ref(file);
   export->rate = rate;
+  export->progress = progress;
+  export->progress_data = progress_data;
   g_task_set_source_tag(task, waytator_recorded_export_async);
   g_task_set_task_data(task, export, waytator_recorded_export_free);
   waytator_video_source_open_async(path, cancellable, waytator_recorded_export_opened, task);

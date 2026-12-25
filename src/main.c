@@ -130,7 +130,7 @@ app_command_line_notify(GApplication            *app,
   if (notification == NULL)
     return;
 
-  waytator_notification_post(notification, "Waytator command failed", message);
+  waytator_notification_post(notification, "Waytator command failed", message, FALSE);
   waytator_notification_free(notification);
   //with nothing left open this waytator quits right after, the notification has to be out first
   g_dbus_connection_flush_sync(g_application_get_dbus_connection(app), NULL, NULL);
