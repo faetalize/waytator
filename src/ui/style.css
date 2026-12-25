@@ -787,6 +787,22 @@ videotimeline > accent {
   color: alpha(white, 0.35);
 }
 
+/* a popover of a button in the strip has the theme's own colours, the shapes in theirs too */
+.video-editor popover button.flat {
+  color: inherit;
+}
+
+/* the tools to annotate with, inside the strip, which has a tool group's padding already */
+.video-editor .tool-group .tool-group {
+  padding: 0;
+}
+
+/* the editor sets how wide these are, and closes them up in a narrow window like the image tools' dock */
+.video-editor .video-tools button.flat,
+.video-editor .video-tools menubutton > button {
+  min-width: 28px;
+}
+
 .video-editor button.video-text-button {
   min-width: 0;
   padding: 0 12px;
@@ -822,11 +838,6 @@ videotimeline > accent {
   color: white;
   font-size: 0.9em;
   font-weight: 600;
-}
-
-/* smaller still on a narrow window, before the buttons to the start and the end have to go */
-.video-time.video-time-small {
-  font-size: 0.8em;
 }
 
 .video-footer {

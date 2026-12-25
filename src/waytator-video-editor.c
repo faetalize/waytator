@@ -8,6 +8,7 @@
 
 #include <gio/gunixoutputstream.h>
 
+#include "waytator-annotate.h"
 #include "waytator-video-audio.h"
 #include "waytator-video-cache.h"
 #include "waytator-video-copy.h"
@@ -19,6 +20,7 @@
 #include "waytator-video-thumbnails.h"
 #include "waytator-video-timeline.h"
 #include "waytator-video-view.h"
+#include "waytator-video-writer.h"
 
 //how tall timeline thumbnails are made, enough for the rail on a screen at twice the scale
 #define WAYTATOR_VIDEO_THUMBNAIL_HEIGHT 96
@@ -32,6 +34,17 @@ static const double waytator_video_speed_steps[] = {
   10.0, 12.0, 16.0,
 };
 
+//what is left free under the picture while annotating: the options are 42 high, with this above and below them
+#define WAYTATOR_VIDEO_OPTIONS_MARGIN 8
+#define WAYTATOR_VIDEO_OPTIONS_ROOM (42 + 2 * WAYTATOR_VIDEO_OPTIONS_MARGIN)
+//a size changed with the keys or the wheel is one step to undo until this long without another change, in milliseconds
+#define WAYTATOR_VIDEO_RESTYLE_PAUSE 600
+
+//a tool in the strip, and what it closes up to in a narrow window
+#define WAYTATOR_VIDEO_TOOL_WIDTH 32
+#define WAYTATOR_VIDEO_TOOL_WIDTH_TIGHT 28
+//how much smaller the time gets in a narrow window
+#define WAYTATOR_VIDEO_SMALL_TIME 0.88
 #define WAYTATOR_VIDEO_CONTROLS_GAP 10
 //the panel's margins either side, which the controls fit inside
 #define WAYTATOR_VIDEO_PANEL_MARGINS 32
@@ -51,6 +64,8 @@ struct _WaytatorVideoPanel {
 
   //playback has a row of its own above the strip
   gboolean apart;
+  //the room kept for the tools, those showing or the wider ones that can take their place
+  int tools_room;
 };
 
 G_DEFINE_FINAL_TYPE(WaytatorVideoPanel, waytator_video_panel, GTK_TYPE_WIDGET)
@@ -222,10 +237,11 @@ waytator_video_panel_size_allocate(GtkWidget *widget,
   waytator_video_controls_place(children.zoom, width - padding - zoom, top, zoom, strip);
   if (!self->apart) {
     //in the middle of the strip, or as near it as the tools and the zoom either side let it be
+    const int room = MAX(tools, self->tools_room);
     const int x = CLAMP((width - transport) / 2,
-                        padding + tools + WAYTATOR_VIDEO_CONTROLS_GAP,
+                        padding + room + WAYTATOR_VIDEO_CONTROLS_GAP,
                         MAX(width - padding - zoom - WAYTATOR_VIDEO_CONTROLS_GAP - transport,
-                            padding + tools + WAYTATOR_VIDEO_CONTROLS_GAP));
+                            padding + room + WAYTATOR_VIDEO_CONTROLS_GAP));
 
     waytator_video_controls_place(children.transport, x, top, transport, strip);
   }
@@ -243,8 +259,13 @@ waytator_video_panel_size_allocate(GtkWidget *widget,
 static void
 waytator_video_panel_set_apart(WaytatorVideoPanel *self,
                                GtkWidget          *transport,
-                               gboolean            apart)
+                               gboolean            apart,
+                               int                 tools_room)
 {
+  if (self->tools_room != tools_room) {
+    self->tools_room = tools_room;
+    gtk_widget_queue_allocate(GTK_WIDGET(self));
+  }
   if (self->apart == apart)
     return;
 
@@ -288,6 +309,7 @@ struct _WaytatorVideoEditor {
   GtkWidget parent_instance;
 
   GtkWidget *root;
+  GtkWidget *picture_overlay;
   WaytatorVideoView *view;
   GtkWidget *loading_box;
   GtkLabel *loading_label;
@@ -305,6 +327,9 @@ struct _WaytatorVideoEditor {
   GtkLabel *time_label;
   GtkLabel *rate_label;
   GtkWidget *tools_group;
+  GtkToggleButton *annotate_button;
+  GtkWidget *annotate_separator;
+  GtkWidget *footage_tools;
   GtkWidget *tools_separator;
   GtkLabel *scope_label;
   GtkButton *delete_button;
@@ -348,6 +373,28 @@ struct _WaytatorVideoEditor {
   WaytatorVideoWaveform *waveform;
   WaytatorVideoProxy *proxy;
   gboolean cropping;
+
+  //the tools to annotate with are in the strip. the rest of these are made the first time that happens, so a video that
+  //is only cut costs nothing of them
+  gboolean annotating;
+  WaytatorVideoAnnotate *annotate;
+  WaytatorVideoWriter *writer;
+  //beside the selected objects
+  GtkWidget *selection_actions;
+  GtkWidget *selection_edit_button;
+  //the window's, lent to this
+  GtkWidget *tools;
+  GtkWidget *options;
+  //holds the options over the bottom of the picture
+  GtkWidget *options_slot;
+  //a finger or a button is down on the options, and what is changed until it comes up undoes as one
+  gboolean options_held;
+  //what is down is on a button
+  gboolean options_button;
+  guint restyle_id;
+  //set while the rail is told what is selected on the video, so it isn't taken for a choice made on the rail
+  gboolean telling_rail;
+
   GCancellable *export_cancellable;
   //what Copy last made of the open video
   WaytatorVideoCopy *copy;
@@ -366,11 +413,14 @@ G_DEFINE_FINAL_TYPE(WaytatorVideoEditor, waytator_video_editor, GTK_TYPE_WIDGET)
 enum {
   PROP_0,
   PROP_CROPPING,
+  PROP_ANNOTATING,
   N_PROPS,
 };
 
 enum {
   SIGNAL_CHANGED,
+  SIGNAL_OPTIONS_CHANGED,
+  SIGNAL_PICK_TOOL,
   N_SIGNALS,
 };
 
@@ -517,6 +567,70 @@ waytator_video_editor_set_changed(GtkWidget *widget,
 
 static void waytator_video_editor_stop_adjusting(WaytatorVideoEditor *self);
 
+//a length as people say it, 3.00 s, and from a minute on like a time
+static char *
+waytator_video_format_length(gint64 length)
+{
+  char text[G_ASCII_DTOSTR_BUF_SIZE];
+
+  if (length >= 60 * WAYTATOR_VIDEO_SECOND)
+    return waytator_video_format_time(length, length);
+
+  g_ascii_formatd(text, sizeof text, "%.2f", (double) length / WAYTATOR_VIDEO_SECOND);
+  return g_strdup_printf("%s s", text);
+}
+
+//the objects selected on the rail and when they show, live while they are dragged there. NULL for none
+static char *
+waytator_video_editor_describe_objects(WaytatorVideoEditor *self,
+                                       WaytatorVideoState  *state)
+{
+  const gint64 duration = waytator_video_state_get_duration(state);
+  const WaytatorVideoPlacedObject *first = NULL;
+  gboolean one_word = TRUE;
+  gint64 start = 0;
+  gint64 end = 0;
+  guint found = 0;
+  guint n;
+  const guint *ids = waytator_video_timeline_get_selected_objects(self->timeline, &n);
+  g_autofree char *what = NULL;
+  g_autofree char *length = NULL;
+  g_autofree char *from = NULL;
+  g_autofree char *to = NULL;
+
+  for (guint i = 0; i < n; i++) {
+    const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(waytator_video_state_get_objects(state), ids[i]);
+    WaytatorTool tool;
+
+    if (placed == NULL)
+      continue;
+
+    if (first == NULL) {
+      first = placed;
+      start = placed->start;
+      end = placed->end;
+    }
+    tool = waytator_video_object_get_stroke(placed->object)->tool;
+    //what shares a chip on the rail, see waytator_video_lanes_new
+    one_word &= (tool == WAYTATOR_TOOL_BRUSH || tool == WAYTATOR_TOOL_MARKER)
+             && placed->start == first->start && placed->end == first->end;
+    start = MIN(start, placed->start);
+    end = MAX(end, placed->end);
+    found++;
+  }
+  if (found == 0)
+    return NULL;
+
+  if (found == 1)
+    what = g_strdup(waytator_annotate_get_tool_name(waytator_video_object_get_stroke(first->object)->tool));
+  else
+    what = g_strdup_printf("%u %s", found, one_word ? "strokes" : "annotations");
+  length = waytator_video_format_length(end - start);
+  from = waytator_video_format_time(start, duration);
+  to = waytator_video_format_time(end, duration);
+  return g_strdup_printf("%s, %s, %s to %s", what, length, from, to);
+}
+
 static void
 waytator_video_editor_update_controls(WaytatorVideoEditor *self)
 {
@@ -536,6 +650,7 @@ waytator_video_editor_update_controls(WaytatorVideoEditor *self)
   gboolean speed_changed = FALSE;
   gboolean sound_changed = FALSE;
   g_autoptr(GArray) spans = NULL;
+  g_autofree char *objects = NULL;
   const char *icon;
   gint64 length = 0;
   guint join;
@@ -574,7 +689,10 @@ waytator_video_editor_update_controls(WaytatorVideoEditor *self)
   }
 
   //with nothing selected the tools change the whole video, which their menus say
-  if (selection) {
+  objects = waytator_video_editor_describe_objects(self, state);
+  if (objects != NULL) {
+    gtk_label_set_text(self->scope_label, objects);
+  } else if (selection) {
     g_autofree char *total = waytator_video_format_time(length, length);
     g_autofree char *text = spans->len > 1
                           ? g_strdup_printf("%u pieces, %s selected", spans->len, total)
@@ -755,6 +873,8 @@ waytator_video_editor_edit_changed(WaytatorVideoEdit *edit,
   waytator_video_editor_update_controls(self);
   waytator_video_editor_update_time(self);
   g_signal_emit(self, waytator_video_editor_signals[SIGNAL_CHANGED], 0);
+  if (self->annotating)
+    g_signal_emit(self, waytator_video_editor_signals[SIGNAL_OPTIONS_CHANGED], 0);
 }
 
 static void
@@ -781,6 +901,18 @@ waytator_video_editor_player_error(WaytatorVideoPlayer *player,
   gtk_widget_set_visible(self->loading_box, TRUE);
 }
 
+//the view before what is done on it, which goes by the step the view shows
+static void
+waytator_video_editor_update_playhead(WaytatorVideoEditor *self)
+{
+  const gint64 position = waytator_video_player_get_position(self->player);
+
+  waytator_video_timeline_set_playhead(self->timeline, position);
+  waytator_video_view_set_position(self->view, position);
+  if (self->annotate != NULL)
+    waytator_video_annotate_set_playhead(self->annotate, position, waytator_video_player_get_playing(self->player));
+}
+
 static void
 waytator_video_editor_position_changed(GObject    *object,
                                        GParamSpec *pspec,
@@ -791,8 +923,7 @@ waytator_video_editor_position_changed(GObject    *object,
   (void) object;
   (void) pspec;
 
-  waytator_video_timeline_set_playhead(self->timeline, waytator_video_player_get_position(self->player));
-  waytator_video_view_set_position(self->view, waytator_video_player_get_position(self->player));
+  waytator_video_editor_update_playhead(self);
   waytator_video_editor_update_time(self);
 }
 
@@ -811,6 +942,7 @@ waytator_video_editor_playing_changed(GObject    *object,
                            playing ? "media-playback-pause-symbolic" : "media-playback-start-symbolic");
   gtk_widget_set_tooltip_text(GTK_WIDGET(self->play_button), playing ? "Pause (Space)" : "Play (Space)");
   waytator_video_timeline_set_following(self->timeline, playing);
+  waytator_video_editor_update_playhead(self);
 }
 
 static void
@@ -845,9 +977,12 @@ static void
 waytator_video_editor_selection_changed(WaytatorVideoTimeline *timeline,
                                         gpointer               user_data)
 {
-  (void) timeline;
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
 
-  waytator_video_editor_update_controls(WAYTATOR_VIDEO_EDITOR(user_data));
+  //the strip follows what is worked with. this also comes when objects take over the selection
+  if (waytator_video_timeline_get_n_ranges(timeline) > 0)
+    waytator_video_editor_set_annotating(self, FALSE);
+  waytator_video_editor_update_controls(self);
 }
 
 static GdkTexture *
@@ -947,11 +1082,616 @@ waytator_video_editor_set_cropping(WaytatorVideoEditor *self,
   if (self->cropping == cropping)
     return;
 
+  if (cropping)
+    waytator_video_editor_set_annotating(self, FALSE);
   self->cropping = cropping;
   waytator_video_view_set_cropping(self->view, cropping);
   gtk_widget_set_visible(self->crop_status, cropping);
   gtk_toggle_button_set_active(self->transform_button, cropping);
   g_object_notify_by_pspec(G_OBJECT(self), waytator_video_editor_props[PROP_CROPPING]);
+}
+
+//--- annotating
+
+static gboolean waytator_video_editor_fold(gpointer user_data);
+static void waytator_video_editor_adjust(WaytatorVideoEditor *self,
+                                         GtkWidget           *slider);
+
+gboolean
+waytator_video_editor_can_annotate(WaytatorVideoEditor *self)
+{
+  g_return_val_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self), FALSE);
+
+  return self->player != NULL && self->edit != NULL && !waytator_video_edit_is_locked(self->edit);
+}
+
+gboolean
+waytator_video_editor_get_annotating(WaytatorVideoEditor *self)
+{
+  g_return_val_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self), FALSE);
+
+  return self->annotating;
+}
+
+//ends what still counts as one change: a slider's drag, a run of nudges
+static void
+waytator_video_editor_settle_changes(WaytatorVideoEditor *self)
+{
+  waytator_video_editor_stop_adjusting(self);
+  if (self->annotate != NULL)
+    waytator_video_annotate_settle(self->annotate);
+}
+
+void
+waytator_video_editor_settle(WaytatorVideoEditor *self)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
+
+  waytator_video_editor_settle_changes(self);
+  if (self->annotate != NULL)
+    waytator_video_annotate_finish_writing(self->annotate, TRUE);
+}
+
+//TRUE when objects are what is selected, whether they could be deleted or not
+static gboolean
+waytator_video_editor_delete_objects(WaytatorVideoEditor *self)
+{
+  guint n;
+
+  waytator_video_timeline_get_selected_objects(self->timeline, &n);
+  if (n == 0)
+    return FALSE;
+
+  if (self->annotate != NULL)
+    waytator_video_annotate_delete(self->annotate);
+  return TRUE;
+}
+
+static void
+waytator_video_editor_update_selection_actions(WaytatorVideoEditor *self)
+{
+  WaytatorVideoAnnotateStyle style;
+  WaytatorSelectArea area;
+  guint n;
+
+  waytator_video_annotate_get_selected(self->annotate, &n);
+  gtk_widget_set_visible(self->selection_actions,
+                         waytator_video_annotate_get_selection_area(self->annotate, &area));
+  if (waytator_video_annotate_get_selected_style(self->annotate, &style)) {
+    const gboolean keys = style.tool == WAYTATOR_TOOL_KEYS;
+
+    gtk_widget_set_visible(self->selection_edit_button, n == 1 && (keys || style.tool == WAYTATOR_TOOL_TEXT));
+    gtk_button_set_icon_name(GTK_BUTTON(self->selection_edit_button), waytator_annotate_get_icon_name(style.tool));
+    gtk_widget_set_tooltip_text(self->selection_edit_button, keys ? "Edit shortcut" : "Edit text");
+  }
+  gtk_widget_queue_allocate(self->picture_overlay);
+}
+
+//asked while the picture is laid out: the buttons go beside what is selected, clear of the options
+static gboolean
+waytator_video_editor_place_overlay(GtkOverlay   *overlay,
+                                    GtkWidget    *widget,
+                                    GdkRectangle *allocation,
+                                    gpointer      user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+  WaytatorSelectArea free_area = { 0 };
+  WaytatorSelectArea area;
+  GtkRequisition size;
+  graphene_point_t origin;
+  double x;
+  double y;
+
+  if (widget != self->selection_actions
+      || !waytator_video_annotate_get_selection_area(self->annotate, &area)
+      || !gtk_widget_compute_point(GTK_WIDGET(self->view), GTK_WIDGET(overlay), &GRAPHENE_POINT_INIT(0, 0), &origin))
+    return FALSE;
+
+  gtk_widget_get_preferred_size(widget, NULL, &size);
+  free_area.right = gtk_widget_get_width(GTK_WIDGET(self->view));
+  free_area.bottom = gtk_widget_get_height(GTK_WIDGET(self->view)) - WAYTATOR_VIDEO_OPTIONS_ROOM;
+  waytator_select_place_actions(&area, &free_area, size.width, size.height, WAYTATOR_ANNOTATE_ACTIONS_GAP, &x, &y);
+  //neither under nor over it, which on the small picture of a short window is most of the time: then beside it, where a
+  //wide window has room
+  if (y < area.bottom && y + size.height > area.top) {
+    if (area.right + WAYTATOR_ANNOTATE_ACTIONS_GAP + size.width <= free_area.right)
+      x = area.right + WAYTATOR_ANNOTATE_ACTIONS_GAP;
+    else if (area.left - WAYTATOR_ANNOTATE_ACTIONS_GAP - size.width >= free_area.left)
+      x = area.left - WAYTATOR_ANNOTATE_ACTIONS_GAP - size.width;
+  }
+  *allocation = (GdkRectangle) {
+    (int) lround(origin.x + x), (int) lround(origin.y + y), size.width, size.height,
+  };
+  return TRUE;
+}
+
+static void
+waytator_video_editor_area_changed(WaytatorVideoAnnotate *annotate,
+                                   gpointer               user_data)
+{
+  (void) annotate;
+
+  waytator_video_editor_update_selection_actions(WAYTATOR_VIDEO_EDITOR(user_data));
+}
+
+//what is selected on the video and on the rail is one selection, and this is the way from the first to the second
+static void
+waytator_video_editor_video_selection_changed(WaytatorVideoAnnotate *annotate,
+                                              gpointer               user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+  guint n;
+  const guint *ids = waytator_video_annotate_get_selected(annotate, &n);
+
+  waytator_video_editor_stop_adjusting(self);
+  self->telling_rail = TRUE;
+  waytator_video_timeline_set_selected_objects(self->timeline, ids, n);
+  self->telling_rail = FALSE;
+  waytator_video_editor_update_selection_actions(self);
+  waytator_video_editor_update_controls(self);
+  g_signal_emit(self, waytator_video_editor_signals[SIGNAL_OPTIONS_CHANGED], 0);
+}
+
+//something was pressed on the video. the keys go to it from then on, not to what was typed in before
+static void
+waytator_video_editor_annotate_pause(WaytatorVideoAnnotate *annotate,
+                                     gpointer               user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+
+  (void) annotate;
+
+  waytator_video_editor_stop_adjusting(self);
+  if (self->player != NULL)
+    waytator_video_player_pause(self->player);
+  gtk_widget_grab_focus(GTK_WIDGET(self->view));
+}
+
+static void
+waytator_video_editor_annotate_seek(WaytatorVideoAnnotate *annotate,
+                                    gint64                 time,
+                                    gpointer               user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+
+  (void) annotate;
+
+  if (self->player != NULL)
+    waytator_video_player_seek(self->player, time, FALSE);
+}
+
+static void
+waytator_video_editor_edit_words_clicked(GtkButton *button,
+                                         gpointer   user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+  guint n;
+  const guint *ids = waytator_video_annotate_get_selected(self->annotate, &n);
+
+  (void) button;
+
+  if (n > 0)
+    waytator_video_annotate_write_object(self->annotate, ids[0]);
+}
+
+static void
+waytator_video_editor_duplicate_clicked(GtkButton *button,
+                                        gpointer   user_data)
+{
+  (void) button;
+
+  waytator_video_annotate_duplicate(WAYTATOR_VIDEO_EDITOR(user_data)->annotate);
+}
+
+static void
+waytator_video_editor_delete_clicked(GtkButton *button,
+                                     gpointer   user_data)
+{
+  (void) button;
+
+  waytator_video_annotate_delete(WAYTATOR_VIDEO_EDITOR(user_data)->annotate);
+}
+
+static GtkWidget *
+waytator_video_editor_add_selection_button(WaytatorVideoEditor *self,
+                                           const char          *icon_name,
+                                           const char          *tooltip,
+                                           GCallback            clicked)
+{
+  GtkWidget *button = gtk_button_new_from_icon_name(icon_name);
+
+  gtk_widget_set_tooltip_text(button, tooltip);
+  gtk_widget_add_css_class(button, "flat");
+  //the video keeps the keyboard, so Delete, Escape and Enter go on working after a click
+  gtk_widget_set_focusable(button, FALSE);
+  gtk_widget_set_focus_on_click(button, FALSE);
+  g_signal_connect(button, "clicked", clicked, self);
+  gtk_box_append(GTK_BOX(self->selection_actions), button);
+  return button;
+}
+
+//a press anywhere in the editor begins something else, so it is a step of its own to undo. ahead of everything it could
+//be on
+static gboolean
+waytator_video_editor_pressed(GtkEventControllerLegacy *controller,
+                              GdkEvent                 *event,
+                              gpointer                  user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+  const GdkEventType type = gdk_event_get_event_type(event);
+
+  (void) controller;
+
+  if ((type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN)
+      && self->adjusting == self->options_slot)
+    waytator_video_editor_stop_adjusting(self);
+  if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN)
+    waytator_video_annotate_settle(self->annotate);
+  return FALSE;
+}
+
+static gboolean
+waytator_video_editor_restyle_done(gpointer user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+  GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
+  GtkWidget *focus = root != NULL ? gtk_root_get_focus(root) : NULL;
+
+  self->restyle_id = 0;
+  if (self->adjusting == self->options_slot)
+    waytator_video_editor_stop_adjusting(self);
+  //a slider takes the keyboard when it is dragged and a spinner when its buttons are pressed, and the arrows are the
+  //playhead's. a list that is open keeps it, and so does a number that was clicked to type another
+  if (focus != NULL
+      && gtk_widget_is_ancestor(focus, self->options_slot)
+      && gtk_widget_get_native(focus) == gtk_widget_get_native(self->options_slot)
+      && (!GTK_IS_EDITABLE(focus) || self->options_button))
+    gtk_widget_grab_focus(GTK_WIDGET(self->view));
+  return G_SOURCE_REMOVE;
+}
+
+static void
+waytator_video_editor_finish_restyle_in(WaytatorVideoEditor *self,
+                                        guint                milliseconds)
+{
+  g_clear_handle_id(&self->restyle_id, g_source_remove);
+  self->restyle_id = g_timeout_add(milliseconds, waytator_video_editor_restyle_done, self);
+}
+
+static gboolean
+waytator_video_editor_is_on_button(GtkWidget *widget,
+                                   GdkEvent  *event)
+{
+  GtkNative *native = gtk_widget_get_native(widget);
+  graphene_point_t point;
+  double surface_x;
+  double surface_y;
+  double x;
+  double y;
+  GtkWidget *picked;
+
+  if (gdk_event_get_surface(event) != gtk_native_get_surface(native) || !gdk_event_get_position(event, &x, &y))
+    return FALSE;
+
+  gtk_native_get_surface_transform(native, &surface_x, &surface_y);
+  if (!gtk_widget_compute_point(GTK_WIDGET(native), widget, &GRAPHENE_POINT_INIT(x - surface_x, y - surface_y), &point))
+    return FALSE;
+
+  picked = gtk_widget_pick(widget, point.x, point.y, GTK_PICK_DEFAULT);
+  return picked != NULL && gtk_widget_get_ancestor(picked, GTK_TYPE_BUTTON) != NULL;
+}
+
+static gboolean
+waytator_video_editor_options_event(GtkEventControllerLegacy *controller,
+                                    GdkEvent                 *event,
+                                    gpointer                  user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+
+  (void) controller;
+
+  switch (gdk_event_get_event_type(event)) {
+  case GDK_BUTTON_PRESS:
+  case GDK_TOUCH_BEGIN:
+    self->options_held = TRUE;
+    self->options_button = waytator_video_editor_is_on_button(self->options_slot, event);
+    break;
+  case GDK_BUTTON_RELEASE:
+  case GDK_TOUCH_END:
+  case GDK_TOUCH_CANCEL:
+    self->options_held = FALSE;
+    //once what is under it had its turn, the release can still change something
+    waytator_video_editor_finish_restyle_in(self, 0);
+    break;
+  default:
+    break;
+  }
+  return FALSE;
+}
+
+static void
+waytator_video_editor_make_annotate(WaytatorVideoEditor *self)
+{
+  GtkEventController *presses = gtk_event_controller_legacy_new();
+  GtkEventController *options = gtk_event_controller_legacy_new();
+
+  self->annotate = waytator_video_annotate_new(self->view);
+  waytator_video_annotate_set_edit(self->annotate, self->edit);
+  waytator_video_annotate_set_playhead(self->annotate,
+                                       waytator_video_player_get_position(self->player),
+                                       waytator_video_player_get_playing(self->player));
+
+  self->options_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_set_halign(self->options_slot, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign(self->options_slot, GTK_ALIGN_END);
+  gtk_widget_set_margin_bottom(self->options_slot, WAYTATOR_VIDEO_OPTIONS_MARGIN);
+  gtk_overlay_add_overlay(GTK_OVERLAY(self->picture_overlay), self->options_slot);
+  gtk_event_controller_set_propagation_phase(options, GTK_PHASE_CAPTURE);
+  g_signal_connect(options, "event", G_CALLBACK(waytator_video_editor_options_event), self);
+  gtk_widget_add_controller(self->options_slot, options);
+
+  self->selection_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+  gtk_widget_add_css_class(self->selection_actions, "overlay-pill");
+  gtk_widget_add_css_class(self->selection_actions, "overlay-action-group");
+  gtk_widget_set_visible(self->selection_actions, FALSE);
+  self->selection_edit_button =
+    waytator_video_editor_add_selection_button(self, "waytator-text-symbolic", "Edit text",
+                                               G_CALLBACK(waytator_video_editor_edit_words_clicked));
+  waytator_video_editor_add_selection_button(self, "waytator-copy-symbolic", "Duplicate, right after it in time",
+                                             G_CALLBACK(waytator_video_editor_duplicate_clicked));
+  waytator_video_editor_add_selection_button(self, "user-trash-symbolic", "Delete",
+                                             G_CALLBACK(waytator_video_editor_delete_clicked));
+  gtk_overlay_add_overlay(GTK_OVERLAY(self->picture_overlay), self->selection_actions);
+  g_signal_connect(self->picture_overlay, "get-child-position", G_CALLBACK(waytator_video_editor_place_overlay), self);
+
+  gtk_event_controller_set_propagation_phase(presses, GTK_PHASE_CAPTURE);
+  g_signal_connect(presses, "event", G_CALLBACK(waytator_video_editor_pressed), self);
+  gtk_widget_add_controller(GTK_WIDGET(self), presses);
+
+  g_signal_connect(self->annotate, "selection-changed", G_CALLBACK(waytator_video_editor_video_selection_changed), self);
+  g_signal_connect(self->annotate, "area-changed", G_CALLBACK(waytator_video_editor_area_changed), self);
+  g_signal_connect(self->annotate, "pause", G_CALLBACK(waytator_video_editor_annotate_pause), self);
+  g_signal_connect(self->annotate, "seek", G_CALLBACK(waytator_video_editor_annotate_seek), self);
+  g_signal_connect(self->annotate, "writing-changed", G_CALLBACK(waytator_video_editor_area_changed), self);
+  self->writer = waytator_video_writer_new(self->annotate, GTK_WIDGET(self->view));
+}
+
+void
+waytator_video_editor_set_annotating(WaytatorVideoEditor *self,
+                                     gboolean             annotating)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
+
+  annotating = annotating && waytator_video_editor_can_annotate(self);
+  if (self->annotating == annotating) {
+    gtk_toggle_button_set_active(self->annotate_button, annotating);
+    return;
+  }
+
+  waytator_video_editor_settle_changes(self);
+  if (annotating) {
+    waytator_video_editor_set_cropping(self, FALSE);
+    //footage left selected would be what Delete cuts, out of sight of the tools for it
+    waytator_video_timeline_set_selection(self->timeline, 0, 0, WAYTATOR_VIDEO_RAIL_VIDEO);
+    if (self->annotate == NULL)
+      waytator_video_editor_make_annotate(self);
+  }
+
+  self->annotating = annotating;
+  waytator_video_view_set_annotating(self->view, annotating, WAYTATOR_VIDEO_OPTIONS_ROOM);
+  waytator_video_timeline_set_annotating(self->timeline, annotating);
+  gtk_toggle_button_set_active(self->annotate_button, annotating);
+  gtk_widget_set_visible(self->options_slot, annotating);
+  //sits where the options are in a narrow window
+  gtk_widget_set_margin_bottom(GTK_WIDGET(self->optimize_label), annotating ? 12 + WAYTATOR_VIDEO_OPTIONS_ROOM : 12);
+  //the window lends the tools, and says which of them is picked
+  g_object_notify_by_pspec(G_OBJECT(self), waytator_video_editor_props[PROP_ANNOTATING]);
+  waytator_video_annotate_set_active(self->annotate, annotating);
+
+  waytator_video_editor_fold(self);
+  waytator_video_editor_update_controls(self);
+  gtk_widget_grab_focus(GTK_WIDGET(self->view));
+}
+
+static gboolean
+waytator_video_editor_menu_closed_idle(gpointer user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+  GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(self));
+  GtkWidget *focus = root != NULL ? gtk_root_get_focus(root) : NULL;
+
+  //something else can have taken it since, like another menu or a dialog
+  if (root != NULL && (focus == NULL || gtk_widget_get_ancestor(focus, GTK_TYPE_MENU_BUTTON) != NULL))
+    gtk_widget_grab_focus(GTK_WIDGET(self->view));
+  return G_SOURCE_REMOVE;
+}
+
+//GTK gives the keyboard to the button of a menu that closes, where Space opens it again instead of playing. not before it
+//has
+static void
+waytator_video_editor_menu_toggled(GtkMenuButton *button,
+                                   GParamSpec    *pspec,
+                                   gpointer       user_data)
+{
+  (void) pspec;
+
+  if (!gtk_menu_button_get_active(button))
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, waytator_video_editor_menu_closed_idle, g_object_ref(user_data), g_object_unref);
+}
+
+static void
+waytator_video_editor_watch_menus(WaytatorVideoEditor *self,
+                                  GtkWidget           *box,
+                                  gboolean             watch)
+{
+  for (GtkWidget *child = gtk_widget_get_first_child(box); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+    if (!GTK_IS_MENU_BUTTON(child))
+      continue;
+    if (watch)
+      g_signal_connect(child, "notify::active", G_CALLBACK(waytator_video_editor_menu_toggled), self);
+    else
+      g_signal_handlers_disconnect_by_func(child, waytator_video_editor_menu_toggled, self);
+  }
+}
+
+//-1 for as wide as they are by themselves
+static void
+waytator_video_tools_set_width(GtkWidget *box,
+                               int        width)
+{
+  for (GtkWidget *child = gtk_widget_get_first_child(box); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+    if (GTK_IS_BUTTON(child) || GTK_IS_MENU_BUTTON(child))
+      gtk_widget_set_size_request(child, width, -1);
+  }
+}
+
+void
+waytator_video_editor_lend_tools(WaytatorVideoEditor *self,
+                                 GtkWidget           *tools,
+                                 GtkWidget           *options)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
+  g_return_if_fail(self->annotate != NULL);
+
+  if (self->tools != NULL) {
+    waytator_video_editor_watch_menus(self, self->tools, FALSE);
+    waytator_video_tools_set_width(self->tools, -1);
+    gtk_widget_set_visible(self->tools, TRUE);
+    gtk_box_remove(GTK_BOX(self->tools_group), self->tools);
+  }
+  if (self->options != NULL)
+    gtk_box_remove(GTK_BOX(self->options_slot), self->options);
+  self->tools = tools;
+  self->options = options;
+  if (tools != NULL) {
+    gtk_box_append(GTK_BOX(self->tools_group), tools);
+    waytator_video_editor_watch_menus(self, tools, TRUE);
+  }
+  if (options != NULL)
+    gtk_box_append(GTK_BOX(self->options_slot), options);
+}
+
+void
+waytator_video_editor_set_style(WaytatorVideoEditor              *self,
+                                const WaytatorVideoAnnotateStyle *style)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
+
+  if (self->annotate != NULL)
+    waytator_video_annotate_set_style(self->annotate, style);
+}
+
+void
+waytator_video_editor_set_input(WaytatorVideoEditor   *self,
+                                GdkModifierType        snap_modifiers,
+                                WaytatorPalmRejection *palm)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
+
+  if (self->annotate == NULL)
+    return;
+  waytator_video_annotate_set_input(self->annotate, snap_modifiers, TRUE);
+  waytator_video_annotate_set_palm_rejection(self->annotate, palm);
+}
+
+void
+waytator_video_editor_call_off_touches(WaytatorVideoEditor *self)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
+
+  if (self->annotate != NULL)
+    waytator_video_annotate_call_off_touches(self->annotate);
+}
+
+gboolean
+waytator_video_editor_get_selected_style(WaytatorVideoEditor        *self,
+                                         WaytatorVideoAnnotateStyle *style)
+{
+  g_return_val_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self), FALSE);
+
+  return self->annotating && waytator_video_annotate_get_selected_style(self->annotate, style);
+}
+
+void
+waytator_video_editor_restyle(WaytatorVideoEditor              *self,
+                              const WaytatorVideoAnnotateStyle *values,
+                              WaytatorVideoAnnotateField        fields,
+                              gboolean                          more_to_come)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
+
+  if (!waytator_video_editor_can_annotate(self) || self->annotate == NULL)
+    return;
+
+  if (!more_to_come) {
+    waytator_video_editor_settle_changes(self);
+    waytator_video_annotate_restyle(self->annotate, values, fields);
+    return;
+  }
+
+  waytator_video_editor_adjust(self, self->options_slot);
+  waytator_video_annotate_restyle(self->annotate, values, fields);
+  if (!self->options_held)
+    waytator_video_editor_finish_restyle_in(self, WAYTATOR_VIDEO_RESTYLE_PAUSE);
+}
+
+//what was picked on the rail: the tools to change it with come into the strip, and Select with them, so its options show
+//rather than those of the next thing drawn
+static void
+waytator_video_editor_take_rail_selection(WaytatorVideoEditor *self)
+{
+  guint n;
+  const guint *selected = waytator_video_timeline_get_selected_objects(self->timeline, &n);
+  g_autofree guint *ids = g_memdup2(selected, n * sizeof(guint));
+
+  if (n > 0) {
+    if (!waytator_video_editor_can_annotate(self))
+      return;
+    waytator_video_editor_set_annotating(self, TRUE);
+    //before the selection, which any other tool lets go of
+    g_signal_emit(self, waytator_video_editor_signals[SIGNAL_PICK_TOOL], 0, WAYTATOR_TOOL_SELECT);
+  }
+  if (self->annotate != NULL)
+    waytator_video_annotate_set_selected(self->annotate, ids, n);
+}
+
+static void
+waytator_video_editor_objects_selection_changed(WaytatorVideoTimeline *timeline,
+                                                gpointer               user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+
+  (void) timeline;
+
+  if (!self->telling_rail)
+    waytator_video_editor_take_rail_selection(self);
+  waytator_video_editor_update_controls(self);
+}
+
+static void
+waytator_video_editor_objects_clicked(WaytatorVideoTimeline *timeline,
+                                      gpointer               user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+
+  (void) timeline;
+
+  waytator_video_editor_set_annotating(self, TRUE);
+  //again for a chip that was selected already, for having just been drawn: now it is chosen by hand
+  waytator_video_editor_take_rail_selection(self);
+}
+
+static void
+waytator_video_editor_object_activated(WaytatorVideoTimeline *timeline,
+                                       guint                  id,
+                                       gpointer               user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+
+  (void) timeline;
+
+  if (self->annotating)
+    waytator_video_annotate_write_object(self->annotate, id);
 }
 
 //while a saving export runs: when it replaces the opened video, the editor opens that again and an edit made
@@ -961,8 +1701,12 @@ waytator_video_editor_set_locked(WaytatorVideoEditor *self,
                                  gboolean             locked)
 {
   waytator_video_editor_stop_adjusting(self);
-  if (locked)
+  if (locked) {
+    //a drag of objects puts them back, which a locked edit couldn't
+    waytator_video_timeline_escape(self->timeline);
+    waytator_video_editor_set_annotating(self, FALSE);
     waytator_video_editor_set_cropping(self, FALSE);
+  }
   waytator_video_edit_set_locked(self->edit, locked);
   gtk_widget_set_sensitive(self->tools_group, !locked);
   //for undo and redo, which the lock turns off
@@ -985,7 +1729,10 @@ waytator_video_editor_close(WaytatorVideoEditor *self)
   self->opening = FALSE;
 
   waytator_video_editor_stop_adjusting(self);
+  waytator_video_editor_set_annotating(self, FALSE);
   waytator_video_editor_set_cropping(self, FALSE);
+  if (self->annotate != NULL)
+    waytator_video_annotate_set_edit(self->annotate, NULL);
   waytator_video_timeline_set_selection(self->timeline, 0, 0, WAYTATOR_VIDEO_RAIL_VIDEO);
   waytator_video_timeline_set_sources(self->timeline, NULL, NULL, NULL);
   waytator_video_timeline_set_edit(self->timeline, NULL);
@@ -1061,6 +1808,10 @@ waytator_video_editor_take_source(WaytatorVideoEditor *self,
 
   waytator_video_view_set_edit(self->view, self->edit);
   waytator_video_view_set_orientation(self->view, waytator_video_source_get_orientation(source));
+  if (self->annotate != NULL) {
+    waytator_video_annotate_set_edit(self->annotate, self->edit);
+    waytator_video_annotate_set_playhead(self->annotate, 0, FALSE);
+  }
 
   {
     WaytatorSettings settings;
@@ -1349,6 +2100,7 @@ waytator_video_editor_undo(WaytatorVideoEditor *self)
 {
   g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
 
+  waytator_video_editor_settle_changes(self);
   if (self->edit != NULL)
     waytator_video_edit_undo(self->edit);
 }
@@ -1358,6 +2110,7 @@ waytator_video_editor_redo(WaytatorVideoEditor *self)
 {
   g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
 
+  waytator_video_editor_settle_changes(self);
   if (self->edit != NULL)
     waytator_video_edit_redo(self->edit);
 }
@@ -1449,6 +2202,7 @@ waytator_video_editor_action(GtkWidget  *widget,
   if (state == NULL || self->player == NULL)
     return;
 
+  waytator_video_editor_settle_changes(self);
   if (g_str_equal(name, "play-pause")) {
     if (waytator_video_player_get_playing(self->player))
       waytator_video_player_pause(self->player);
@@ -1470,7 +2224,8 @@ waytator_video_editor_action(GtkWidget  *widget,
     g_autoptr(GArray) spans = NULL;
     gboolean removed = FALSE;
 
-    if (!waytator_video_editor_get_scope(self, state, &spans))
+    //footage is never cut while objects are what is selected
+    if (waytator_video_editor_delete_objects(self) || !waytator_video_editor_get_scope(self, state, &spans))
       return;
 
     //the last first, so the ones before stay where they are
@@ -1610,6 +2365,8 @@ waytator_video_editor_start_export(WaytatorVideoEditor        *self,
     return;
   }
 
+  //what is still being written or changed goes into the file too
+  waytator_video_editor_settle(self);
   export = g_new0(WaytatorVideoEditorExport, 1);
   export->state = waytator_video_edit_get_state(self->edit);
   export->open_serial = self->open_serial;
@@ -1718,6 +2475,13 @@ waytator_video_editor_flip_vertical_toggled(GtkToggleButton *button,
 }
 
 static void
+waytator_video_editor_annotate_toggled(GtkToggleButton *button,
+                                       gpointer         user_data)
+{
+  waytator_video_editor_set_annotating(WAYTATOR_VIDEO_EDITOR(user_data), gtk_toggle_button_get_active(button));
+}
+
+static void
 waytator_video_editor_transform_toggled(GtkToggleButton *button,
                                         gpointer         user_data)
 {
@@ -1733,6 +2497,7 @@ waytator_video_editor_stop_adjusting(WaytatorVideoEditor *self)
     return;
 
   self->adjusting = NULL;
+  g_clear_handle_id(&self->restyle_id, g_source_remove);
   if (self->edit != NULL)
     waytator_video_edit_end_group(self->edit);
 }
@@ -1744,7 +2509,7 @@ waytator_video_editor_adjust(WaytatorVideoEditor *self,
   if (self->adjusting == slider || self->edit == NULL)
     return;
 
-  waytator_video_editor_stop_adjusting(self);
+  waytator_video_editor_settle_changes(self);
   waytator_video_edit_begin_group(self->edit);
   self->adjusting = slider;
 }
@@ -1869,12 +2634,115 @@ waytator_video_editor_pitch_follows_changed(GObject    *object,
 }
 
 gboolean
+waytator_video_editor_claims_key(guint           keyval,
+                                 GdkModifierType state)
+{
+  const GdkModifierType modifiers = state & gtk_accelerator_get_default_mod_mask();
+
+  if (modifiers == GDK_CONTROL_MASK)
+    return keyval == GDK_KEY_a || keyval == GDK_KEY_A;
+  if (modifiers != 0 && modifiers != GDK_SHIFT_MASK)
+    return FALSE;
+
+  switch (keyval) {
+  case GDK_KEY_space:
+  case GDK_KEY_k:
+  case GDK_KEY_K:
+  case GDK_KEY_l:
+  case GDK_KEY_L:
+  case GDK_KEY_j:
+  case GDK_KEY_J:
+  case GDK_KEY_Left:
+  case GDK_KEY_Right:
+  case GDK_KEY_Up:
+  case GDK_KEY_Down:
+  case GDK_KEY_Home:
+  case GDK_KEY_End:
+  case GDK_KEY_s:
+  case GDK_KEY_S:
+  case GDK_KEY_Delete:
+  case GDK_KEY_KP_Delete:
+  case GDK_KEY_BackSpace:
+  case GDK_KEY_i:
+  case GDK_KEY_I:
+  case GDK_KEY_o:
+  case GDK_KEY_O:
+  case GDK_KEY_m:
+  case GDK_KEY_M:
+  case GDK_KEY_c:
+  case GDK_KEY_C:
+  case GDK_KEY_Escape:
+    return TRUE;
+  default:
+    return FALSE;
+  }
+}
+
+//Alt and an arrow moves what is selected, plain arrows always move the playhead
+static gboolean
+waytator_video_editor_nudge(WaytatorVideoEditor *self,
+                            guint                keyval,
+                            GdkModifierType      modifiers)
+{
+  const int pixels = (modifiers & GDK_SHIFT_MASK) != 0 ? 10 : 1;
+
+  if (!self->annotating || (modifiers & ~GDK_SHIFT_MASK) != GDK_ALT_MASK)
+    return FALSE;
+
+  if (self->adjusting != NULL)
+    waytator_video_editor_stop_adjusting(self);
+  switch (keyval) {
+  case GDK_KEY_Left:
+    return waytator_video_annotate_nudge(self->annotate, -pixels, 0);
+  case GDK_KEY_Right:
+    return waytator_video_annotate_nudge(self->annotate, pixels, 0);
+  case GDK_KEY_Up:
+    return waytator_video_annotate_nudge(self->annotate, 0, -pixels);
+  case GDK_KEY_Down:
+    return waytator_video_annotate_nudge(self->annotate, 0, pixels);
+  default:
+    return FALSE;
+  }
+}
+
+void
+waytator_video_editor_release_key(WaytatorVideoEditor *self,
+                                  guint                keyval)
+{
+  g_return_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self));
+
+  if (self->annotate != NULL && (keyval == GDK_KEY_Alt_L || keyval == GDK_KEY_Alt_R))
+    waytator_video_annotate_settle(self->annotate);
+}
+
+//one level back at a time: a drag, what is selected on the video, annotating, cropping, the selected footage
+static gboolean
+waytator_video_editor_escape(WaytatorVideoEditor *self)
+{
+  if (waytator_video_timeline_escape(self->timeline))
+    return TRUE;
+  if (self->annotating) {
+    if (!waytator_video_annotate_escape(self->annotate))
+      waytator_video_editor_set_annotating(self, FALSE);
+    return TRUE;
+  }
+  if (self->cropping) {
+    waytator_video_editor_set_cropping(self, FALSE);
+    return TRUE;
+  }
+  if (waytator_video_timeline_get_n_ranges(self->timeline) > 0) {
+    waytator_video_timeline_set_selection(self->timeline, 0, 0, WAYTATOR_VIDEO_RAIL_VIDEO);
+    return TRUE;
+  }
+  return FALSE;
+}
+
+gboolean
 waytator_video_editor_handle_key(WaytatorVideoEditor *self,
                                  guint                keyval,
                                  GdkModifierType      state)
 {
   const GdkModifierType modifiers = state & gtk_accelerator_get_default_mod_mask();
-  const gboolean shift = modifiers == GDK_SHIFT_MASK;
   g_autoptr(WaytatorVideoState) video = NULL;
 
   g_return_val_if_fail(WAYTATOR_IS_VIDEO_EDITOR(self), FALSE);
@@ -1882,17 +2750,20 @@ waytator_video_editor_handle_key(WaytatorVideoEditor *self,
   if (self->player == NULL)
     return FALSE;
 
+  if (waytator_video_editor_nudge(self, keyval, modifiers))
+    return TRUE;
+  if (modifiers == 0 && (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter))
+    return self->annotating && waytator_video_annotate_write_new(self->annotate);
+  if (!waytator_video_editor_claims_key(keyval, state))
+    return FALSE;
+
   video = waytator_video_editor_state(self);
-  if (modifiers == GDK_CONTROL_MASK && (keyval == GDK_KEY_a || keyval == GDK_KEY_A)) {
+  switch (keyval) {
+  case GDK_KEY_a:
+  case GDK_KEY_A:
     waytator_video_timeline_set_selection(self->timeline, 0, waytator_video_state_get_duration(video),
                                           WAYTATOR_VIDEO_RAIL_VIDEO);
     return TRUE;
-  }
-
-  if (modifiers != 0 && !shift)
-    return FALSE;
-
-  switch (keyval) {
   case GDK_KEY_space:
     gtk_widget_activate_action(GTK_WIDGET(self), "video.play-pause", NULL);
     return TRUE;
@@ -1913,7 +2784,7 @@ waytator_video_editor_handle_key(WaytatorVideoEditor *self,
     const int direction = keyval == GDK_KEY_Right ? 1 : -1;
 
     //shift goes a second at a time
-    if (shift)
+    if (modifiers == GDK_SHIFT_MASK)
       waytator_video_player_seek(self->player,
                                  waytator_video_editor_position(self) + direction * WAYTATOR_VIDEO_SECOND,
                                  FALSE);
@@ -1938,6 +2809,7 @@ waytator_video_editor_handle_key(WaytatorVideoEditor *self,
     gtk_widget_activate_action(GTK_WIDGET(self), "video.split", NULL);
     return TRUE;
   case GDK_KEY_Delete:
+  case GDK_KEY_KP_Delete:
   case GDK_KEY_BackSpace:
     gtk_widget_activate_action(GTK_WIDGET(self), "video.delete", NULL);
     return TRUE;
@@ -1951,6 +2823,7 @@ waytator_video_editor_handle_key(WaytatorVideoEditor *self,
     return TRUE;
   case GDK_KEY_m:
   case GDK_KEY_M:
+    waytator_video_editor_settle_changes(self);
     if (gtk_widget_get_sensitive(GTK_WIDGET(self->sound_button)))
       gtk_switch_set_active(self->mute_switch, !gtk_switch_get_active(self->mute_switch));
     return TRUE;
@@ -1958,25 +2831,18 @@ waytator_video_editor_handle_key(WaytatorVideoEditor *self,
   case GDK_KEY_C:
     waytator_video_editor_set_cropping(self, !self->cropping);
     return TRUE;
-  case GDK_KEY_Escape: {
-    gint64 start;
-    gint64 end;
-
-    if (self->cropping) {
-      waytator_video_editor_set_cropping(self, FALSE);
-      return TRUE;
-    }
-
-    waytator_video_timeline_get_selection(self->timeline, &start, &end, NULL);
-    if (end > start) {
-      waytator_video_timeline_set_selection(self->timeline, 0, 0, WAYTATOR_VIDEO_RAIL_VIDEO);
-      return TRUE;
-    }
-    return FALSE;
-  }
+  case GDK_KEY_Escape:
+    return waytator_video_editor_escape(self);
   default:
-    return FALSE;
+    g_return_val_if_reached(FALSE);
   }
+}
+
+//the picture has the keyboard in here
+static gboolean
+waytator_video_editor_grab_focus(GtkWidget *widget)
+{
+  return gtk_widget_grab_focus(GTK_WIDGET(WAYTATOR_VIDEO_EDITOR(widget)->view));
 }
 
 static int
@@ -1986,6 +2852,57 @@ waytator_video_editor_width_of(GtkWidget *widget)
 
   waytator_video_controls_width(widget, NULL, &width);
   return width;
+}
+
+//shows the tools for the footage, or the ones to annotate with. gives how wide the strip's left end is then, and how
+//wide without the Annotate button in it
+static int
+waytator_video_editor_show_tools(WaytatorVideoEditor *self,
+                                 gboolean             annotating,
+                                 int                 *without_button)
+{
+  gtk_widget_set_visible(self->footage_tools, !annotating);
+  if (self->tools != NULL)
+    gtk_widget_set_visible(self->tools, annotating);
+
+  gtk_widget_set_visible(GTK_WIDGET(self->annotate_button), FALSE);
+  gtk_widget_set_visible(self->annotate_separator, FALSE);
+  *without_button = waytator_video_editor_width_of(self->tools_group);
+  gtk_widget_set_visible(GTK_WIDGET(self->annotate_button), TRUE);
+  gtk_widget_set_visible(self->annotate_separator, TRUE);
+  return waytator_video_editor_width_of(self->tools_group);
+}
+
+//what stands between the tools, and how close and how wide they are. set on the widgets and not with a style class, which
+//counts in what they measure only from the next frame on
+static int
+waytator_video_editor_tighten_tools(WaytatorVideoEditor *self,
+                                    gboolean             separators,
+                                    gboolean             tight)
+{
+  GtkWidget *boxes[] = { self->tools_group, self->footage_tools, self->tools };
+
+  gtk_widget_set_visible(self->annotate_separator, separators);
+  gtk_widget_set_visible(self->tools_separator, separators);
+  for (guint i = 0; i < G_N_ELEMENTS(boxes); i++) {
+    if (boxes[i] == NULL)
+      continue;
+    gtk_box_set_spacing(GTK_BOX(boxes[i]), tight ? 1 : 2);
+    waytator_video_tools_set_width(boxes[i], tight ? WAYTATOR_VIDEO_TOOL_WIDTH_TIGHT : WAYTATOR_VIDEO_TOOL_WIDTH);
+  }
+  return waytator_video_editor_width_of(self->tools_group);
+}
+
+//the time at a smaller size, not with a style class either
+static void
+waytator_video_editor_shrink_time(WaytatorVideoEditor *self,
+                                  gboolean             small)
+{
+  g_autoptr(PangoAttrList) attributes = small ? pango_attr_list_new() : NULL;
+
+  if (small)
+    pango_attr_list_insert(attributes, pango_attr_scale_new(WAYTATOR_VIDEO_SMALL_TIME));
+  gtk_label_set_attributes(self->time_label, attributes);
 }
 
 //folds the controls to the editor's width. playback stays in the middle of the strip until it would touch the
@@ -2002,30 +2919,39 @@ waytator_video_editor_fold(gpointer user_data)
   gboolean apart;
   int transport;
   int tools;
-  int tight_tools;
+  int beside;
+  int other;
   int zoom;
   int zoom_menu;
 
-  self->fold_id = 0;
+  g_clear_handle_id(&self->fold_id, g_source_remove);
 
-  gtk_widget_remove_css_class(GTK_WIDGET(self->time_label), "video-time-small");
+  waytator_video_editor_shrink_time(self, FALSE);
   gtk_widget_set_visible(self->start_button, TRUE);
   gtk_widget_set_visible(self->end_button, TRUE);
-  gtk_widget_set_visible(self->tools_separator, TRUE);
+  waytator_video_editor_tighten_tools(self, TRUE, FALSE);
   gtk_widget_set_visible(self->zoom_buttons, FALSE);
   gtk_widget_set_visible(self->zoom_menu_button, TRUE);
   zoom_menu = waytator_video_editor_width_of(self->zoom_group);
   gtk_widget_set_visible(self->zoom_menu_button, FALSE);
   gtk_widget_set_visible(self->zoom_buttons, TRUE);
   zoom = waytator_video_editor_width_of(self->zoom_group);
-  tools = waytator_video_editor_width_of(self->tools_group);
+  //the wider of the two sets decides, so playback and the zoom stay where they are when one takes the other's place
+  tools = waytator_video_editor_show_tools(self, !self->annotating, &other);
+  tools = MAX(tools, waytator_video_editor_show_tools(self, self->annotating, &beside));
+  beside = MAX(beside, other);
   transport = waytator_video_editor_width_of(self->transport_group);
 
-  //in the middle of the strip, clear of whichever of the tools and the zoom is wider
-  apart = transport + 2 * (MAX(tools, zoom) + gap) > strip;
-  waytator_video_panel_set_apart(self->panel, self->transport_group, apart);
+  //not laid out yet, the first size it gets brings this back
+  if (available <= 0)
+    return G_SOURCE_REMOVE;
+
+  //in the middle of the strip, clear of whichever of the tools and the zoom is wider. off it by what the Annotate button
+  //takes is still better than a row of its own, which costs a short window most of its picture
+  apart = transport + 2 * (MAX(beside, zoom) + gap) > strip || tools + transport + zoom + 2 * gap > strip;
+  waytator_video_panel_set_apart(self->panel, self->transport_group, apart, tools);
   if (apart && transport > available) {
-    gtk_widget_add_css_class(GTK_WIDGET(self->time_label), "video-time-small");
+    waytator_video_editor_shrink_time(self, TRUE);
     transport = waytator_video_editor_width_of(self->transport_group);
     gtk_widget_set_visible(self->start_button, transport <= available);
     gtk_widget_set_visible(self->end_button, transport <= available);
@@ -2036,9 +2962,9 @@ waytator_video_editor_fold(gpointer user_data)
     gtk_widget_set_visible(self->zoom_buttons, FALSE);
     gtk_widget_set_visible(self->zoom_menu_button, TRUE);
   }
-  gtk_widget_set_visible(self->tools_separator, FALSE);
-  tight_tools = waytator_video_editor_width_of(self->tools_group);
-  gtk_widget_set_visible(self->tools_separator, tools + gap + zoom <= strip || tight_tools + gap + zoom > strip);
+  if (waytator_video_editor_width_of(self->tools_group) + gap + zoom > strip
+      && waytator_video_editor_tighten_tools(self, FALSE, FALSE) + gap + zoom > strip)
+    waytator_video_editor_tighten_tools(self, FALSE, TRUE);
   return G_SOURCE_REMOVE;
 }
 
@@ -2083,6 +3009,9 @@ waytator_video_editor_get_property(GObject    *object,
   case PROP_CROPPING:
     g_value_set_boolean(value, self->cropping);
     break;
+  case PROP_ANNOTATING:
+    g_value_set_boolean(value, self->annotating);
+    break;
   default:
     G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
   }
@@ -2100,6 +3029,9 @@ waytator_video_editor_set_property(GObject      *object,
   case PROP_CROPPING:
     waytator_video_editor_set_cropping(self, g_value_get_boolean(value));
     break;
+  case PROP_ANNOTATING:
+    waytator_video_editor_set_annotating(self, g_value_get_boolean(value));
+    break;
   default:
     G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
   }
@@ -2113,6 +3045,11 @@ waytator_video_editor_dispose(GObject *object)
   g_clear_handle_id(&self->fold_id, g_source_remove);
   if (self->timeline != NULL)
     waytator_video_editor_close(self);
+  g_clear_handle_id(&self->restyle_id, g_source_remove);
+  if (self->annotate != NULL)
+    g_signal_handlers_disconnect_by_data(self->annotate, self);
+  g_clear_pointer(&self->writer, waytator_video_writer_free);
+  g_clear_object(&self->annotate);
   gtk_widget_dispose_template(GTK_WIDGET(self), WAYTATOR_TYPE_VIDEO_EDITOR);
 
   G_OBJECT_CLASS(waytator_video_editor_parent_class)->dispose(object);
@@ -2133,11 +3070,16 @@ waytator_video_editor_class_init(WaytatorVideoEditorClass *klass)
   object_class->dispose = waytator_video_editor_dispose;
   widget_class->measure = waytator_video_editor_measure;
   widget_class->size_allocate = waytator_video_editor_size_allocate;
+  widget_class->grab_focus = waytator_video_editor_grab_focus;
 
   waytator_video_editor_props[PROP_CROPPING] = g_param_spec_boolean("cropping", NULL, NULL,
                                                                     FALSE,
                                                                     G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS
                                                                     | G_PARAM_EXPLICIT_NOTIFY);
+  waytator_video_editor_props[PROP_ANNOTATING] = g_param_spec_boolean("annotating", NULL, NULL,
+                                                                      FALSE,
+                                                                      G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS
+                                                                      | G_PARAM_EXPLICIT_NOTIFY);
   g_object_class_install_properties(object_class, N_PROPS, waytator_video_editor_props);
 
   waytator_video_editor_signals[SIGNAL_CHANGED] = g_signal_new("changed",
@@ -2145,12 +3087,23 @@ waytator_video_editor_class_init(WaytatorVideoEditorClass *klass)
                                                                G_SIGNAL_RUN_LAST,
                                                                0, NULL, NULL, NULL,
                                                                G_TYPE_NONE, 0);
+  waytator_video_editor_signals[SIGNAL_OPTIONS_CHANGED] = g_signal_new("options-changed",
+                                                                       G_TYPE_FROM_CLASS(klass),
+                                                                       G_SIGNAL_RUN_LAST,
+                                                                       0, NULL, NULL, NULL,
+                                                                       G_TYPE_NONE, 0);
+  waytator_video_editor_signals[SIGNAL_PICK_TOOL] = g_signal_new("pick-tool",
+                                                                 G_TYPE_FROM_CLASS(klass),
+                                                                 G_SIGNAL_RUN_LAST,
+                                                                 0, NULL, NULL, NULL,
+                                                                 G_TYPE_NONE, 1, G_TYPE_INT);
 
   g_type_ensure(WAYTATOR_TYPE_VIDEO_PANEL);
   g_type_ensure(WAYTATOR_TYPE_VIDEO_VIEW);
   g_type_ensure(WAYTATOR_TYPE_VIDEO_TIMELINE);
   gtk_widget_class_set_template_from_resource(widget_class, "/dev/faetalize/waytator/ui/video-editor.ui");
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, root);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, picture_overlay);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, view);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, loading_box);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, loading_label);
@@ -2168,6 +3121,9 @@ waytator_video_editor_class_init(WaytatorVideoEditorClass *klass)
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, time_label);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, rate_label);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, tools_group);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, annotate_button);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, annotate_separator);
+  gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, footage_tools);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, scope_label);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, tools_separator);
   gtk_widget_class_bind_template_child(widget_class, WaytatorVideoEditor, delete_button);
@@ -2229,15 +3185,23 @@ waytator_video_editor_init(WaytatorVideoEditor *self)
   g_signal_connect(self->flip_horizontal_button, "toggled", G_CALLBACK(waytator_video_editor_flip_horizontal_toggled), self);
   g_signal_connect(self->flip_vertical_button, "toggled", G_CALLBACK(waytator_video_editor_flip_vertical_toggled), self);
   g_signal_connect(self->transform_button, "toggled", G_CALLBACK(waytator_video_editor_transform_toggled), self);
+  g_signal_connect(self->annotate_button, "toggled", G_CALLBACK(waytator_video_editor_annotate_toggled), self);
   g_signal_connect(self->speed_scale, "change-value", G_CALLBACK(waytator_video_editor_speed_slid), self);
   g_signal_connect(self->volume_scale, "change-value", G_CALLBACK(waytator_video_editor_volume_slid), self);
   g_signal_connect(self->pitch_scale, "change-value", G_CALLBACK(waytator_video_editor_pitch_slid), self);
   g_signal_connect(self->mute_switch, "notify::active", G_CALLBACK(waytator_video_editor_mute_changed), self);
   g_signal_connect(self->pitch_follows_switch, "notify::active", G_CALLBACK(waytator_video_editor_pitch_follows_changed), self);
+  waytator_video_editor_watch_menus(self, self->transport_group, TRUE);
+  waytator_video_editor_watch_menus(self, self->footage_tools, TRUE);
+  waytator_video_editor_watch_menus(self, self->zoom_group, TRUE);
   g_signal_connect(self->speed_popover, "closed", G_CALLBACK(waytator_video_editor_popover_closed), self);
   g_signal_connect(self->sound_popover, "closed", G_CALLBACK(waytator_video_editor_popover_closed), self);
   g_signal_connect(self->timeline, "seek", G_CALLBACK(waytator_video_editor_timeline_seek), self);
   g_signal_connect(self->timeline, "selection-changed", G_CALLBACK(waytator_video_editor_selection_changed), self);
+  g_signal_connect(self->timeline, "objects-selection-changed",
+                   G_CALLBACK(waytator_video_editor_objects_selection_changed), self);
+  g_signal_connect(self->timeline, "objects-clicked", G_CALLBACK(waytator_video_editor_objects_clicked), self);
+  g_signal_connect(self->timeline, "object-activated", G_CALLBACK(waytator_video_editor_object_activated), self);
 }
 
 GtkWidget *

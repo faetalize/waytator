@@ -450,6 +450,19 @@ test_video_annotate = executable(
 )
 test('video-annotate', test_video_annotate, timeout: 60)
 
+#a video open in the whole window: annotating it with the tools the images have, set up the same way
+test_video_editor = executable(
+  'test-video-editor',
+  'test-video-editor.c',
+  'window-input.c',
+  'window-test.c',
+  include_directories: waytator_include,
+  c_args: waytator_c_args,
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+)
+test('video-editor', test_video_editor, timeout: 60)
+
 #a frame, and what is drawn over it, put where the edit has them in the view, set up the same way
 test_video_view = executable(
   'test-video-view',

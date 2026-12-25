@@ -21,12 +21,15 @@
 //how much of a touchpad's scroll moves the rail one circle
 #define WAYTATOR_PALETTE_SWIPE 50.0
 
-//the pinned color the tool in use draws with, or -1 for another one. alpha is left out: the highlighter has its own
+//the pinned color the options show, or -1 for another one. alpha is left out: the highlighter has its own
 static int
 waytator_window_palette_current(WaytatorWindow *self)
 {
+  WaytatorVideoAnnotateStyle options;
+
+  waytator_window_get_options(self, &options);
   for (guint i = 0; i < self->n_palette_colors; i++) {
-    if (waytator_window_same_color(&self->palette_colors[i], &self->tool_colors[self->active_tool]))
+    if (waytator_window_same_color(&self->palette_colors[i], &options.color))
       return i;
   }
   return -1;
@@ -36,16 +39,19 @@ void
 waytator_window_palette_sync(WaytatorWindow *self)
 {
   const int current = waytator_window_palette_current(self);
+  WaytatorVideoAnnotateStyle options;
 
   if (self->palette_custom_swatch == NULL)
     return;
+
+  waytator_window_get_options(self, &options);
 
   for (guint i = 0; i < self->palette_built; i++)
     waytator_color_swatch_set_selected(WAYTATOR_COLOR_SWATCH(self->palette_swatches[i]), (int) i == current);
 
   //another color fills the rainbow circle's middle, and the ring goes round it
   waytator_color_swatch_set_rainbow(WAYTATOR_COLOR_SWATCH(self->palette_custom_swatch),
-                                    current < 0 ? &self->tool_colors[self->active_tool] : NULL);
+                                    current < 0 ? &options.color : NULL);
   waytator_color_swatch_set_selected(WAYTATOR_COLOR_SWATCH(self->palette_custom_swatch), current < 0);
   gtk_widget_set_tooltip_text(self->palette_custom, current < 0 ? "Another color, in use" : "Another color");
 }
@@ -53,7 +59,7 @@ waytator_window_palette_sync(WaytatorWindow *self)
 //the drawing tools draw in one color, so what is picked stays picked whichever of them is in use. the highlighter keeps
 //its own: translucent yellow to start with, and switching between marking up and highlighting shouldn't make either
 //pick its color again. so do the key caps, which start out white like the ones on a keyboard
-static gboolean
+gboolean
 waytator_tool_shares_color(WaytatorTool tool)
 {
   switch (tool) {
@@ -96,16 +102,11 @@ void
 waytator_window_set_stroke_color(WaytatorWindow *self,
                                  const GdkRGBA  *color)
 {
-  if (waytator_tool_shares_color(self->active_tool)) {
-    for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
-      if (waytator_tool_shares_color(tool))
-        self->tool_colors[tool] = *color;
-    }
-  } else {
-    self->tool_colors[self->active_tool] = *color;
-  }
-  waytator_window_palette_sync(self);
-  gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
+  WaytatorVideoAnnotateStyle options;
+
+  waytator_window_get_options(self, &options);
+  options.color = *color;
+  waytator_window_change_options(self, &options, WAYTATOR_VIDEO_ANNOTATE_FIELD_COLOR, FALSE);
 }
 
 static double
@@ -176,13 +177,15 @@ void
 waytator_window_apply_palette_color(WaytatorWindow *self,
                                     guint           index)
 {
+  WaytatorVideoAnnotateStyle options;
   GdkRGBA color;
 
-  if (index >= self->n_palette_colors || !waytator_tool_has_stroke_color(self->active_tool))
+  waytator_window_get_options(self, &options);
+  if (index >= self->n_palette_colors || !waytator_tool_has_stroke_color(options.tool))
     return;
 
   color = self->palette_colors[index];
-  color.alpha = self->tool_colors[self->active_tool].alpha;
+  color.alpha = options.color.alpha;
   waytator_window_set_stroke_color(self, &color);
   waytator_window_palette_reveal(self, index);
 }
@@ -363,15 +366,17 @@ waytator_window_palette_choose(WaytatorWindow *self,
   g_autoptr(GtkColorDialog) dialog = gtk_color_dialog_new();
   WaytatorPaletteChoice *choice = g_new0(WaytatorPaletteChoice, 1);
   g_autofree char *title = index >= 0 ? g_strdup_printf("Pinned color %d", index + 1) : g_strdup("Color");
+  WaytatorVideoAnnotateStyle options;
 
+  waytator_window_get_options(self, &options);
   choice->self = g_object_ref(self);
   choice->index = index;
-  choice->was = index >= 0 ? self->palette_colors[index] : self->tool_colors[self->active_tool];
+  choice->was = index >= 0 ? self->palette_colors[index] : options.color;
   gtk_color_dialog_set_title(dialog, title);
   gtk_color_dialog_set_with_alpha(dialog, index < 0);
   gtk_color_dialog_choose_rgba(dialog,
                                GTK_WINDOW(self),
-                               index >= 0 ? &self->palette_colors[index] : &self->tool_colors[self->active_tool],
+                               &choice->was,
                                NULL,
                                waytator_window_palette_chosen,
                                choice);
@@ -408,13 +413,14 @@ waytator_window_palette_pin_action(GtkWidget  *widget,
                                    GVariant   *parameter)
 {
   WaytatorWindow *self = WAYTATOR_WINDOW(widget);
-  GdkRGBA color = self->tool_colors[self->active_tool];
+  WaytatorVideoAnnotateStyle options;
 
   (void) action_name;
   (void) parameter;
 
+  waytator_window_get_options(self, &options);
   if (waytator_window_palette_current(self) < 0)
-    waytator_window_pin_color(self, &color);
+    waytator_window_pin_color(self, &options.color);
 }
 
 static void

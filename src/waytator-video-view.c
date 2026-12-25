@@ -9,6 +9,8 @@
 
 //room around the picture while cropping, so the handles on its edges can be grabbed
 #define WAYTATOR_VIDEO_VIEW_CROP_MARGIN 24.0
+//how much more than its smallest height the picture would like while annotating
+#define WAYTATOR_VIDEO_VIEW_DRAWING_HEIGHT 160
 #define WAYTATOR_VIDEO_VIEW_HANDLE_REACH 14.0
 #define WAYTATOR_VIDEO_VIEW_HANDLE_SIZE 10.0
 //the smallest crop, in pixels of the source
@@ -1924,7 +1926,8 @@ waytator_video_view_measure(GtkWidget      *widget,
   *minimum = orientation == GTK_ORIENTATION_VERTICAL && self->state != NULL
            ? WAYTATOR_VIDEO_VIEW_MIN_HEIGHT + self->reserved
            : 0;
-  *natural = *minimum;
+  //with room to draw on wanted as much as a timeline at its full height, so the two share what a short window has
+  *natural = *minimum + (orientation == GTK_ORIENTATION_VERTICAL && self->annotating ? WAYTATOR_VIDEO_VIEW_DRAWING_HEIGHT : 0);
   *minimum_baseline = -1;
   *natural_baseline = -1;
 }

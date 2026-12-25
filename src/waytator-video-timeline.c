@@ -3781,34 +3781,6 @@ waytator_video_timeline_finalize(GObject *object)
   G_OBJECT_CLASS(waytator_video_timeline_parent_class)->finalize(object);
 }
 
-//what the buttons of the tools call them
-static const char *
-waytator_video_timeline_tool_name(WaytatorTool tool)
-{
-  switch (tool) {
-  case WAYTATOR_TOOL_BRUSH:
-    return "Brush";
-  case WAYTATOR_TOOL_MARKER:
-    return "Highlighter";
-  case WAYTATOR_TOOL_RECTANGLE:
-    return "Rectangle";
-  case WAYTATOR_TOOL_CIRCLE:
-    return "Circle";
-  case WAYTATOR_TOOL_LINE:
-    return "Line";
-  case WAYTATOR_TOOL_ARROW:
-    return "Arrow";
-  case WAYTATOR_TOOL_TEXT:
-    return "Text";
-  case WAYTATOR_TOOL_BLUR:
-    return "Blur";
-  case WAYTATOR_TOOL_KEYS:
-    return "Keys";
-  default:
-    g_return_val_if_reached("");
-  }
-}
-
 //a time down to hundredths, the way the editor shows where the playhead is
 static void
 waytator_video_timeline_append_time(GString *text,
@@ -3835,7 +3807,7 @@ waytator_video_timeline_describe_chip(WaytatorVideoTimeline   *self,
 {
   const gboolean hours = waytator_video_timeline_duration(self) >= 3600 * WAYTATOR_VIDEO_SECOND;
   g_autofree char *words = waytator_video_timeline_chip_words(chip);
-  GString *text = g_string_new(waytator_video_timeline_tool_name(waytator_video_object_get_stroke(chip->object)->tool));
+  GString *text = g_string_new(waytator_annotate_get_tool_name(waytator_video_object_get_stroke(chip->object)->tool));
 
   if (chip->n_ids > 1)
     g_string_append_printf(text, ", %u strokes", chip->n_ids);

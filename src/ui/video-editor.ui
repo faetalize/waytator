@@ -12,7 +12,7 @@
         <property name="orientation">vertical</property>
 
         <child>
-          <object class="GtkOverlay">
+          <object class="GtkOverlay" id="picture_overlay">
             <property name="vexpand">True</property>
 
             <property name="child">
@@ -132,6 +132,7 @@
 
                 <child>
                   <object class="GtkButton" id="start_button">
+                    <property name="focus-on-click">False</property>
                     <property name="icon-name">media-skip-backward-symbolic</property>
                     <property name="tooltip-text">Go to the start (Home)</property>
                     <property name="action-name">video.go-start</property>
@@ -143,6 +144,7 @@
 
                 <child>
                   <object class="GtkButton">
+                    <property name="focus-on-click">False</property>
                     <property name="icon-name">go-previous-symbolic</property>
                     <property name="tooltip-text">Back a frame (←)</property>
                     <property name="action-name">video.step-back</property>
@@ -154,6 +156,7 @@
 
                 <child>
                   <object class="GtkButton" id="play_button">
+                    <property name="focus-on-click">False</property>
                     <property name="icon-name">media-playback-start-symbolic</property>
                     <property name="tooltip-text">Play (Space)</property>
                     <property name="action-name">video.play-pause</property>
@@ -165,6 +168,7 @@
 
                 <child>
                   <object class="GtkButton">
+                    <property name="focus-on-click">False</property>
                     <property name="icon-name">go-next-symbolic</property>
                     <property name="tooltip-text">Forward a frame (→)</property>
                     <property name="action-name">video.step-forward</property>
@@ -176,6 +180,7 @@
 
                 <child>
                   <object class="GtkButton" id="end_button">
+                    <property name="focus-on-click">False</property>
                     <property name="icon-name">media-skip-forward-symbolic</property>
                     <property name="tooltip-text">Go to the end (End)</property>
                     <property name="action-name">video.go-end</property>
@@ -187,6 +192,7 @@
 
                 <child>
                   <object class="GtkMenuButton" id="rate_button">
+                    <property name="focus-on-click">False</property>
                     <property name="tooltip-text">Playback speed (J, K, L)</property>
                     <property name="always-show-arrow">False</property>
                     <property name="has-frame">False</property>
@@ -296,13 +302,14 @@
                 <property name="spacing">2</property>
                 <style>
                   <class name="tool-group"/>
+                  <class name="video-tools"/>
                 </style>
 
                 <child>
-                  <object class="GtkButton" id="delete_button">
-                    <property name="icon-name">user-trash-symbolic</property>
-                    <property name="tooltip-text">Cut out the selection (Delete)</property>
-                    <property name="action-name">video.delete</property>
+                  <object class="GtkToggleButton" id="annotate_button">
+                    <property name="focus-on-click">False</property>
+                    <property name="icon-name">waytator-annotate-symbolic</property>
+                    <property name="tooltip-text">Annotate</property>
                     <style>
                       <class name="flat"/>
                     </style>
@@ -310,318 +317,352 @@
                 </child>
 
                 <child>
-                  <object class="GtkMenuButton" id="speed_button">
-                    <property name="icon-name">power-profile-performance-symbolic</property>
-                    <property name="always-show-arrow">False</property>
-                    <property name="has-frame">False</property>
-                    <property name="direction">up</property>
-                    <property name="popover">
-                      <object class="GtkPopover" id="speed_popover">
-                        <property name="child">
-                          <object class="GtkBox">
-                            <property name="orientation">vertical</property>
-                            <property name="spacing">4</property>
-                            <property name="width-request">300</property>
-                            <style>
-                              <class name="video-popover"/>
-                            </style>
-
-                            <child>
-                              <object class="GtkBox">
-                                <property name="spacing">12</property>
-                                <property name="margin-start">6</property>
-                                <property name="margin-end">6</property>
-                                <child>
-                                  <object class="GtkLabel" id="speed_heading">
-                                    <property name="hexpand">True</property>
-                                    <property name="xalign">0</property>
-                                    <property name="valign">baseline-center</property>
-                                    <style>
-                                      <class name="caption-heading"/>
-                                      <class name="dim-label"/>
-                                    </style>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkLabel" id="speed_value">
-                                    <property name="valign">baseline-center</property>
-                                    <style>
-                                      <class name="video-popover-value"/>
-                                      <class name="numeric"/>
-                                    </style>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-
-                            <child>
-                              <object class="GtkScale" id="speed_scale">
-                                <property name="draw-value">False</property>
-                                <property name="has-origin">False</property>
-                                <property name="adjustment">
-                                  <object class="GtkAdjustment">
-                                    <property name="lower">-2</property>
-                                    <property name="upper">4</property>
-                                    <property name="step-increment">0.1</property>
-                                    <property name="page-increment">1</property>
-                                  </object>
-                                </property>
-                                <accessibility>
-                                  <property name="label">Speed</property>
-                                </accessibility>
-                              </object>
-                            </child>
-
-                            <child>
-                              <object class="GtkBox">
-                                <property name="spacing">12</property>
-                                <property name="margin-start">6</property>
-                                <property name="margin-end">6</property>
-                                <property name="margin-top">6</property>
-                                <child>
-                                  <object class="GtkLabel">
-                                    <property name="label">Change pitch with speed</property>
-                                    <property name="hexpand">True</property>
-                                    <property name="xalign">0</property>
-                                    <property name="mnemonic-widget">pitch_follows_switch</property>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkSwitch" id="pitch_follows_switch">
-                                    <property name="valign">center</property>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-                          </object>
-                        </property>
-                      </object>
-                    </property>
-                  </object>
-                </child>
-
-                <child>
-                  <object class="GtkToggleButton" id="flip_horizontal_button">
-                    <property name="icon-name">object-flip-horizontal-symbolic</property>
-                    <property name="tooltip-text">Flip horizontally</property>
-                    <style>
-                      <class name="flat"/>
-                    </style>
-                  </object>
-                </child>
-
-                <child>
-                  <object class="GtkToggleButton" id="flip_vertical_button">
-                    <property name="icon-name">object-flip-vertical-symbolic</property>
-                    <property name="tooltip-text">Flip vertically</property>
-                    <style>
-                      <class name="flat"/>
-                    </style>
-                  </object>
-                </child>
-
-                <child>
-                  <object class="GtkMenuButton" id="sound_button">
-                    <property name="icon-name">audio-volume-high-symbolic</property>
-                    <property name="always-show-arrow">False</property>
-                    <property name="has-frame">False</property>
-                    <property name="direction">up</property>
-                    <property name="popover">
-                      <object class="GtkPopover" id="sound_popover">
-                        <property name="child">
-                          <object class="GtkGrid">
-                            <property name="column-spacing">8</property>
-                            <property name="row-spacing">4</property>
-                            <property name="width-request">300</property>
-                            <style>
-                              <class name="video-popover"/>
-                            </style>
-
-                            <child>
-                              <object class="GtkLabel" id="sound_heading">
-                                <property name="xalign">0</property>
-                                <property name="margin-start">6</property>
-                                <property name="margin-bottom">4</property>
-                                <style>
-                                  <class name="caption-heading"/>
-                                  <class name="dim-label"/>
-                                </style>
-                                <layout>
-                                  <property name="column">0</property>
-                                  <property name="row">0</property>
-                                  <property name="column-span">3</property>
-                                </layout>
-                              </object>
-                            </child>
-
-                            <child>
-                              <object class="GtkLabel">
-                                <property name="label">Volume</property>
-                                <property name="xalign">0</property>
-                                <property name="margin-start">6</property>
-                                <property name="mnemonic-widget">volume_scale</property>
-                                <layout>
-                                  <property name="column">0</property>
-                                  <property name="row">1</property>
-                                </layout>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkScale" id="volume_scale">
-                                <property name="hexpand">True</property>
-                                <property name="draw-value">False</property>
-                                <property name="has-origin">False</property>
-                                <property name="adjustment">
-                                  <object class="GtkAdjustment">
-                                    <property name="lower">-30</property>
-                                    <property name="upper">12</property>
-                                    <property name="step-increment">0.5</property>
-                                    <property name="page-increment">3</property>
-                                  </object>
-                                </property>
-                                <accessibility>
-                                  <property name="label">Volume</property>
-                                </accessibility>
-                                <layout>
-                                  <property name="column">1</property>
-                                  <property name="row">1</property>
-                                </layout>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkLabel" id="volume_value">
-                                <property name="width-chars">7</property>
-                                <property name="xalign">1</property>
-                                <property name="margin-end">6</property>
-                                <style>
-                                  <class name="numeric"/>
-                                </style>
-                                <layout>
-                                  <property name="column">2</property>
-                                  <property name="row">1</property>
-                                </layout>
-                              </object>
-                            </child>
-
-                            <child>
-                              <object class="GtkLabel">
-                                <property name="label">Pitch</property>
-                                <property name="xalign">0</property>
-                                <property name="margin-start">6</property>
-                                <property name="mnemonic-widget">pitch_scale</property>
-                                <layout>
-                                  <property name="column">0</property>
-                                  <property name="row">2</property>
-                                </layout>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkScale" id="pitch_scale">
-                                <property name="hexpand">True</property>
-                                <property name="draw-value">False</property>
-                                <property name="has-origin">False</property>
-                                <property name="adjustment">
-                                  <object class="GtkAdjustment">
-                                    <property name="lower">-12</property>
-                                    <property name="upper">12</property>
-                                    <property name="step-increment">1</property>
-                                    <property name="page-increment">12</property>
-                                  </object>
-                                </property>
-                                <accessibility>
-                                  <property name="label">Pitch</property>
-                                </accessibility>
-                                <layout>
-                                  <property name="column">1</property>
-                                  <property name="row">2</property>
-                                </layout>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkLabel" id="pitch_value">
-                                <property name="width-chars">7</property>
-                                <property name="xalign">1</property>
-                                <property name="margin-end">6</property>
-                                <property name="tooltip-text">In semitones</property>
-                                <style>
-                                  <class name="numeric"/>
-                                </style>
-                                <layout>
-                                  <property name="column">2</property>
-                                  <property name="row">2</property>
-                                </layout>
-                              </object>
-                            </child>
-
-                            <child>
-                              <object class="GtkBox">
-                                <property name="spacing">12</property>
-                                <property name="margin-start">6</property>
-                                <property name="margin-end">6</property>
-                                <property name="margin-top">6</property>
-                                <child>
-                                  <object class="GtkLabel">
-                                    <property name="label">Mute (M)</property>
-                                    <property name="hexpand">True</property>
-                                    <property name="xalign">0</property>
-                                    <property name="mnemonic-widget">mute_switch</property>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkSwitch" id="mute_switch">
-                                    <property name="valign">center</property>
-                                  </object>
-                                </child>
-                                <layout>
-                                  <property name="column">0</property>
-                                  <property name="row">3</property>
-                                  <property name="column-span">3</property>
-                                </layout>
-                              </object>
-                            </child>
-                          </object>
-                        </property>
-                      </object>
-                    </property>
-                  </object>
-                </child>
-
-                <child>
-                  <object class="GtkSeparator" id="tools_separator">
+                  <object class="GtkSeparator" id="annotate_separator">
                     <property name="orientation">vertical</property>
                     <property name="margin-start">4</property>
                     <property name="margin-end">4</property>
                   </object>
                 </child>
 
+                <!-- what works on the footage. the tools to annotate with, which are the window's, take its place -->
                 <child>
-                  <object class="GtkButton" id="split_button">
-                    <property name="icon-name">edit-cut-symbolic</property>
-                    <property name="tooltip-text">Split at the playhead (S)</property>
-                    <property name="action-name">video.split</property>
-                    <style>
-                      <class name="flat"/>
-                    </style>
-                  </object>
-                </child>
+                  <object class="GtkBox" id="footage_tools">
+                    <property name="spacing">2</property>
 
-                <child>
-                  <object class="GtkToggleButton" id="transform_button">
-                    <property name="icon-name">waytator-crop-symbolic</property>
-                    <style>
-                      <class name="flat"/>
-                    </style>
-                  </object>
-                </child>
+                    <child>
+                      <object class="GtkButton" id="delete_button">
+                        <property name="focus-on-click">False</property>
+                        <property name="icon-name">user-trash-symbolic</property>
+                        <property name="tooltip-text">Cut out the selection (Delete)</property>
+                        <property name="action-name">video.delete</property>
+                        <style>
+                          <class name="flat"/>
+                        </style>
+                      </object>
+                    </child>
 
-                <child>
-                  <object class="GtkButton" id="rotate_button">
-                    <property name="icon-name">waytator-rotate-counter-clockwise-symbolic</property>
-                    <property name="tooltip-text">Rotate the whole video a quarter turn left</property>
-                    <property name="action-name">video.rotate</property>
-                    <style>
-                      <class name="flat"/>
-                    </style>
+                    <child>
+                      <object class="GtkMenuButton" id="speed_button">
+                        <property name="focus-on-click">False</property>
+                        <property name="icon-name">power-profile-performance-symbolic</property>
+                        <property name="always-show-arrow">False</property>
+                        <property name="has-frame">False</property>
+                        <property name="direction">up</property>
+                        <property name="popover">
+                          <object class="GtkPopover" id="speed_popover">
+                            <property name="child">
+                              <object class="GtkBox">
+                                <property name="orientation">vertical</property>
+                                <property name="spacing">4</property>
+                                <property name="width-request">300</property>
+                                <style>
+                                  <class name="video-popover"/>
+                                </style>
+
+                                <child>
+                                  <object class="GtkBox">
+                                    <property name="spacing">12</property>
+                                    <property name="margin-start">6</property>
+                                    <property name="margin-end">6</property>
+                                    <child>
+                                      <object class="GtkLabel" id="speed_heading">
+                                        <property name="hexpand">True</property>
+                                        <property name="xalign">0</property>
+                                        <property name="valign">baseline-center</property>
+                                        <style>
+                                          <class name="caption-heading"/>
+                                          <class name="dim-label"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkLabel" id="speed_value">
+                                        <property name="valign">baseline-center</property>
+                                        <style>
+                                          <class name="video-popover-value"/>
+                                          <class name="numeric"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+
+                                <child>
+                                  <object class="GtkScale" id="speed_scale">
+                                    <property name="draw-value">False</property>
+                                    <property name="has-origin">False</property>
+                                    <property name="adjustment">
+                                      <object class="GtkAdjustment">
+                                        <property name="lower">-2</property>
+                                        <property name="upper">4</property>
+                                        <property name="step-increment">0.1</property>
+                                        <property name="page-increment">1</property>
+                                      </object>
+                                    </property>
+                                    <accessibility>
+                                      <property name="label">Speed</property>
+                                    </accessibility>
+                                  </object>
+                                </child>
+
+                                <child>
+                                  <object class="GtkBox">
+                                    <property name="spacing">12</property>
+                                    <property name="margin-start">6</property>
+                                    <property name="margin-end">6</property>
+                                    <property name="margin-top">6</property>
+                                    <child>
+                                      <object class="GtkLabel">
+                                        <property name="label">Change pitch with speed</property>
+                                        <property name="hexpand">True</property>
+                                        <property name="xalign">0</property>
+                                        <property name="mnemonic-widget">pitch_follows_switch</property>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkSwitch" id="pitch_follows_switch">
+                                        <property name="valign">center</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+                              </object>
+                            </property>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="GtkToggleButton" id="flip_horizontal_button">
+                        <property name="focus-on-click">False</property>
+                        <property name="icon-name">object-flip-horizontal-symbolic</property>
+                        <property name="tooltip-text">Flip horizontally</property>
+                        <style>
+                          <class name="flat"/>
+                        </style>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="GtkToggleButton" id="flip_vertical_button">
+                        <property name="focus-on-click">False</property>
+                        <property name="icon-name">object-flip-vertical-symbolic</property>
+                        <property name="tooltip-text">Flip vertically</property>
+                        <style>
+                          <class name="flat"/>
+                        </style>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="GtkMenuButton" id="sound_button">
+                        <property name="focus-on-click">False</property>
+                        <property name="icon-name">audio-volume-high-symbolic</property>
+                        <property name="always-show-arrow">False</property>
+                        <property name="has-frame">False</property>
+                        <property name="direction">up</property>
+                        <property name="popover">
+                          <object class="GtkPopover" id="sound_popover">
+                            <property name="child">
+                              <object class="GtkGrid">
+                                <property name="column-spacing">8</property>
+                                <property name="row-spacing">4</property>
+                                <property name="width-request">300</property>
+                                <style>
+                                  <class name="video-popover"/>
+                                </style>
+
+                                <child>
+                                  <object class="GtkLabel" id="sound_heading">
+                                    <property name="xalign">0</property>
+                                    <property name="margin-start">6</property>
+                                    <property name="margin-bottom">4</property>
+                                    <style>
+                                      <class name="caption-heading"/>
+                                      <class name="dim-label"/>
+                                    </style>
+                                    <layout>
+                                      <property name="column">0</property>
+                                      <property name="row">0</property>
+                                      <property name="column-span">3</property>
+                                    </layout>
+                                  </object>
+                                </child>
+
+                                <child>
+                                  <object class="GtkLabel">
+                                    <property name="label">Volume</property>
+                                    <property name="xalign">0</property>
+                                    <property name="margin-start">6</property>
+                                    <property name="mnemonic-widget">volume_scale</property>
+                                    <layout>
+                                      <property name="column">0</property>
+                                      <property name="row">1</property>
+                                    </layout>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkScale" id="volume_scale">
+                                    <property name="hexpand">True</property>
+                                    <property name="draw-value">False</property>
+                                    <property name="has-origin">False</property>
+                                    <property name="adjustment">
+                                      <object class="GtkAdjustment">
+                                        <property name="lower">-30</property>
+                                        <property name="upper">12</property>
+                                        <property name="step-increment">0.5</property>
+                                        <property name="page-increment">3</property>
+                                      </object>
+                                    </property>
+                                    <accessibility>
+                                      <property name="label">Volume</property>
+                                    </accessibility>
+                                    <layout>
+                                      <property name="column">1</property>
+                                      <property name="row">1</property>
+                                    </layout>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkLabel" id="volume_value">
+                                    <property name="width-chars">7</property>
+                                    <property name="xalign">1</property>
+                                    <property name="margin-end">6</property>
+                                    <style>
+                                      <class name="numeric"/>
+                                    </style>
+                                    <layout>
+                                      <property name="column">2</property>
+                                      <property name="row">1</property>
+                                    </layout>
+                                  </object>
+                                </child>
+
+                                <child>
+                                  <object class="GtkLabel">
+                                    <property name="label">Pitch</property>
+                                    <property name="xalign">0</property>
+                                    <property name="margin-start">6</property>
+                                    <property name="mnemonic-widget">pitch_scale</property>
+                                    <layout>
+                                      <property name="column">0</property>
+                                      <property name="row">2</property>
+                                    </layout>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkScale" id="pitch_scale">
+                                    <property name="hexpand">True</property>
+                                    <property name="draw-value">False</property>
+                                    <property name="has-origin">False</property>
+                                    <property name="adjustment">
+                                      <object class="GtkAdjustment">
+                                        <property name="lower">-12</property>
+                                        <property name="upper">12</property>
+                                        <property name="step-increment">1</property>
+                                        <property name="page-increment">12</property>
+                                      </object>
+                                    </property>
+                                    <accessibility>
+                                      <property name="label">Pitch</property>
+                                    </accessibility>
+                                    <layout>
+                                      <property name="column">1</property>
+                                      <property name="row">2</property>
+                                    </layout>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkLabel" id="pitch_value">
+                                    <property name="width-chars">7</property>
+                                    <property name="xalign">1</property>
+                                    <property name="margin-end">6</property>
+                                    <property name="tooltip-text">In semitones</property>
+                                    <style>
+                                      <class name="numeric"/>
+                                    </style>
+                                    <layout>
+                                      <property name="column">2</property>
+                                      <property name="row">2</property>
+                                    </layout>
+                                  </object>
+                                </child>
+
+                                <child>
+                                  <object class="GtkBox">
+                                    <property name="spacing">12</property>
+                                    <property name="margin-start">6</property>
+                                    <property name="margin-end">6</property>
+                                    <property name="margin-top">6</property>
+                                    <child>
+                                      <object class="GtkLabel">
+                                        <property name="label">Mute (M)</property>
+                                        <property name="hexpand">True</property>
+                                        <property name="xalign">0</property>
+                                        <property name="mnemonic-widget">mute_switch</property>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkSwitch" id="mute_switch">
+                                        <property name="valign">center</property>
+                                      </object>
+                                    </child>
+                                    <layout>
+                                      <property name="column">0</property>
+                                      <property name="row">3</property>
+                                      <property name="column-span">3</property>
+                                    </layout>
+                                  </object>
+                                </child>
+                              </object>
+                            </property>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="GtkSeparator" id="tools_separator">
+                        <property name="orientation">vertical</property>
+                        <property name="margin-start">4</property>
+                        <property name="margin-end">4</property>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="GtkButton" id="split_button">
+                        <property name="focus-on-click">False</property>
+                        <property name="icon-name">edit-cut-symbolic</property>
+                        <property name="tooltip-text">Split at the playhead (S)</property>
+                        <property name="action-name">video.split</property>
+                        <style>
+                          <class name="flat"/>
+                        </style>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="GtkToggleButton" id="transform_button">
+                        <property name="focus-on-click">False</property>
+                        <property name="icon-name">waytator-crop-symbolic</property>
+                        <style>
+                          <class name="flat"/>
+                        </style>
+                      </object>
+                    </child>
+
+                    <child>
+                      <object class="GtkButton" id="rotate_button">
+                        <property name="focus-on-click">False</property>
+                        <property name="icon-name">waytator-rotate-counter-clockwise-symbolic</property>
+                        <property name="tooltip-text">Rotate the whole video a quarter turn left</property>
+                        <property name="action-name">video.rotate</property>
+                        <style>
+                          <class name="flat"/>
+                        </style>
+                      </object>
+                    </child>
                   </object>
                 </child>
               </object>
@@ -640,6 +681,7 @@
 
                     <child>
                       <object class="GtkButton">
+                        <property name="focus-on-click">False</property>
                         <property name="icon-name">zoom-out-symbolic</property>
                         <property name="tooltip-text">Zoom the timeline out (Ctrl+−)</property>
                         <property name="action-name">video.zoom-out</property>
@@ -651,6 +693,7 @@
 
                     <child>
                       <object class="GtkButton">
+                        <property name="focus-on-click">False</property>
                         <property name="label">Fit</property>
                         <property name="tooltip-text">Show the whole timeline (Ctrl+0)</property>
                         <property name="action-name">video.zoom-fit</property>
@@ -662,6 +705,7 @@
 
                     <child>
                       <object class="GtkButton">
+                        <property name="focus-on-click">False</property>
                         <property name="icon-name">zoom-in-symbolic</property>
                         <property name="tooltip-text">Zoom the timeline in, down to single frames (Ctrl+=)</property>
                         <property name="action-name">video.zoom-in</property>
@@ -676,6 +720,7 @@
                 <!-- the zoom folded into one button when the strip is crowded -->
                 <child>
                   <object class="GtkMenuButton" id="zoom_menu_button">
+                    <property name="focus-on-click">False</property>
                     <property name="icon-name">waytator-magnifier-symbolic</property>
                     <property name="tooltip-text">Zoom the timeline</property>
                     <property name="always-show-arrow">False</property>
@@ -760,6 +805,7 @@
 
                     <child>
                       <object class="GtkButton">
+                        <property name="focus-on-click">False</property>
                         <property name="label">Reset</property>
                         <property name="tooltip-text">Keep the whole picture</property>
                         <property name="action-name">video.reset-transform</property>

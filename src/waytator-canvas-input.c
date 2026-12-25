@@ -6,6 +6,7 @@
 #include "waytator-transform.h"
 #include "waytator-dot-cursor.h"
 #include "waytator-tool-behaviour.h"
+#include "waytator-video-editor.h"
 #include "waytator-window-test-report.h"
 
 #include <math.h>
@@ -323,6 +324,11 @@ waytator_window_touch_event(GtkEventControllerLegacy *controller,
 void
 waytator_window_call_off_touches(WaytatorWindow *self)
 {
+  if (waytator_window_is_video(self)) {
+    waytator_video_editor_call_off_touches(WAYTATOR_VIDEO_EDITOR(self->video_editor));
+    return;
+  }
+
   //touches beside the image count too, a pan or a drag of the select tool can begin there
   if (waytator_palm_rejection_touches_down(&self->palm_rejection) == 0)
     return;
@@ -750,7 +756,7 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
   if (focus != NULL && GTK_IS_EDITABLE(focus))
     return FALSE;
 
-  //the video editor's keys come first, and the image tools have nothing to work on
+  //the video editor's keys come first, a tool on one of them is picked with its button
   if (waytator_window_is_video(self)) {
     if ((focus == NULL || gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL)
         && waytator_window_video_handle_key(self, keyval, state))
@@ -758,6 +764,7 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
   }
 
   if (keyval == GDK_KEY_Escape
+      && !waytator_window_is_video(self)
       && (state & gtk_accelerator_get_default_mod_mask()) == 0) {
     if (waytator_window_cancel_current_interaction(self))
       return TRUE;
@@ -788,6 +795,7 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
 
   //like the tool shortcuts, not from inside preferences and friends
   if ((keyval == GDK_KEY_Delete || keyval == GDK_KEY_KP_Delete || keyval == GDK_KEY_BackSpace)
+      && !waytator_window_is_video(self)
       && (state & gtk_accelerator_get_default_mod_mask()) == 0
       && (focus == NULL || gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL)
       && waytator_window_delete_selection(self))
@@ -804,9 +812,6 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
     if (!waytator_window_shortcut_is_active(self, i)
         || !waytator_window_parse_shortcut_match(waytator_window_shortcut_accel(self, i), keyval, state))
-      continue;
-
-    if (i >= WAYTATOR_SHORTCUT_TOOL_FIRST && waytator_window_is_video(self))
       continue;
 
     //the toolbar ones are mostly bare letters, keep them out of preferences and friends
@@ -839,6 +844,8 @@ waytator_window_global_key_released(GtkEventControllerKey *controller,
 
   waytator_paste_key_release(&self->paste_key, keyval);
   waytator_window_release_shortcut(self, keycode, NULL);
+  if (waytator_window_is_video(self))
+    waytator_video_editor_release_key(WAYTATOR_VIDEO_EDITOR(self->video_editor), keyval);
 }
 
 static void
@@ -887,9 +894,6 @@ waytator_window_pad_event(GtkEventControllerLegacy *controller,
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
     if (!waytator_window_shortcut_is_active(self, i)
         || g_strcmp0(waytator_window_shortcut_accel(self, i), accelerator) != 0)
-      continue;
-
-    if (i >= WAYTATOR_SHORTCUT_TOOL_FIRST && waytator_window_is_video(self))
       continue;
 
     //same as the keys, the toolbar ones stay out of preferences and friends

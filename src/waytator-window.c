@@ -62,20 +62,28 @@ static void waytator_window_update_window_controls(WaytatorWindow *self);
 static void waytator_window_update_window_background(WaytatorWindow *self);
 static void waytator_window_update_widget_appearance(WaytatorWindow *self);
 
+void
+waytator_window_default_tool_colors(WaytatorWindow *self,
+                                    GdkRGBA        *colors,
+                                    GdkRGBA        *fill_colors)
+{
+  for (int i = 0; i < WAYTATOR_N_TOOLS; i++) {
+    waytator_window_first_pinned_color(self, &colors[i]);
+    fill_colors[i] = self->default_fill_color;
+  }
+
+  colors[WAYTATOR_TOOL_MARKER] = self->default_highlighter_color;
+  colors[WAYTATOR_TOOL_BLUR] = (GdkRGBA){0.0, 0.0, 0.0, 1.0};
+  colors[WAYTATOR_TOOL_ERASER] = (GdkRGBA){1.0, 1.0, 1.0, 1.0};
+  colors[WAYTATOR_TOOL_KEYS] = (GdkRGBA){1.0, 1.0, 1.0, 1.0};
+}
+
 static void
 waytator_window_apply_default_tool_colors(WaytatorWindow *self)
 {
-  int i;
-
-  for (i = 0; i < WAYTATOR_N_TOOLS; i++) {
-    waytator_window_first_pinned_color(self, &self->tool_colors[i]);
-    self->tool_fill_colors[i] = self->default_fill_color;
-  }
-
-  self->tool_colors[WAYTATOR_TOOL_MARKER] = self->default_highlighter_color;
-  self->tool_colors[WAYTATOR_TOOL_BLUR] = (GdkRGBA){0.0, 0.0, 0.0, 1.0};
-  self->tool_colors[WAYTATOR_TOOL_ERASER] = (GdkRGBA){1.0, 1.0, 1.0, 1.0};
-  self->tool_colors[WAYTATOR_TOOL_KEYS] = (GdkRGBA){1.0, 1.0, 1.0, 1.0};
+  waytator_window_default_tool_colors(self, self->tool_colors, self->tool_fill_colors);
+  //an image's and a video's, whichever of them the tools are set for now
+  waytator_window_default_tool_colors(self, self->other_tools.colors, self->other_tools.fill_colors);
 }
 
 static void
@@ -96,7 +104,7 @@ waytator_window_restore_last_tool(WaytatorWindow *self)
   WaytatorLastTool last_tool;
 
   waytator_window_get_last_tool(self, &last_tool);
-  if (!waytator_last_tool_load(&last_tool))
+  if (!waytator_last_tool_load(&last_tool, WAYTATOR_LAST_TOOL_GROUP))
     return;
 
   //a window starts out as one for images, and its brush stands in for a tool only videos have
@@ -115,10 +123,10 @@ waytator_window_sync_active_tool_colors(WaytatorWindow *self)
   if (self->fill_color_button == NULL)
     return;
 
-  self->updating_ui = TRUE;
-  waytator_window_palette_sync(self);
-  gtk_color_dialog_button_set_rgba(self->fill_color_button, &self->tool_fill_colors[self->active_tool]);
-  self->updating_ui = FALSE;
+  if (self->tools_lent)
+    waytator_window_video_tool_picked(self);
+  else
+    waytator_window_show_options(self);
 }
 
 gboolean
@@ -434,13 +442,31 @@ waytator_window_shortcut_exists(WaytatorWindow  *self,
       || shortcut - WAYTATOR_SHORTCUT_COLOR_FIRST < self->n_palette_colors;
 }
 
-//a tool only videos have, which leaves its key to whatever else is on it while an image is open
+//a tool that images or videos don't have leaves its key to whatever else is on it while one of those is open. so does
+//comparing with the original, which is the Color tool's
 static gboolean
-waytator_shortcut_is_for_videos(WaytatorShortcut shortcut)
+waytator_shortcut_works_on(WaytatorShortcut shortcut,
+                           gboolean         video)
 {
-  return shortcut >= WAYTATOR_SHORTCUT_TOOL_FIRST
-      && shortcut <= WAYTATOR_SHORTCUT_TOOL_LAST
-      && !waytator_tool_works_on_images(shortcut - WAYTATOR_SHORTCUT_TOOL_FIRST);
+  if (shortcut == WAYTATOR_SHORTCUT_COMPARE_ORIGINAL)
+    return !video;
+  if (shortcut < WAYTATOR_SHORTCUT_TOOL_FIRST || shortcut > WAYTATOR_SHORTCUT_TOOL_LAST)
+    return TRUE;
+
+  return video ? waytator_tool_works_on_videos(shortcut - WAYTATOR_SHORTCUT_TOOL_FIRST)
+               : waytator_tool_works_on_images(shortcut - WAYTATOR_SHORTCUT_TOOL_FIRST);
+}
+
+//on a video the size and the colors are those of what is annotated, and there is nothing to set before that begins
+static gboolean
+waytator_window_video_shortcut_is_active(WaytatorWindow  *self,
+                                         WaytatorShortcut shortcut)
+{
+  WaytatorVideoEditor *editor = WAYTATOR_VIDEO_EDITOR(self->video_editor);
+
+  return waytator_shortcut_works_on(shortcut, TRUE)
+      && waytator_video_editor_can_annotate(editor)
+      && (shortcut <= WAYTATOR_SHORTCUT_TOOL_LAST || waytator_video_editor_get_annotating(editor));
 }
 
 gboolean
@@ -452,11 +478,14 @@ waytator_window_shortcut_is_active(WaytatorWindow  *self,
   if (accelerator == NULL || *accelerator == '\0' || !waytator_window_shortcut_exists(self, shortcut))
     return FALSE;
 
+  if (shortcut >= WAYTATOR_SHORTCUT_TOOL_FIRST && waytator_window_is_video(self))
+    return waytator_window_video_shortcut_is_active(self, shortcut);
+
   //compare is only something in the Color tool, elsewhere the key does what it would without it
   if (shortcut == WAYTATOR_SHORTCUT_COMPARE_ORIGINAL)
     return self->texture != NULL && self->active_tool == WAYTATOR_TOOL_COLOR;
 
-  if (waytator_shortcut_is_for_videos(shortcut))
+  if (!waytator_shortcut_works_on(shortcut, FALSE))
     return FALSE;
 
   //the toolbar ones need an image, and stay out of the way of a stroke in progress
@@ -543,9 +572,18 @@ waytator_window_fixed_shortcut_title(WaytatorWindow *self,
   return NULL;
 }
 
+//where the two both work, as they have to for one to take the other's key
+static gboolean
+waytator_shortcuts_meet_on(WaytatorShortcut first,
+                           WaytatorShortcut second,
+                           gboolean         video)
+{
+  return waytator_shortcut_works_on(first, video) && waytator_shortcut_works_on(second, video);
+}
+
 //the shortcut that has the same key and comes first, or -1. with_overrides asks about the keys as they work in this
-//window, for its hints. without them it goes for every window, which is what the preferences say: there a tool only
-//videos have counts too, unless something else has the key everywhere
+//window, for its hints. without them it goes for every window, which is what the preferences say: there one that takes
+//the key only in images or only in videos counts too, unless something else has it wherever this shortcut works
 int
 waytator_window_shortcut_conflict(WaytatorWindow  *self,
                                   WaytatorShortcut shortcut,
@@ -554,7 +592,7 @@ waytator_window_shortcut_conflict(WaytatorWindow  *self,
   const char *accelerator = with_overrides
                           ? waytator_window_shortcut_accel(self, shortcut)
                           : self->shortcut_accels[shortcut];
-  int in_videos = -1;
+  int somewhere = -1;
 
   for (int i = 0; i < (int) shortcut; i++) {
     const char *other = with_overrides
@@ -564,21 +602,30 @@ waytator_window_shortcut_conflict(WaytatorWindow  *self,
     if (!waytator_window_shortcut_exists(self, i)
         || !waytator_window_accelerators_equal(accelerator, other))
       continue;
-    if (!waytator_shortcut_is_for_videos(i))
+    if (with_overrides) {
+      if (waytator_shortcuts_meet_on(i, shortcut, waytator_window_is_video(self)))
+        return i;
+      continue;
+    }
+    if (waytator_shortcut_works_on(i, FALSE) >= waytator_shortcut_works_on(shortcut, FALSE)
+        && waytator_shortcut_works_on(i, TRUE) >= waytator_shortcut_works_on(shortcut, TRUE))
       return i;
-    if (in_videos < 0)
-      in_videos = i;
+    if (somewhere < 0 && (waytator_shortcuts_meet_on(i, shortcut, FALSE) || waytator_shortcuts_meet_on(i, shortcut, TRUE)))
+      somewhere = i;
   }
 
-  //an image has no such tool, so there it takes no key from anything
-  return with_overrides && !waytator_window_is_video(self) ? -1 : in_videos;
+  return somewhere;
 }
 
 void
 waytator_window_activate_shortcut(WaytatorWindow  *self,
                                   WaytatorShortcut shortcut)
 {
-  if (shortcut >= WAYTATOR_SHORTCUT_TOOL_FIRST && shortcut <= WAYTATOR_SHORTCUT_TOOL_LAST)
+  if (shortcut >= WAYTATOR_SHORTCUT_TOOL_FIRST
+      && shortcut <= WAYTATOR_SHORTCUT_TOOL_LAST
+      && waytator_window_is_video(self))
+    waytator_window_pick_video_tool(self, shortcut - WAYTATOR_SHORTCUT_TOOL_FIRST);
+  else if (shortcut >= WAYTATOR_SHORTCUT_TOOL_FIRST && shortcut <= WAYTATOR_SHORTCUT_TOOL_LAST)
     waytator_window_select_tool(self, shortcut - WAYTATOR_SHORTCUT_TOOL_FIRST);
   else if (shortcut == WAYTATOR_SHORTCUT_SIZE_DECREASE)
     waytator_window_step_tool_size(self, -1);
@@ -931,6 +978,7 @@ waytator_window_reload_preferences(GtkApplication *app,
     waytator_window_update_widget_appearance(other);
     waytator_window_update_copy_controls(other);
     waytator_window_update_tool_shortcut_hints(other);
+    waytator_window_update_video_input(other);
     waytator_window_update_capture_controls(other);
     gtk_widget_queue_draw(GTK_WIDGET(other->drawing_area));
   }
@@ -1216,6 +1264,7 @@ waytator_window_angle_snap_modifier_changed(AdwComboRow    *row,
     return;
 
   self->angle_snap_modifiers = snap_modifiers[selected];
+  waytator_window_update_video_input(self);
   waytator_window_save_preferences(self);
 }
 
@@ -1268,13 +1317,17 @@ waytator_window_update_shortcut_conflicts(WaytatorWindow *self)
     const int conflict = waytator_window_shortcut_conflict(self, i, FALSE);
     const char *fixed = waytator_window_fixed_shortcut_title(self, self->shortcut_accels[i]);
     g_autofree char *subtitle = NULL;
+    guint keyval;
+    GdkModifierType modifiers;
 
     if (self->shortcut_rows[i] == NULL)
       continue;
 
     if (fixed != NULL || conflict >= 0) {
-      if (fixed == NULL && waytator_shortcut_is_for_videos(conflict))
+      if (fixed == NULL && !waytator_shortcuts_meet_on(conflict, i, FALSE) && waytator_shortcut_works_on(i, FALSE))
         subtitle = g_strdup_printf("Already used by %s in videos", waytator_shortcuts[conflict].title);
+      else if (fixed == NULL && !waytator_shortcuts_meet_on(conflict, i, TRUE) && waytator_shortcut_works_on(i, TRUE))
+        subtitle = g_strdup_printf("Already used by %s in images", waytator_shortcuts[conflict].title);
       else
         subtitle = g_strdup_printf("Already used by %s, which takes priority",
                                    fixed != NULL ? fixed : waytator_shortcuts[conflict].title);
@@ -1284,8 +1337,15 @@ waytator_window_update_shortcut_conflicts(WaytatorWindow *self)
     }
 
     //the list is the same whatever the window shows, so the row says where its key does something
-    if (subtitle == NULL && waytator_shortcut_is_for_videos(i))
+    if (subtitle == NULL && !waytator_shortcut_works_on(i, FALSE))
       subtitle = g_strdup("Only in videos");
+    //nothing to put right, the tool is on its button there, but the key isn't broken either
+    if (subtitle == NULL
+        && i >= WAYTATOR_SHORTCUT_TOOL_FIRST
+        && waytator_shortcut_works_on(i, TRUE)
+        && waytator_window_parse_accelerator(self->shortcut_accels[i], &keyval, &modifiers)
+        && waytator_video_editor_claims_key(keyval, modifiers))
+      subtitle = g_strdup("In videos this key does something else");
 
     adw_action_row_set_subtitle(self->shortcut_rows[i], subtitle != NULL ? subtitle : "");
   }
@@ -6628,11 +6688,22 @@ waytator_window_removed(GtkApplication *app,
     WaytatorLastTool last_tool;
 
     waytator_window_get_last_tool(self, &last_tool);
-    waytator_last_tool_save(&last_tool);
+    waytator_last_tool_save(&last_tool, WAYTATOR_LAST_TOOL_GROUP);
+  }
+  //so would one whose videos were only cut
+  if (self->remember_last_tool && self->keys_tool_button != NULL) {
+    WaytatorLastTool last_tool = self->other_tools;
+
+    if (self->tools_lent) {
+      waytator_window_get_last_tool(self, &last_tool);
+      last_tool.tool = self->active_tool;
+    }
+    waytator_last_tool_save(&last_tool, WAYTATOR_LAST_VIDEO_TOOL_GROUP);
   }
 
   self->disposed = TRUE;
   waytator_video_editor_close(WAYTATOR_VIDEO_EDITOR(self->video_editor));
+  waytator_window_update_video_input(self);
 }
 
 WaytatorWindow *

@@ -1,0 +1,1252 @@
+//a video open in a window on a Broadway display of the test's own, annotated the way someone would: with the tools the
+//image editor lends it, the pointer and the keyboard. both send real events, see window-input.h
+#include "window-input.h"
+#include "window-test.h"
+
+#include <glib/gstdio.h>
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <math.h>
+
+#include "waytator-last-tool.h"
+#include "waytator-stroke.h"
+#include "waytator-video-editor.h"
+#include "waytator-video-timeline.h"
+#include "waytator-video-view.h"
+
+#define TEST_WIDTH 320
+#define TEST_HEIGHT 180
+#define TEST_RATE 10
+#define TEST_FRAMES 100
+
+typedef struct {
+  WaytatorWindow *window;
+  WaytatorVideoEditor *editor;
+  //what broadwayd calls the window's surface
+  gint32 surface;
+  //the time of the event the window is yet to see, 0 once it has. they are told apart by it: a window gets others too,
+  //like the pointer coming in, whenever broadwayd has them
+  guint32 awaited;
+  GdkModifierType state;
+  //the pointer, on that surface
+  int x;
+  int y;
+} TestEditor;
+
+//how far the times of the events are from the ones they are sent with
+static gboolean test_clock_known;
+static guint32 test_clock_off;
+
+//ten seconds of gray, a little lighter in every frame
+static char *
+test_write_video(void)
+{
+  g_autofree char *path = g_build_filename(g_getenv("XDG_RUNTIME_DIR"), "test.mkv", NULL);
+  const AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
+  AVCodecContext *encoder = avcodec_alloc_context3(codec);
+  AVFormatContext *output = NULL;
+  AVPacket *packet = av_packet_alloc();
+  AVFrame *frame = av_frame_alloc();
+  AVStream *stream;
+
+  if (g_file_test(path, G_FILE_TEST_EXISTS))
+    g_unlink(path);
+  g_assert_nonnull(codec);
+  encoder->width = frame->width = TEST_WIDTH;
+  encoder->height = frame->height = TEST_HEIGHT;
+  encoder->pix_fmt = AV_PIX_FMT_YUV420P;
+  frame->format = AV_PIX_FMT_YUV420P;
+  encoder->time_base = (AVRational) { 1, TEST_RATE };
+  encoder->framerate = (AVRational) { TEST_RATE, 1 };
+  encoder->gop_size = 10;
+  g_assert_cmpint(avformat_alloc_output_context2(&output, NULL, "matroska", path), >=, 0);
+  encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+  g_assert_cmpint(avcodec_open2(encoder, codec, NULL), >=, 0);
+  stream = avformat_new_stream(output, NULL);
+  stream->time_base = encoder->time_base;
+  g_assert_cmpint(avcodec_parameters_from_context(stream->codecpar, encoder), >=, 0);
+  g_assert_cmpint(avio_open(&output->pb, path, AVIO_FLAG_WRITE), >=, 0);
+  g_assert_cmpint(avformat_write_header(output, NULL), >=, 0);
+  g_assert_cmpint(av_frame_get_buffer(frame, 0), >=, 0);
+
+  for (int i = 0; i <= TEST_FRAMES; i++) {
+    if (i < TEST_FRAMES) {
+      g_assert_cmpint(av_frame_make_writable(frame), >=, 0);
+      memset(frame->data[0], 60 + i, (gsize) frame->linesize[0] * TEST_HEIGHT);
+      memset(frame->data[1], 128, (gsize) frame->linesize[1] * TEST_HEIGHT / 2);
+      memset(frame->data[2], 128, (gsize) frame->linesize[2] * TEST_HEIGHT / 2);
+      frame->pts = i;
+    }
+    g_assert_cmpint(avcodec_send_frame(encoder, i < TEST_FRAMES ? frame : NULL), >=, 0);
+    while (avcodec_receive_packet(encoder, packet) == 0) {
+      av_packet_rescale_ts(packet, encoder->time_base, stream->time_base);
+      packet->duration = av_rescale_q(1, encoder->time_base, stream->time_base);
+      g_assert_cmpint(av_interleaved_write_frame(output, packet), >=, 0);
+    }
+  }
+  g_assert_cmpint(av_write_trailer(output), >=, 0);
+  avio_closep(&output->pb);
+  avformat_free_context(output);
+  avcodec_free_context(&encoder);
+  av_packet_free(&packet);
+  av_frame_free(&frame);
+  return g_steal_pointer(&path);
+}
+
+static gboolean
+test_give_up(gpointer user_data)
+{
+  *(gboolean *) user_data = TRUE;
+  return G_SOURCE_REMOVE;
+}
+
+//goes round the main loop until something is so, and fails when it doesn't get to be
+#define test_wait(condition) \
+  G_STMT_START { \
+    gboolean late = FALSE; \
+    const guint id = g_timeout_add_seconds(10, test_give_up, &late); \
+    while (!(condition) && !late) \
+      g_main_context_iteration(NULL, TRUE); \
+    if (late) \
+      g_error("%s:%d: %s never came true", __FILE__, __LINE__, #condition); \
+    g_source_remove(id); \
+  } G_STMT_END
+
+static void
+test_settle(void)
+{
+  while (g_main_context_iteration(NULL, FALSE))
+    continue;
+}
+
+static gboolean
+test_count_frame(GtkWidget     *widget,
+                 GdkFrameClock *clock,
+                 gpointer       user_data)
+{
+  (void) widget;
+  (void) clock;
+
+  *(int *) user_data += 1;
+  return G_SOURCE_CONTINUE;
+}
+
+//where everything in a widget is, as one number
+static guint
+test_sum_places(GtkWidget *widget,
+                GtkWidget *window)
+{
+  graphene_rect_t bounds;
+  guint sum = 0;
+
+  if (!gtk_widget_get_mapped(widget) || !gtk_widget_compute_bounds(widget, window, &bounds))
+    return 0;
+  sum = (guint) (int) bounds.origin.x * 31 + (guint) (int) bounds.origin.y * 1009
+      + (guint) (int) bounds.size.width * 7919 + (guint) (int) bounds.size.height;
+  for (GtkWidget *child = gtk_widget_get_first_child(widget); child != NULL; child = gtk_widget_get_next_sibling(child))
+    sum = sum * 33 + test_sum_places(child, window);
+  return sum;
+}
+
+//until everything that changed has its place, and the next press lands where it is. the controls fold in an idle after
+//the frame that sizes them, and are then sized again, so it takes a few frames of nothing moving to be sure
+static void
+test_lay_out(WaytatorWindow *window)
+{
+  GtkWidget *widget = GTK_WIDGET(window);
+  int n_frames = 0;
+  const guint id = gtk_widget_add_tick_callback(widget, test_count_frame, &n_frames, NULL);
+  guint sum = 0;
+
+  test_settle();
+  for (int still = 0; still < 5; still++) {
+    const int n_before = n_frames;
+    const guint before = sum;
+
+    test_wait(n_frames > n_before);
+    test_settle();
+    sum = test_sum_places(widget, widget);
+    if (sum != before)
+      still = 0;
+  }
+  gtk_widget_remove_tick_callback(widget, id);
+}
+
+static gboolean
+test_event_seen(GtkEventControllerLegacy *controller,
+                GdkEvent                 *event,
+                TestEditor               *test)
+{
+  (void) controller;
+
+  //broadwayd sets the browser's clock right by the first event it gets, which here is always the pointer moving
+  if (!test_clock_known && test->awaited != 0 && gdk_event_get_event_type(event) == GDK_MOTION_NOTIFY) {
+    test_clock_known = TRUE;
+    test_clock_off = gdk_event_get_time(event) - test->awaited;
+  }
+  if (test_clock_known && gdk_event_get_time(event) == test->awaited + test_clock_off) {
+    test->awaited = 0;
+    return FALSE;
+  }
+
+  //GTK makes up a motion where the pointer rests when something moved under it. on Broadway it says that no button is
+  //down, which looks like a release that got lost and ends a drag
+  if (gdk_event_get_event_type(event) == GDK_MOTION_NOTIFY)
+    return TRUE;
+  return FALSE;
+}
+
+static void
+test_open_video(TestEditor *test)
+{
+  g_autofree char *path = test_write_video();
+  g_autoptr(GFile) file = g_file_new_for_path(path);
+
+  g_assert_true(waytator_window_open_video(test->window, file));
+  test_wait(waytator_video_editor_get_edit(test->editor) != NULL);
+}
+
+//a window with a video, shown at that size
+static TestEditor *
+test_editor_new(WaytatorWindow *window,
+                int             width,
+                int             height)
+{
+  TestEditor *test = g_new0(TestEditor, 1);
+  GtkEventController *seen = gtk_event_controller_legacy_new();
+  gint32 last_surface;
+
+  test_wire_open();
+  last_surface = test_surface;
+  test->window = window != NULL ? window : waytator_window_new(test_app);
+  test->editor = WAYTATOR_VIDEO_EDITOR(test->window->video_editor);
+  gtk_event_controller_set_propagation_phase(seen, GTK_PHASE_CAPTURE);
+  g_signal_connect(seen, "event", G_CALLBACK(test_event_seen), test);
+  gtk_widget_add_controller(GTK_WIDGET(test->window), seen);
+  test_open_video(test);
+  gtk_window_set_default_size(GTK_WINDOW(test->window), width, height);
+  gtk_window_present(GTK_WINDOW(test->window));
+  test_wait(gtk_widget_get_mapped(GTK_WIDGET(test->editor)) && gtk_widget_get_width(GTK_WIDGET(test->editor)) > 0
+            && test_surface != last_surface);
+  test->surface = test_surface;
+  //keys go to the active window, and to none until broadwayd has made it that
+  test_wait(gtk_window_is_active(GTK_WINDOW(test->window)));
+  test_lay_out(test->window);
+  return test;
+}
+
+static void
+test_editor_free(TestEditor *test)
+{
+  waytator_video_editor_close(test->editor);
+  gtk_window_destroy(GTK_WINDOW(test->window));
+  test_settle();
+  g_free(test);
+}
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TestEditor, test_editor_free)
+
+//a widget of the editor's own by the id it has in the template
+static GtkWidget *
+test_child(TestEditor *test,
+           const char *id)
+{
+  GtkWidget *child = GTK_WIDGET(gtk_widget_get_template_child(GTK_WIDGET(test->editor), WAYTATOR_TYPE_VIDEO_EDITOR, id));
+
+  g_assert_nonnull(child);
+  return child;
+}
+
+static void
+test_send(TestEditor   *test,
+          const gint32 *values,
+          guint         n_values)
+{
+  test->awaited = (guint32) values[2];
+  test_wire_send(values, n_values);
+  test_wait(test->awaited == 0);
+  test_settle();
+}
+
+static void
+test_pointer(TestEditor *test,
+             gint32      type,
+             GtkWidget  *widget,
+             double      across,
+             double      down)
+{
+  graphene_rect_t bounds;
+  double shift_x;
+  double shift_y;
+
+  g_assert_true(gtk_widget_compute_bounds(widget, GTK_WIDGET(test->window), &bounds));
+  gtk_native_get_surface_transform(GTK_NATIVE(test->window), &shift_x, &shift_y);
+  test->x = (int) lround(bounds.origin.x + shift_x + across);
+  test->y = (int) lround(bounds.origin.y + shift_y + down);
+  test_send(test,
+            (const gint32[]) { type, 0, test_clock += 20, test->surface, test->surface,
+                               test->x, test->y, test->x, test->y, (gint32) test->state, 1 },
+            type == TEST_WIRE_MOVE ? 10 : 11);
+  if (type == TEST_WIRE_PRESS)
+    test->state |= GDK_BUTTON1_MASK;
+  else if (type == TEST_WIRE_RELEASE)
+    test->state &= ~GDK_BUTTON1_MASK;
+}
+
+static void
+test_click_at(TestEditor *test,
+              GtkWidget  *widget,
+              double      across,
+              double      down)
+{
+  test_lay_out(test->window);
+  test_pointer(test, TEST_WIRE_MOVE, widget, across, down);
+  test_pointer(test, TEST_WIRE_PRESS, widget, across, down);
+  test_pointer(test, TEST_WIRE_RELEASE, widget, across, down);
+  //a second click close by isn't the second half of a double click
+  test_clock += 1000;
+}
+
+static void
+test_click_on(TestEditor *test,
+              GtkWidget  *widget)
+{
+  g_assert_true(gtk_widget_get_mapped(widget));
+  test_click_at(test, widget, gtk_widget_get_width(widget) / 2.0, gtk_widget_get_height(widget) / 2.0);
+}
+
+//a key as it comes from the keyboard, to whichever of the window's surfaces has it. for one that opens a popover, which
+//takes what comes after it for itself
+static void
+test_send_key(guint           keyval,
+              GdkModifierType state)
+{
+  test_wire_send((const gint32[]) { TEST_WIRE_KEY_PRESS, 0, test_clock += 20, (gint32) keyval, (gint32) state }, 5);
+  test_wire_send((const gint32[]) { TEST_WIRE_KEY_RELEASE, 0, test_clock += 20, (gint32) keyval, (gint32) state }, 5);
+}
+
+//the same, and waits for the window to be done with it
+static void
+test_press_key(TestEditor     *test,
+               guint           keyval,
+               GdkModifierType state)
+{
+  test_send_key(keyval, state);
+  //broadwayd passes them on in order, so the key has come once the pointer has moved
+  test_send(test,
+            (const gint32[]) { TEST_WIRE_MOVE, 0, test_clock += 20, test->surface, test->surface,
+                               test->x, test->y, test->x, test->y, (gint32) test->state },
+            10);
+}
+
+//a point on the picture, as parts of it
+static void
+test_get_point(TestEditor *test,
+               double      across,
+               double      down,
+               double     *x,
+               double     *y)
+{
+  WaytatorVideoPlace place;
+
+  g_assert_true(waytator_video_view_get_place(WAYTATOR_VIDEO_VIEW(test_child(test, "view")), &place));
+  *x = place.x + place.width * across;
+  *y = place.y + place.height * down;
+}
+
+static void
+test_drag(TestEditor *test,
+          double      from_across,
+          double      from_down,
+          double      to_across,
+          double      to_down)
+{
+  GtkWidget *view = test_child(test, "view");
+  double from_x;
+  double from_y;
+  double to_x;
+  double to_y;
+
+  test_lay_out(test->window);
+  test_get_point(test, from_across, from_down, &from_x, &from_y);
+  test_get_point(test, to_across, to_down, &to_x, &to_y);
+  test_pointer(test, TEST_WIRE_MOVE, view, from_x, from_y);
+  test_pointer(test, TEST_WIRE_PRESS, view, from_x, from_y);
+  test_pointer(test, TEST_WIRE_MOVE, view, (from_x + to_x) / 2, (from_y + to_y) / 2);
+  test_pointer(test, TEST_WIRE_MOVE, view, to_x, to_y);
+  test_pointer(test, TEST_WIRE_RELEASE, view, to_x, to_y);
+  test_clock += 1000;
+}
+
+static guint
+test_n_objects(TestEditor *test)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(waytator_video_editor_get_edit(test->editor));
+
+  return waytator_video_state_get_objects(state)->len;
+}
+
+//what the edit keeps, it lasts until the edit changes
+static const WaytatorVideoPlacedObject *
+test_object(TestEditor *test,
+            guint       index)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(waytator_video_editor_get_edit(test->editor));
+
+  g_assert_cmpuint(index, <, waytator_video_state_get_objects(state)->len);
+  return waytator_video_objects_get(waytator_video_state_get_objects(state), index);
+}
+
+static const WaytatorStroke *
+test_stroke(TestEditor *test,
+            guint       index)
+{
+  return waytator_video_object_get_stroke(test_object(test, index)->object);
+}
+
+static gint64
+test_duration(TestEditor *test)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(waytator_video_editor_get_edit(test->editor));
+
+  return waytator_video_state_get_duration(state);
+}
+
+static guint
+test_n_selected(TestEditor *test)
+{
+  guint n;
+
+  waytator_video_timeline_get_selected_objects(WAYTATOR_VIDEO_TIMELINE(test_child(test, "timeline")), &n);
+  return n;
+}
+
+static const char *
+test_scope(TestEditor *test)
+{
+  return gtk_label_get_text(GTK_LABEL(test_child(test, "scope_label")));
+}
+
+//--- the strip
+
+//the tools of the footage and those to annotate with take each other's place, with the button, a tool's key and Escape
+static void
+test_strip_swaps(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorWindow *window = test->window;
+  GtkWidget *annotate = test_child(test, "annotate_button");
+  GtkWidget *footage = test_child(test, "footage_tools");
+
+  //nothing of it is there before it is asked for
+  g_assert_null(window->keys_tool_button);
+  g_assert_false(window->tools_lent);
+  g_assert_true(gtk_widget_get_mapped(footage));
+
+  test_click_on(test, annotate);
+  g_assert_true(waytator_video_editor_get_annotating(test->editor));
+  g_assert_false(gtk_widget_get_mapped(footage));
+  g_assert_true(gtk_widget_is_ancestor(window->tool_group, test_child(test, "tools_group")));
+  g_assert_true(gtk_widget_get_mapped(window->tool_group));
+  g_assert_true(gtk_widget_get_mapped(window->settings_group));
+  g_assert_true(gtk_widget_is_ancestor(window->settings_group, GTK_WIDGET(test->editor)));
+
+  //the ones a video has nothing to do for are gone, and Keys is there
+  for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
+    GtkToggleButton *button = waytator_window_tool_button(window, tool);
+
+    if (button == NULL || waytator_tool_is_shape(tool))
+      continue;
+    g_assert_cmpint(gtk_widget_get_mapped(GTK_WIDGET(button)), ==,
+                    tool == WAYTATOR_TOOL_SELECT || tool == WAYTATOR_TOOL_BRUSH || tool == WAYTATOR_TOOL_MARKER
+                      || tool == WAYTATOR_TOOL_TEXT || tool == WAYTATOR_TOOL_BLUR || tool == WAYTATOR_TOOL_KEYS);
+  }
+
+  //Space is the video's, also right after a click on the button it would otherwise press again
+  test_press_key(test, GDK_KEY_space, 0);
+  g_assert_true(waytator_video_editor_get_annotating(test->editor));
+  g_assert_cmpstr(gtk_button_get_icon_name(GTK_BUTTON(test_child(test, "play_button"))), ==,
+                  "media-playback-pause-symbolic");
+  test_press_key(test, GDK_KEY_space, 0);
+
+  //and after a menu
+  gtk_menu_button_popup(window->shapes_tool_button);
+  test_wait(gtk_widget_get_mapped(GTK_WIDGET(window->shapes_popover)));
+  gtk_menu_button_popdown(window->shapes_tool_button);
+  test_wait(gtk_root_get_focus(GTK_ROOT(window)) == test_child(test, "view"));
+
+  test_press_key(test, GDK_KEY_Escape, 0);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  g_assert_true(gtk_widget_get_mapped(footage));
+  g_assert_false(gtk_widget_get_mapped(window->tool_group));
+  g_assert_false(gtk_widget_get_mapped(window->settings_group));
+
+  test_press_key(test, GDK_KEY_y, 0);
+  g_assert_true(waytator_video_editor_get_annotating(test->editor));
+  g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_KEYS);
+  g_assert_true(gtk_toggle_button_get_active(window->keys_tool_button));
+
+  //the eraser's and Pan's keys do nothing, whatever is picked
+  test_press_key(test, GDK_KEY_e, 0);
+  test_press_key(test, GDK_KEY_p, 0);
+  g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_KEYS);
+
+  //working on the footage brings its tools back: marking it, cropping, picking all of it
+  test_press_key(test, GDK_KEY_i, 0);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  g_assert_cmpstr(test_scope(test), !=, "");
+  test_press_key(test, GDK_KEY_b, 0);
+  g_assert_true(waytator_video_editor_get_annotating(test->editor));
+  g_assert_cmpuint(waytator_video_timeline_get_n_ranges(WAYTATOR_VIDEO_TIMELINE(test_child(test, "timeline"))), ==, 0);
+  test_press_key(test, GDK_KEY_c, 0);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  g_assert_true(waytator_video_view_get_cropping(WAYTATOR_VIDEO_VIEW(test_child(test, "view"))));
+  test_press_key(test, GDK_KEY_b, 0);
+  g_assert_false(waytator_video_view_get_cropping(WAYTATOR_VIDEO_VIEW(test_child(test, "view"))));
+  test_press_key(test, GDK_KEY_a, GDK_CONTROL_MASK);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+}
+
+static int
+test_natural_width(GtkWidget *widget)
+{
+  int width;
+
+  gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &width, NULL, NULL);
+  return width;
+}
+
+//every part of the strip fits next to the others at every width, and playback stays where it is when the tools change
+static void
+test_strip_fits(void)
+{
+  static const int widths[] = { 1120, 1050, 1000, 900, 640, 400, 367 };
+
+  for (guint i = 0; i < G_N_ELEMENTS(widths); i++) {
+    g_autoptr(TestEditor) test = test_editor_new(NULL, widths[i], 760);
+    GtkWidget *transport = test_child(test, "transport_group");
+    GtkWidget *tools = test_child(test, "tools_group");
+    GtkWidget *zoom = test_child(test, "zoom_group");
+    GtkWidget *panel = test_child(test, "panel");
+    graphene_rect_t before;
+
+    test_lay_out(test->window);
+    g_assert_true(gtk_widget_compute_bounds(transport, panel, &before));
+    //once more each way, for what is left of the time before
+    for (int round = 0; round < 4; round++) {
+      graphene_rect_t bounds[3];
+
+      test_lay_out(test->window);
+      g_assert_true(gtk_widget_compute_bounds(transport, GTK_WIDGET(test->editor), &bounds[0]));
+      g_assert_true(gtk_widget_compute_bounds(tools, GTK_WIDGET(test->editor), &bounds[1]));
+      g_assert_true(gtk_widget_compute_bounds(zoom, GTK_WIDGET(test->editor), &bounds[2]));
+      g_assert_cmpfloat(bounds[0].origin.x, >=, 16);
+      g_assert_cmpfloat(bounds[0].origin.x + test_natural_width(transport), <=, widths[i] - 16);
+      g_assert_cmpfloat(bounds[1].origin.x + test_natural_width(tools), <=, bounds[2].origin.x);
+      for (int j = 1; j < 3; j++)
+        g_assert_false(graphene_rect_intersection(&bounds[0], &bounds[j], NULL));
+      //in the panel, which gets taller for the annotations
+      g_assert_true(gtk_widget_compute_bounds(transport, panel, &bounds[0]));
+      g_assert_true(graphene_rect_equal(&bounds[0], &before));
+      if (waytator_video_editor_get_annotating(test->editor))
+        g_assert_cmpint(gtk_box_get_spacing(GTK_BOX(test->window->tool_group)), ==, gtk_box_get_spacing(GTK_BOX(tools)));
+      waytator_video_editor_set_annotating(test->editor, round % 2 == 0);
+    }
+  }
+}
+
+//--- drawing
+
+static void
+test_draws_and_undoes(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorVideoEdit *edit = waytator_video_editor_get_edit(test->editor);
+
+  test_press_key(test, GDK_KEY_a, 0);
+  test_drag(test, 0.2, 0.3, 0.6, 0.7);
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+  g_assert_cmpint(test_stroke(test, 0)->tool, ==, WAYTATOR_TOOL_ARROW);
+  g_assert_cmpint(test_object(test, 0)->end, ==, 3 * WAYTATOR_VIDEO_SECOND);
+  //8 on a full HD video, scaled to this small one
+  g_assert_cmpfloat_with_epsilon(test_stroke(test, 0)->width, 8.0 * TEST_HEIGHT / 1080, 0.001);
+  g_assert_cmpstr(test_scope(test), ==, "Arrow, 3.00 s, 0:00.00 to 0:03.00");
+  g_assert_cmpuint(test_n_selected(test), ==, 1);
+  g_assert_true(waytator_video_editor_has_unsaved_changes(test->editor));
+  g_assert_true(gtk_widget_get_sensitive(GTK_WIDGET(test->window->undo_button)));
+
+  test_click_on(test, GTK_WIDGET(test->window->undo_button));
+  g_assert_cmpuint(test_n_objects(test), ==, 0);
+  g_assert_cmpstr(test_scope(test), ==, "");
+  g_assert_false(waytator_video_edit_can_undo(edit));
+  test_click_on(test, GTK_WIDGET(test->window->redo_button));
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+
+  //what was just drawn is let go of once the playhead is somewhere else, and the arrows moved only that
+  test_drag(test, 0.2, 0.7, 0.4, 0.9);
+  g_assert_cmpuint(test_n_selected(test), ==, 1);
+  test_press_key(test, GDK_KEY_Right, 0);
+  g_assert_cmpuint(test_n_selected(test), ==, 0);
+}
+
+//a button beside what is selected copies it to right after, where the playhead goes to show it
+static void
+test_duplicates(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+
+  test_press_key(test, GDK_KEY_r, 0);
+  test_drag(test, 0.2, 0.3, 0.4, 0.5);
+  gtk_widget_activate_action(GTK_WIDGET(test->window), "win.undo", NULL);
+  gtk_widget_activate_action(GTK_WIDGET(test->window), "win.redo", NULL);
+  waytator_window_select_tool(test->window, WAYTATOR_TOOL_SELECT);
+  test_drag(test, 0.2, 0.3, 0.3, 0.3);
+  g_assert_cmpuint(test_n_selected(test), ==, 1);
+  {
+    GtkWidget *delete = NULL;
+    GtkWidget *overlay = test_child(test, "picture_overlay");
+
+    //Edit, which a rectangle has no use for, Duplicate and Delete
+    for (GtkWidget *child = gtk_widget_get_first_child(overlay); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+      if (gtk_widget_has_css_class(child, "overlay-action-group"))
+        delete = gtk_widget_get_last_child(child);
+    }
+    g_assert_nonnull(delete);
+    test_wait(gtk_widget_get_mapped(delete));
+    g_assert_false(gtk_widget_get_mapped(gtk_widget_get_first_child(gtk_widget_get_parent(delete))));
+    test_click_on(test, gtk_widget_get_prev_sibling(delete));
+    g_assert_cmpuint(test_n_objects(test), ==, 2);
+    g_assert_cmpstr(test_scope(test), ==, "Rectangle, 3.00 s, 0:03.00 to 0:06.00");
+    g_assert_cmpint(waytator_video_view_get_position(WAYTATOR_VIDEO_VIEW(test_child(test, "view"))), ==,
+                    3 * WAYTATOR_VIDEO_SECOND);
+    test_wait(gtk_widget_get_mapped(delete));
+    test_click_on(test, delete);
+    g_assert_cmpuint(test_n_objects(test), ==, 1);
+  }
+}
+
+//--- the options
+
+static void
+test_assert_shows_color(TestEditor *test,
+                        guint       pinned)
+{
+  WaytatorVideoAnnotateStyle options;
+
+  waytator_window_get_options(test->window, &options);
+  g_assert_true(waytator_window_same_color(&options.color, &test->window->palette_colors[pinned]));
+}
+
+static gboolean
+test_is_color(const WaytatorStroke *stroke,
+              const GdkRGBA        *color)
+{
+  const GdkRGBA own = { (float) stroke->r, (float) stroke->g, (float) stroke->b, 1.0f };
+
+  return waytator_window_same_color(&own, color);
+}
+
+//the options are those of what is selected, wherever it was selected, and change it. without a selection they are the
+//tool's
+static void
+test_options_follow_the_selection(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorWindow *window = test->window;
+  WaytatorVideoTimeline *timeline = WAYTATOR_VIDEO_TIMELINE(test_child(test, "timeline"));
+  guint line;
+  guint text;
+
+  test_press_key(test, GDK_KEY_b, 0);
+  test_press_key(test, GDK_KEY_2, 0);
+  test_drag(test, 0.1, 0.1, 0.3, 0.2);
+  line = test_object(test, 0)->id;
+  g_assert_true(test_is_color(test_stroke(test, 0), &window->palette_colors[1]));
+
+  //the one that was just drawn, and the next with it
+  test_press_key(test, GDK_KEY_3, 0);
+  g_assert_true(test_is_color(test_stroke(test, 0), &window->palette_colors[2]));
+  test_drag(test, 0.1, 0.4, 0.3, 0.5);
+  g_assert_true(test_is_color(test_stroke(test, 1), &window->palette_colors[2]));
+
+  {
+    const GdkRGBA red = window->palette_colors[0];
+    WaytatorStroke *stroke = waytator_stroke_new(WAYTATOR_TOOL_TEXT, 10.0, &red, &red, 0);
+    g_autoptr(WaytatorVideoObject) object = NULL;
+
+    waytator_stroke_add_point(stroke, 200.0, 100.0);
+    stroke->text = g_strdup("Hello");
+    object = waytator_video_object_new(stroke);
+    text = waytator_video_edit_add_object(waytator_video_editor_get_edit(test->editor), object,
+                                          5 * WAYTATOR_VIDEO_SECOND, 8 * WAYTATOR_VIDEO_SECOND);
+  }
+
+  //picked on the rail the text takes Select along, and shows its own size and color, which are not the tool's
+  waytator_video_timeline_set_selected_objects(timeline, &text, 1);
+  g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_SELECT);
+  test_assert_shows_color(test, 0);
+  g_assert_true(gtk_widget_get_visible(GTK_WIDGET(window->text_size_spin)));
+  g_assert_false(gtk_widget_get_visible(window->size_presets));
+  g_assert_cmpfloat(gtk_spin_button_get_value(window->text_size_spin), ==, 60.0);
+  test_click_on(test, window->palette_buttons[1]);
+  g_assert_true(test_is_color(test_stroke(test, 2), &window->palette_colors[1]));
+  g_assert_true(test_is_color(test_stroke(test, 1), &window->palette_colors[2]));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_TEXT], &window->palette_colors[2]));
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  test_assert_shows_color(test, 0);
+
+  waytator_video_timeline_set_selected_objects(timeline, &line, 1);
+  test_assert_shows_color(test, 2);
+  g_assert_true(gtk_widget_get_visible(window->size_presets));
+  waytator_video_timeline_set_selected_objects(timeline, NULL, 0);
+  g_assert_false(gtk_widget_get_visible(window->settings_group));
+
+  test_press_key(test, GDK_KEY_t, 0);
+  g_assert_cmpfloat(gtk_spin_button_get_value(window->text_size_spin), ==, 48.0);
+}
+
+//a slider goes through many sizes on the way to one, and undo goes back to where it began. a preset is a step by itself
+static void
+test_a_slider_is_one_step(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorWindow *window = test->window;
+  GtkWidget *scale = GTK_WIDGET(window->width_scale);
+  double width;
+
+  test_press_key(test, GDK_KEY_a, 0);
+  test_drag(test, 0.2, 0.3, 0.6, 0.7);
+  width = test_stroke(test, 0)->width;
+  gtk_toggle_button_set_active(window->size_drawer_button, TRUE);
+  test_wait(gtk_revealer_get_child_revealed(window->size_drawer));
+  test_lay_out(window);
+
+  test_pointer(test, TEST_WIRE_MOVE, scale, 40, gtk_widget_get_height(scale) / 2.0);
+  test_pointer(test, TEST_WIRE_PRESS, scale, 40, gtk_widget_get_height(scale) / 2.0);
+  for (int i = 0; i < 5; i++)
+    test_pointer(test, TEST_WIRE_MOVE, scale, 60 + 20 * i, gtk_widget_get_height(scale) / 2.0);
+  test_pointer(test, TEST_WIRE_RELEASE, scale, 140, gtk_widget_get_height(scale) / 2.0);
+  g_assert_cmpfloat(test_stroke(test, 0)->width, >, width);
+  g_assert_cmpfloat_with_epsilon(window->tool_widths[WAYTATOR_TOOL_ARROW] * TEST_HEIGHT / 1080,
+                                 test_stroke(test, 0)->width, 0.001);
+  //and the arrow keys are the playhead's again
+  test_wait(gtk_root_get_focus(GTK_ROOT(window)) == test_child(test, "view"));
+
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_cmpfloat_with_epsilon(test_stroke(test, 0)->width, width, 0.001);
+  g_assert_cmpfloat_with_epsilon(gtk_range_get_value(GTK_RANGE(window->width_scale)), 8.0, 0.001);
+
+  test_click_on(test, window->size_preset_buttons[2]);
+  test_click_on(test, window->size_preset_buttons[0]);
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_cmpfloat(test_stroke(test, 0)->width, >, width);
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
+  g_assert_cmpfloat_with_epsilon(test_stroke(test, 0)->width, width, 0.001);
+}
+
+//--- the selection
+
+static void
+test_escape_goes_back_one_level_at_a_time(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkWidget *view = test_child(test, "view");
+  double x;
+  double y;
+
+  test_press_key(test, GDK_KEY_b, 0);
+  test_drag(test, 0.2, 0.2, 0.4, 0.4);
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+  g_assert_cmpuint(test_n_selected(test), ==, 1);
+  test_get_point(test, 0.6, 0.6, &x, &y);
+  test_pointer(test, TEST_WIRE_MOVE, view, x, y);
+  test_pointer(test, TEST_WIRE_PRESS, view, x, y);
+  test_pointer(test, TEST_WIRE_MOVE, view, x + 40, y + 20);
+  g_assert_cmpuint(test_n_selected(test), ==, 1);
+
+  //the line under way, what is selected, annotating, and only then the window's own meaning of it
+  test_press_key(test, GDK_KEY_Escape, 0);
+  g_assert_cmpuint(test_n_selected(test), ==, 1);
+  test_pointer(test, TEST_WIRE_RELEASE, view, x + 40, y + 20);
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+  test_press_key(test, GDK_KEY_Escape, 0);
+  g_assert_cmpuint(test_n_selected(test), ==, 0);
+  g_assert_true(waytator_video_editor_get_annotating(test->editor));
+  test_press_key(test, GDK_KEY_Escape, 0);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  g_assert_false(waytator_video_editor_handle_key(test->editor, GDK_KEY_Escape, 0));
+
+  //the footage's selection goes the same way
+  test_press_key(test, GDK_KEY_a, GDK_CONTROL_MASK);
+  g_assert_true(waytator_video_editor_handle_key(test->editor, GDK_KEY_Escape, 0));
+  g_assert_cmpstr(test_scope(test), ==, "");
+}
+
+static void
+test_delete_leaves_the_footage(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkWidget *timeline = test_child(test, "timeline");
+  GtkWidget *view = test_child(test, "view");
+  double x;
+  double y;
+
+  //footage that was picked before is let go of, or it would be what goes
+  test_press_key(test, GDK_KEY_a, GDK_CONTROL_MASK);
+  test_press_key(test, GDK_KEY_b, 0);
+  test_press_key(test, GDK_KEY_Delete, 0);
+  g_assert_cmpint(test_duration(test), ==, 10 * WAYTATOR_VIDEO_SECOND);
+
+  test_drag(test, 0.2, 0.2, 0.4, 0.4);
+  test_drag(test, 0.6, 0.2, 0.8, 0.4);
+  test_press_key(test, GDK_KEY_Delete, 0);
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+  g_assert_cmpint(test_duration(test), ==, 10 * WAYTATOR_VIDEO_SECOND);
+  test_press_key(test, GDK_KEY_BackSpace, 0);
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+  g_assert_cmpint(test_duration(test), ==, 10 * WAYTATOR_VIDEO_SECOND);
+
+  //neither is it in the middle of a line
+  test_get_point(test, 0.6, 0.6, &x, &y);
+  test_pointer(test, TEST_WIRE_MOVE, view, x, y);
+  test_pointer(test, TEST_WIRE_PRESS, view, x, y);
+  test_pointer(test, TEST_WIRE_MOVE, view, x + 40, y + 20);
+  test_press_key(test, GDK_KEY_Delete, 0);
+  test_pointer(test, TEST_WIRE_RELEASE, view, x + 40, y + 20);
+  g_assert_cmpint(test_duration(test), ==, 10 * WAYTATOR_VIDEO_SECOND);
+
+  //and a chip is picked with a click, from the tools for the footage too
+  waytator_video_editor_set_annotating(test->editor, FALSE);
+  g_assert_cmpuint(test_n_selected(test), ==, 0);
+  test_lay_out(test->window);
+  test_click_at(test, timeline, 48 + 30, gtk_widget_get_height(timeline) - 10 - 42 + 10);
+  g_assert_true(waytator_video_editor_get_annotating(test->editor));
+  g_assert_cmpint(test->window->active_tool, ==, WAYTATOR_TOOL_SELECT);
+  {
+    //lines drawn at the same time share a chip
+    const guint n = test_n_objects(test) - test_n_selected(test);
+
+    g_assert_cmpuint(test_n_selected(test), >, 0);
+    test_press_key(test, GDK_KEY_Delete, 0);
+    g_assert_cmpuint(test_n_objects(test), ==, n);
+  }
+  g_assert_cmpint(test_duration(test), ==, 10 * WAYTATOR_VIDEO_SECOND);
+}
+
+static void
+test_nudges(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  double x;
+
+  test_press_key(test, GDK_KEY_r, 0);
+  test_drag(test, 0.2, 0.2, 0.4, 0.4);
+  x = g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x;
+  test_press_key(test, GDK_KEY_Right, GDK_ALT_MASK);
+  test_press_key(test, GDK_KEY_Right, GDK_ALT_MASK | GDK_SHIFT_MASK);
+  g_assert_cmpfloat_with_epsilon(g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x, x + 11, 0.001);
+  //undone in one, though the keys had only just been pressed
+  gtk_widget_activate_action(GTK_WIDGET(test->window), "win.undo", NULL);
+  g_assert_cmpfloat_with_epsilon(g_array_index(test_stroke(test, 0)->points, WaytatorPoint, 0).x, x, 0.001);
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+}
+
+//--- words
+
+static GtkWidget *
+test_find_entry(TestEditor *test)
+{
+  for (GtkWidget *child = gtk_widget_get_first_child(test_child(test, "view")); child != NULL;
+       child = gtk_widget_get_next_sibling(child)) {
+    if (GTK_IS_POPOVER(child) && gtk_widget_get_mapped(child))
+      return gtk_widget_get_first_child(gtk_widget_get_first_child(gtk_popover_get_child(GTK_POPOVER(child))));
+  }
+  return NULL;
+}
+
+static void
+test_writes_a_text(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkWidget *entry;
+
+  test_press_key(test, GDK_KEY_t, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  entry = test_find_entry(test);
+  gtk_editable_set_text(GTK_EDITABLE(entry), "One");
+  g_signal_emit_by_name(entry, "activate");
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+  g_assert_cmpstr(test_stroke(test, 0)->text, ==, "One");
+  test_wait(test_find_entry(test) == NULL);
+  g_assert_true(gtk_root_get_focus(GTK_ROOT(test->window)) == test_child(test, "view"));
+
+  //clicking away keeps what was typed, and so does whatever else closes it
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  gtk_editable_set_text(GTK_EDITABLE(test_find_entry(test)), "Two");
+  gtk_popover_popdown(GTK_POPOVER(gtk_widget_get_ancestor(test_find_entry(test), GTK_TYPE_POPOVER)));
+  g_assert_cmpuint(test_n_objects(test), ==, 2);
+
+  //leaving the window counts what is still being typed among what would be lost
+  gtk_widget_activate_action(GTK_WIDGET(test->window), "win.undo", NULL);
+  gtk_widget_activate_action(GTK_WIDGET(test->window), "win.undo", NULL);
+  g_assert_false(waytator_video_editor_has_unsaved_changes(test->editor));
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  gtk_editable_set_text(GTK_EDITABLE(test_find_entry(test)), "Three");
+  g_assert_true(waytator_window_video_close_request(test->window));
+  g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Three");
+}
+
+//a key as the popover's controller that listens hears it. on Broadway a key's code is what it types
+static void
+test_listen_key(GtkWidget      *popover,
+                const char     *signal,
+                guint           keyval,
+                GdkModifierType state)
+{
+  g_autoptr(GListModel) controllers = gtk_widget_observe_controllers(popover);
+
+  for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+    g_autoptr(GtkEventController) controller = g_list_model_get_item(controllers, i);
+    gboolean handled = FALSE;
+
+    if (!GTK_IS_EVENT_CONTROLLER_KEY(controller)
+        || gtk_event_controller_get_propagation_phase(controller) != GTK_PHASE_CAPTURE)
+      continue;
+    if (g_str_equal(signal, "key-pressed")) {
+      g_signal_emit_by_name(controller, signal, keyval, keyval, state, &handled);
+      g_assert_true(handled);
+    } else {
+      g_signal_emit_by_name(controller, signal, keyval, keyval, state);
+    }
+    return;
+  }
+  g_assert_not_reached();
+}
+
+//the popover for a shortcut listens until a whole one was pressed and let go of, and then gives the keyboard to its entry
+static void
+test_records_a_shortcut(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkWidget *entry;
+  GtkWidget *popover;
+  GtkWidget *again;
+
+  test_press_key(test, GDK_KEY_y, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  entry = test_find_entry(test);
+  popover = gtk_widget_get_ancestor(entry, GTK_TYPE_POPOVER);
+  again = gtk_widget_get_next_sibling(entry);
+  g_assert_false(gtk_widget_get_sensitive(again));
+
+  test_listen_key(popover, "key-pressed", GDK_KEY_Control_L, 0);
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, "Ctrl+");
+  test_listen_key(popover, "key-pressed", GDK_KEY_q, GDK_CONTROL_MASK);
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, "Ctrl+Q");
+  //held down it comes again, and one more on top of it is one too many
+  test_listen_key(popover, "key-pressed", GDK_KEY_q, GDK_CONTROL_MASK);
+  test_listen_key(popover, "key-pressed", GDK_KEY_w, GDK_CONTROL_MASK);
+  test_listen_key(popover, "key-released", GDK_KEY_w, GDK_CONTROL_MASK);
+  test_listen_key(popover, "key-released", GDK_KEY_q, GDK_CONTROL_MASK);
+  g_assert_false(gtk_widget_get_sensitive(again));
+  test_listen_key(popover, "key-released", GDK_KEY_Control_L, GDK_CONTROL_MASK);
+  g_assert_true(gtk_widget_get_sensitive(again));
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, "Ctrl+Q");
+  g_assert_cmpuint(test_n_objects(test), ==, 0);
+
+  //again, and off before there was one: the first is still there
+  test_click(again);
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, "");
+  test_listen_key(popover, "key-pressed", GDK_KEY_Shift_L, 0);
+  gtk_popover_popdown(GTK_POPOVER(popover));
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+  g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Ctrl+Q");
+  g_assert_cmpint(test_stroke(test, 0)->tool, ==, WAYTATOR_TOOL_KEYS);
+
+  //a new one without any is none
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  test_listen_key(popover, "key-pressed", GDK_KEY_Shift_L, 0);
+  gtk_popover_popdown(GTK_POPOVER(popover));
+  g_assert_cmpuint(test_n_objects(test), ==, 1);
+}
+
+//--- shortcuts
+
+static void
+test_set_shortcut(WaytatorWindow  *window,
+                  WaytatorShortcut shortcut,
+                  const char      *accelerator)
+{
+  g_free(window->shortcut_accels[shortcut]);
+  window->shortcut_accels[shortcut] = g_strdup(accelerator);
+}
+
+//a badge says what a key does here: nothing for one the video editor has a use for, and one that only the image's tools
+//hold is free
+static void
+test_badges_go_by_the_video(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorWindow *window = test->window;
+  const WaytatorShortcut first = WAYTATOR_SHORTCUT_TOOL_FIRST;
+
+  test_press_key(test, GDK_KEY_b, 0);
+  g_assert_cmpstr(gtk_widget_get_tooltip_text(GTK_WIDGET(window->brush_tool_button)), ==, "Brush (B)");
+  g_assert_cmpstr(gtk_widget_get_tooltip_text(GTK_WIDGET(window->keys_tool_button)), ==, "Keys (Y)");
+  g_assert_cmpstr(gtk_widget_get_tooltip_text(GTK_WIDGET(window->circle_tool_button)), ==, "Circle");
+  g_assert_cmpstr(gtk_widget_get_tooltip_text(GTK_WIDGET(window->line_tool_button)), ==, "Line");
+  g_assert_false(gtk_widget_get_visible(window->tool_shortcut_hints[WAYTATOR_TOOL_LINE]));
+
+  //Pan has P in images only, so Text can have it here
+  test_set_shortcut(window, first + WAYTATOR_TOOL_TEXT, "p");
+  g_assert_cmpint(waytator_window_shortcut_conflict(window, first + WAYTATOR_TOOL_TEXT, TRUE), ==, -1);
+  g_assert_cmpint(waytator_window_shortcut_conflict(window, first + WAYTATOR_TOOL_TEXT, FALSE), ==,
+                  first + WAYTATOR_TOOL_PAN);
+  waytator_window_update_tool_shortcut_hints(window);
+  g_assert_cmpstr(gtk_widget_get_tooltip_text(GTK_WIDGET(window->text_tool_button)), ==, "Text (P)");
+  test_press_key(test, GDK_KEY_p, 0);
+  g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_TEXT);
+  //the two never meet
+  test_set_shortcut(window, first + WAYTATOR_TOOL_KEYS, "e");
+  g_assert_cmpint(waytator_window_shortcut_conflict(window, first + WAYTATOR_TOOL_KEYS, FALSE), ==, -1);
+}
+
+static GtkWidget *
+test_find_row(GtkWidget  *widget,
+              const char *title)
+{
+  if (ADW_IS_ACTION_ROW(widget) && g_strcmp0(adw_preferences_row_get_title(ADW_PREFERENCES_ROW(widget)), title) == 0)
+    return widget;
+  for (GtkWidget *child = gtk_widget_get_first_child(widget); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+    GtkWidget *found = test_find_row(child, title);
+
+    if (found != NULL)
+      return found;
+  }
+  return NULL;
+}
+
+static void
+test_preferences_say_where_keys_work(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkWidget *dialog;
+
+  test_set_shortcut(test->window, WAYTATOR_SHORTCUT_TOOL_FIRST + WAYTATOR_TOOL_TEXT, "p");
+  gtk_widget_activate_action(GTK_WIDGET(test->window), "win.preferences", NULL);
+  dialog = GTK_WIDGET(adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(test->window)));
+  g_assert_cmpstr(adw_action_row_get_subtitle(ADW_ACTION_ROW(test_find_row(dialog, "Line"))), ==,
+                  "In videos this key does something else");
+  g_assert_cmpstr(adw_action_row_get_subtitle(ADW_ACTION_ROW(test_find_row(dialog, "Text"))), ==,
+                  "Already used by Pan in images");
+  g_assert_cmpstr(adw_action_row_get_subtitle(ADW_ACTION_ROW(test_find_row(dialog, "Brush"))), ==, "");
+  g_assert_cmpstr(adw_action_row_get_subtitle(ADW_ACTION_ROW(test_find_row(dialog, "Keys"))), ==, "Only in videos");
+}
+
+//--- images
+
+//what of the tools someone can see or feel, as text
+static char *
+test_describe_tools(WaytatorWindow *window)
+{
+  GString *text = g_string_new(NULL);
+
+  for (GtkWidget *child = gtk_widget_get_first_child(window->dock_box); child != NULL; child = gtk_widget_get_next_sibling(child))
+    g_string_append_printf(text, "%s ", child == window->tool_group ? "tools" : child == window->options_row ? "options" : "?");
+  g_string_append_printf(text, "\npill %d, tight %d, spacing %d, sensitive %d %d, options %d",
+                         gtk_widget_has_css_class(window->tool_group, "overlay-pill"),
+                         gtk_widget_has_css_class(window->tool_group, "tight"),
+                         gtk_box_get_spacing(GTK_BOX(window->tool_group)),
+                         gtk_widget_get_sensitive(window->tool_group),
+                         gtk_widget_get_sensitive(window->settings_group),
+                         gtk_widget_get_visible(window->settings_group));
+  g_string_append_printf(text, "\nactive %d, blur %d, shapes icon %s", window->active_tool, window->blur_type,
+                         gtk_menu_button_get_icon_name(window->shapes_tool_button));
+  for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
+    GtkToggleButton *button = tool == WAYTATOR_TOOL_KEYS ? NULL : waytator_window_tool_button(window, tool);
+    g_autofree char *color = gdk_rgba_to_string(&window->tool_colors[tool]);
+    g_autofree char *fill = gdk_rgba_to_string(&window->tool_fill_colors[tool]);
+
+    g_string_append_printf(text, "\n%d: %g %s %s", tool, window->tool_widths[tool], color, fill);
+    if (button != NULL) {
+      int width;
+      int height;
+
+      gtk_widget_get_size_request(GTK_WIDGET(button), &width, &height);
+      g_string_append_printf(text, " %d %d %d %d \"%s\"",
+                             gtk_widget_get_visible(GTK_WIDGET(button)),
+                             gtk_toggle_button_get_active(button),
+                             gtk_widget_get_focus_on_click(GTK_WIDGET(button)),
+                             width,
+                             gtk_widget_get_tooltip_text(GTK_WIDGET(button)));
+    }
+  }
+  return g_string_free(text, FALSE);
+}
+
+//a window that goes from an image to a video and back is the one it was: the tools are in their dock, set the way they
+//were for the image, and a video's sizes and colors stay with videos
+static void
+test_an_image_gets_its_tools_back(void)
+{
+  WaytatorWindow *window = test_window_open(0);
+  g_autoptr(TestEditor) test = NULL;
+  g_autofree char *before = NULL;
+  g_autofree char *after = NULL;
+
+  test_wire_open();
+  test_show(window);
+  waytator_window_select_tool(window, WAYTATOR_TOOL_CIRCLE);
+  waytator_window_apply_palette_color(window, 1);
+  waytator_window_step_tool_size(window, 1);
+  test_begin_stroke(window);
+  window->drawing = FALSE;
+  window->current_stroke = NULL;
+  waytator_window_update_chrome_layout(window);
+  before = test_describe_tools(window);
+
+  test = test_editor_new(window, 1120, 760);
+  test_press_key(test, GDK_KEY_t, 0);
+  g_assert_cmpfloat(window->tool_widths[WAYTATOR_TOOL_TEXT], ==, 48.0);
+  g_assert_cmpfloat(window->tool_widths[WAYTATOR_TOOL_CIRCLE], ==, 8.0);
+  test_press_key(test, GDK_KEY_3, 0);
+  test_press_key(test, GDK_KEY_bracketright, 0);
+  test_press_key(test, GDK_KEY_u, 0);
+  gtk_drop_down_set_selected(window->blur_type_dropdown, 1);
+  g_assert_cmpint(window->blur_type, ==, 1);
+  g_assert_cmpfloat(window->tool_widths[WAYTATOR_TOOL_TEXT], >, 48.0);
+
+  waytator_video_editor_close(test->editor);
+  waytator_window_sync_state(window);
+  test_settle();
+  after = test_describe_tools(window);
+  g_assert_cmpstr(before, ==, after);
+  g_assert_false(gtk_widget_get_visible(GTK_WIDGET(window->keys_tool_button)));
+  g_assert_cmpint(gtk_drop_down_get_selected(window->blur_type_dropdown), ==, 1);
+  g_assert_cmpuint(waytator_window_strokes(window)->len, ==, 1);
+  g_assert_false(waytator_document_can_undo(window->document));
+  test_wait(gtk_widget_get_mapped(window->tool_group));
+
+  //Keys' key does nothing, and the next video finds its own again
+  test_press_key(test, GDK_KEY_y, 0);
+  g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_CIRCLE);
+  test_open_video(test);
+  waytator_window_sync_state(window);
+  test_click_on(test, test_child(test, "annotate_button"));
+  g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_BLUR);
+  g_assert_cmpint(window->blur_type, ==, 1);
+  g_assert_cmpfloat(window->tool_widths[WAYTATOR_TOOL_TEXT], >, 48.0);
+}
+
+//what is still being done to the image waits for it: another tool would have made the Color tool's sliders part of the
+//image, and Escape and Delete are for what the window shows
+static void
+test_an_image_is_left_alone(void)
+{
+  WaytatorWindow *window = test_window_open(0xff808080);
+  g_autoptr(TestEditor) test = NULL;
+
+  test_wire_open();
+  test_show(window);
+  g_free(window->shortcut_accels[WAYTATOR_SHORTCUT_CLOSE_WINDOW]);
+  window->shortcut_accels[WAYTATOR_SHORTCUT_CLOSE_WINDOW] = g_strdup("");
+  waytator_window_select_tool(window, WAYTATOR_TOOL_COLOR);
+  test_turn_dial(window, 0, 10);
+  g_assert_true(waytator_window_color_pending(window));
+
+  test = test_editor_new(window, 1120, 760);
+  test_press_key(test, GDK_KEY_b, 0);
+  test_drag(test, 0.2, 0.2, 0.4, 0.4);
+  test_press_key(test, GDK_KEY_t, 0);
+  for (int i = 0; i < 3; i++)
+    test_press_key(test, GDK_KEY_Escape, 0);
+  test_press_key(test, GDK_KEY_Delete, 0);
+  test_press_key(test, GDK_KEY_z, GDK_CONTROL_MASK);
+
+  waytator_video_editor_close(test->editor);
+  waytator_window_sync_state(window);
+  g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_COLOR);
+  g_assert_true(waytator_window_color_pending(window));
+  g_assert_false(waytator_document_can_undo(window->document));
+}
+
+//with Remember last tool on, a video's tools are kept apart from an image's
+static void
+test_remembers_the_tools_of_videos(void)
+{
+  g_autofree char *path = waytator_settings_path();
+  g_autofree char *folder = g_path_get_dirname(path);
+  g_autoptr(GKeyFile) settings = g_key_file_new();
+
+  g_assert_cmpint(g_mkdir_with_parents(folder, 0700), ==, 0);
+  g_assert_true(g_file_set_contents(path, "[preferences]\nremember_last_tool=true\n", -1, NULL));
+  {
+    g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+
+    test_press_key(test, GDK_KEY_y, 0);
+    test_press_key(test, GDK_KEY_bracketright, 0);
+  }
+  g_assert_true(g_key_file_load_from_file(settings, path, G_KEY_FILE_NONE, NULL));
+  g_assert_false(g_key_file_has_group(settings, WAYTATOR_LAST_TOOL_GROUP));
+  {
+    g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+
+    g_assert_cmpint(test->window->active_tool, ==, WAYTATOR_TOOL_BRUSH);
+    test_click_on(test, test_child(test, "annotate_button"));
+    g_assert_cmpint(test->window->active_tool, ==, WAYTATOR_TOOL_KEYS);
+    g_assert_cmpfloat(test->window->tool_widths[WAYTATOR_TOOL_KEYS], ==, 53.0);
+  }
+  g_unlink(path);
+}
+
+//--- the rest of the editor
+
+//a saving export needs the edit to stay as it is
+static void
+test_no_annotating_while_saving(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  WaytatorVideoEdit *edit = waytator_video_editor_get_edit(test->editor);
+
+  waytator_video_edit_set_locked(edit, TRUE);
+  test_press_key(test, GDK_KEY_b, 0);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(test_child(test, "annotate_button")), TRUE);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  g_assert_false(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(test_child(test, "annotate_button"))));
+  waytator_video_edit_set_locked(edit, FALSE);
+}
+
+static void
+test_add_all(void)
+{
+  g_test_add_func("/video-editor/strip-swaps", test_strip_swaps);
+  g_test_add_func("/video-editor/strip-fits", test_strip_fits);
+  g_test_add_func("/video-editor/draws-and-undoes", test_draws_and_undoes);
+  g_test_add_func("/video-editor/duplicates", test_duplicates);
+  g_test_add_func("/video-editor/options-follow-the-selection", test_options_follow_the_selection);
+  g_test_add_func("/video-editor/a-slider-is-one-step", test_a_slider_is_one_step);
+  g_test_add_func("/video-editor/escape-one-level-at-a-time", test_escape_goes_back_one_level_at_a_time);
+  g_test_add_func("/video-editor/delete-leaves-the-footage", test_delete_leaves_the_footage);
+  g_test_add_func("/video-editor/nudges", test_nudges);
+  g_test_add_func("/video-editor/writes-a-text", test_writes_a_text);
+  g_test_add_func("/video-editor/records-a-shortcut", test_records_a_shortcut);
+  g_test_add_func("/video-editor/badges-go-by-the-video", test_badges_go_by_the_video);
+  g_test_add_func("/video-editor/preferences-say-where-keys-work", test_preferences_say_where_keys_work);
+  g_test_add_func("/video-editor/an-image-gets-its-tools-back", test_an_image_gets_its_tools_back);
+  g_test_add_func("/video-editor/an-image-is-left-alone", test_an_image_is_left_alone);
+  g_test_add_func("/video-editor/remembers-the-tools-of-videos", test_remembers_the_tools_of_videos);
+  g_test_add_func("/video-editor/no-annotating-while-saving", test_no_annotating_while_saving);
+}
+
+int
+main(int    argc,
+     char **argv)
+{
+  return window_test_main(argc, argv, test_add_all);
+}

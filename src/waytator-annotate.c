@@ -53,6 +53,33 @@ waytator_annotate_get_icon_name(WaytatorTool tool)
   }
 }
 
+const char *
+waytator_annotate_get_tool_name(WaytatorTool tool)
+{
+  switch (tool) {
+  case WAYTATOR_TOOL_BRUSH:
+    return "Brush";
+  case WAYTATOR_TOOL_MARKER:
+    return "Highlighter";
+  case WAYTATOR_TOOL_RECTANGLE:
+    return "Rectangle";
+  case WAYTATOR_TOOL_CIRCLE:
+    return "Circle";
+  case WAYTATOR_TOOL_LINE:
+    return "Line";
+  case WAYTATOR_TOOL_ARROW:
+    return "Arrow";
+  case WAYTATOR_TOOL_TEXT:
+    return "Text";
+  case WAYTATOR_TOOL_BLUR:
+    return "Blur";
+  case WAYTATOR_TOOL_KEYS:
+    return "Keys";
+  default:
+    g_return_val_if_reached("");
+  }
+}
+
 gboolean
 waytator_annotate_has_size(WaytatorTool tool)
 {

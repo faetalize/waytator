@@ -48,6 +48,7 @@ waytator_window_setup_video(WaytatorWindow *self)
   self->video_editor = waytator_video_editor_new();
   gtk_stack_add_named(self->canvas_stack, self->video_editor, "video");
   g_signal_connect(self->video_editor, "changed", G_CALLBACK(waytator_window_video_changed), self);
+  waytator_window_setup_video_tools(self);
 }
 
 void
@@ -198,6 +199,8 @@ waytator_window_video_close_request(WaytatorWindow *self)
   WaytatorVideoCloseQuestion question;
   AdwDialog *dialog;
 
+  //what is still being typed on the video is a change like any other
+  waytator_video_editor_settle(editor);
   if (!waytator_window_is_video(self)
       || !waytator_video_close_question(waytator_video_editor_is_exporting(editor),
                                         waytator_video_editor_has_unsaved_changes(editor),

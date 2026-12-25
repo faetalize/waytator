@@ -182,6 +182,7 @@ waytator_sources = files(
   'waytator-window-palette.c',
   'waytator-window-trash.c',
   'waytator-window-video.c',
+  'waytator-window-video-tools.c',
 )
 
 configure_file(

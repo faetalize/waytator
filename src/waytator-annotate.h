@@ -16,6 +16,8 @@ G_BEGIN_DECLS
 
 //the icon on a tool's button
 const char *waytator_annotate_get_icon_name(WaytatorTool tool);
+//what the button of a tool that makes an object of a video calls it
+const char *waytator_annotate_get_tool_name(WaytatorTool tool);
 
 //whether a tool has a size to set at all, whether that is one to read by, with a spinner and more room to grow, and
 //whether it is one of thin, medium and thick. never the last two together

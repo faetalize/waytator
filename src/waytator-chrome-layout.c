@@ -143,8 +143,11 @@ waytator_chrome_apply(WaytatorWindow            *self,
   //the centred title keeps the same gap to the pills either side of it, even while it is squeezed
   gtk_widget_set_margin_start(self->file_group, gap);
   gtk_widget_set_margin_end(self->file_group, gap);
-  gtk_box_set_spacing(GTK_BOX(self->tool_group), folds->tight ? WAYTATOR_CHROME_TOOL_GAP_TIGHT : WAYTATOR_CHROME_TOOL_GAP);
-  waytator_widget_set_class(self->tool_group, "tight", folds->tight);
+  //the video editor closes them up with the rest of its strip while it has them
+  if (!self->tools_lent) {
+    gtk_box_set_spacing(GTK_BOX(self->tool_group), folds->tight ? WAYTATOR_CHROME_TOOL_GAP_TIGHT : WAYTATOR_CHROME_TOOL_GAP);
+    waytator_widget_set_class(self->tool_group, "tight", folds->tight);
+  }
   waytator_widget_set_class(self->settings_group, "tight", folds->tight);
 
   //a video can't be zoomed or moved out from under the top bar, so it is kept below it

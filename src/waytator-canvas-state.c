@@ -5,6 +5,8 @@
 #include "waytator-annotate.h"
 #include "waytator-key-hint.h"
 #include "waytator-stroke.h"
+#include "waytator-tool-behaviour.h"
+#include "waytator-video-editor.h"
 #include "waytator-window-test-report.h"
 
 void
@@ -12,12 +14,18 @@ waytator_window_update_size_controls(WaytatorWindow *self)
 {
   static const char *preset_names[WAYTATOR_N_SIZE_PRESETS] = { "Thin", "Medium", "Thick" };
   GtkAdjustment *text_adjustment = gtk_spin_button_get_adjustment(self->text_size_spin);
-  const gboolean is_text_tool = waytator_annotate_has_text_size(self->active_tool);
-  const double value = self->tool_widths[self->active_tool];
-  g_autofree char *label = g_strdup_printf("%.0f", value);
+  g_autofree char *label = NULL;
+  WaytatorVideoAnnotateStyle options;
+  gboolean is_text_tool;
+  double value;
   double text_min;
   double text_max;
   double text_value;
+
+  waytator_window_get_options(self, &options);
+  is_text_tool = waytator_annotate_has_text_size(options.tool);
+  value = options.size;
+  label = g_strdup_printf("%.0f", value);
 
   //the spinner is only there for a text and keys, but always has a size of theirs in it
   waytator_annotate_get_size_limits(WAYTATOR_TOOL_TEXT, &text_min, &text_max);
@@ -32,28 +40,33 @@ waytator_window_update_size_controls(WaytatorWindow *self)
   self->updating_ui = FALSE;
 
   for (guint i = 0; i < WAYTATOR_N_SIZE_PRESETS; i++) {
-    const double preset = waytator_annotate_get_size_preset(self->active_tool, i);
+    const double preset = waytator_annotate_get_size_preset(options.tool, i);
     g_autofree char *tooltip = g_strdup_printf("%s, %.0f px", preset_names[i], preset);
 
     if (self->size_preset_buttons[i] == NULL)
       continue;
 
     gtk_widget_set_tooltip_text(self->size_preset_buttons[i], tooltip);
-    if (preset == value)
+    //an object that was resized on a video is seldom a whole number
+    if (fabs(preset - value) < 0.05)
       gtk_widget_add_css_class(self->size_preset_buttons[i], "selected-size");
     else
       gtk_widget_remove_css_class(self->size_preset_buttons[i], "selected-size");
   }
 }
 
-//every size control ends up here, so the slider, the number and the presets cannot drift apart
+//every size control ends up here, so the slider, the number and the presets cannot drift apart. more_to_come for the ones
+//that go through many sizes on the way to one
 static void
-waytator_window_set_tool_size(WaytatorWindow *self,
-                              double          size)
+waytator_window_set_size(WaytatorWindow *self,
+                         double          size,
+                         gboolean        more_to_come)
 {
-  self->tool_widths[self->active_tool] = waytator_annotate_clamp_size(self->active_tool, size);
-  waytator_window_update_size_controls(self);
-  gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
+  WaytatorVideoAnnotateStyle options;
+
+  waytator_window_get_options(self, &options);
+  options.size = waytator_annotate_clamp_size(options.tool, size);
+  waytator_window_change_options(self, &options, WAYTATOR_VIDEO_ANNOTATE_FIELD_SIZE, more_to_come);
 }
 
 static void
@@ -73,7 +86,7 @@ waytator_window_stop_size_editing(WaytatorWindow *self,
   text = gtk_editable_get_text(GTK_EDITABLE(self->size_value_entry));
   size = g_ascii_strtod(text, &end);
   if (commit && end != text && size >= 1.0)
-    waytator_window_set_tool_size(self, size);
+    waytator_window_set_size(self, size, FALSE);
 
   gtk_stack_set_visible_child(self->size_value_stack, GTK_WIDGET(self->size_value_label));
 
@@ -81,7 +94,7 @@ waytator_window_stop_size_editing(WaytatorWindow *self,
   if (release_focus && self->size_focus_before != NULL && gtk_widget_get_mapped(self->size_focus_before))
     gtk_widget_grab_focus(self->size_focus_before);
   else if (release_focus)
-    gtk_widget_grab_focus(GTK_WIDGET(self->drawing_area));
+    waytator_window_focus_picture(self);
   g_clear_weak_pointer(&self->size_focus_before);
 }
 
@@ -140,6 +153,7 @@ waytator_window_size_scrub_begin(GtkGestureDrag *gesture,
                                  gpointer        user_data)
 {
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+  WaytatorVideoAnnotateStyle options;
 
   (void) x;
   (void) y;
@@ -151,7 +165,8 @@ waytator_window_size_scrub_begin(GtkGestureDrag *gesture,
   }
 
   self->size_scrubbing = FALSE;
-  self->size_scrub_start = self->tool_widths[self->active_tool];
+  waytator_window_get_options(self, &options);
+  self->size_scrub_start = options.size;
 }
 
 static void
@@ -175,7 +190,7 @@ waytator_window_size_scrub_update(GtkGestureDrag *gesture,
     gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
   }
 
-  waytator_window_set_tool_size(self, self->size_scrub_start + offset_x * 0.5);
+  waytator_window_set_size(self, self->size_scrub_start + offset_x * 0.5, TRUE);
 }
 
 static void
@@ -205,8 +220,10 @@ waytator_window_size_preset_clicked(GtkButton *button,
 {
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
   const guint index = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(button), "size-preset"));
+  WaytatorVideoAnnotateStyle options;
 
-  waytator_window_set_tool_size(self, waytator_annotate_get_size_preset(self->active_tool, index));
+  waytator_window_get_options(self, &options);
+  waytator_window_set_size(self, waytator_annotate_get_size_preset(options.tool, index), FALSE);
 }
 
 static void
@@ -214,13 +231,15 @@ waytator_window_size_drawer_toggled(GtkToggleButton *button,
                                     gpointer         user_data)
 {
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+  WaytatorVideoAnnotateStyle options;
 
+  waytator_window_get_options(self, &options);
   self->size_drawer_open = gtk_toggle_button_get_active(button);
   gtk_widget_set_tooltip_text(GTK_WIDGET(button),
                               self->size_drawer_open ? "Hide size slider" : "Show size slider");
   gtk_revealer_set_reveal_child(self->size_drawer,
                                 self->size_drawer_open
-                                && waytator_annotate_has_size_presets(self->active_tool));
+                                && waytator_annotate_has_size_presets(options.tool));
   waytator_window_save_preferences(self);
 }
 
@@ -333,41 +352,20 @@ waytator_window_tool_toggled(GtkToggleButton *button,
   if (!gtk_toggle_button_get_active(button))
     return;
 
-  //a toolbar tap with another finger can land mid-drag. the drag is called off while active_tool is still the tool
-  //it belongs to, or its stroke stays half made and the next tool works on it: the eraser frees it while it is
-  //still being drawn into
-  waytator_window_cancel_current_interaction(self);
-  //leaving the Color tool keeps what its sliders show, as one step that undo takes back
-  waytator_window_apply_color(self);
+  //not on a video, and not when the tools only change hands between it and an image, which leaves both as they are
+  if (!self->swapping_tools && !self->tools_lent) {
+    //a toolbar tap with another finger can land mid-drag. the drag is called off while active_tool is still the tool
+    //it belongs to, or its stroke stays half made and the next tool works on it: the eraser frees it while it is
+    //still being drawn into
+    waytator_window_cancel_current_interaction(self);
+    //leaving the Color tool keeps what its sliders show, as one step that undo takes back
+    waytator_window_apply_color(self);
+  }
 
-  if (button == self->pan_tool_button)
-    self->active_tool = WAYTATOR_TOOL_PAN;
-  else if (button == self->select_tool_button)
-    self->active_tool = WAYTATOR_TOOL_SELECT;
-  else if (button == self->crop_tool_button)
-    self->active_tool = WAYTATOR_TOOL_CROP;
-  else if (button == self->highlighter_tool_button)
-    self->active_tool = WAYTATOR_TOOL_MARKER;
-  else if (button == self->eraser_tool_button)
-    self->active_tool = WAYTATOR_TOOL_ERASER;
-  else if (button == self->rectangle_tool_button)
-    self->active_tool = WAYTATOR_TOOL_RECTANGLE;
-  else if (button == self->circle_tool_button)
-    self->active_tool = WAYTATOR_TOOL_CIRCLE;
-  else if (button == self->line_tool_button)
-    self->active_tool = WAYTATOR_TOOL_LINE;
-  else if (button == self->arrow_tool_button)
-    self->active_tool = WAYTATOR_TOOL_ARROW;
-  else if (button == self->ocr_tool_button)
-    self->active_tool = WAYTATOR_TOOL_OCR;
-  else if (button == self->text_tool_button)
-    self->active_tool = WAYTATOR_TOOL_TEXT;
-  else if (button == self->blur_tool_button)
-    self->active_tool = WAYTATOR_TOOL_BLUR;
-  else if (button == self->color_tool_button)
-    self->active_tool = WAYTATOR_TOOL_COLOR;
-  else
-    self->active_tool = WAYTATOR_TOOL_BRUSH;
+  for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
+    if (waytator_window_tool_button(self, tool) == button)
+      self->active_tool = tool;
+  }
 
   if (waytator_tool_is_shape(self->active_tool))
     gtk_popover_popdown(self->shapes_popover);
@@ -375,17 +373,13 @@ waytator_window_tool_toggled(GtkToggleButton *button,
   waytator_window_stop_size_editing(self, FALSE, FALSE);
 
   //the box and its handles belong to the select tool, another tool draws straight through where they were
-  if (self->active_tool != WAYTATOR_TOOL_SELECT)
+  if (!self->swapping_tools && !self->tools_lent && self->active_tool != WAYTATOR_TOOL_SELECT)
     waytator_window_clear_selection(self);
 
-  self->updating_ui = TRUE;
-  waytator_window_palette_sync(self);
-  gtk_color_dialog_button_set_rgba(self->fill_color_button, &self->tool_fill_colors[self->active_tool]);
-  if (self->active_tool == WAYTATOR_TOOL_BLUR)
-    gtk_drop_down_set_selected(self->blur_type_dropdown, self->blur_type);
-  self->updating_ui = FALSE;
-
-  waytator_window_update_size_controls(self);
+  if (self->tools_lent)
+    waytator_window_video_tool_picked(self);
+  else
+    waytator_window_show_options(self);
   waytator_window_update_tool_ui(self);
   waytator_window_report_tool(self);
   waytator_window_update_canvas_cursor(self);
@@ -398,7 +392,7 @@ waytator_window_width_changed(GtkRange *range,
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
 
   if (!self->updating_ui)
-    waytator_window_set_tool_size(self, gtk_range_get_value(range));
+    waytator_window_set_size(self, gtk_range_get_value(range), TRUE);
 }
 
 static void
@@ -414,11 +408,12 @@ waytator_window_fill_color_changed(GObject    *object,
   if (!self->updating_ui) {
     const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(self->fill_color_button);
 
-    //the shapes share their fill as the drawing tools share their color
     if (rgba != NULL) {
-      for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++)
-        self->tool_fill_colors[tool] = *rgba;
-      gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
+      WaytatorVideoAnnotateStyle options;
+
+      waytator_window_get_options(self, &options);
+      options.fill_color = *rgba;
+      waytator_window_change_options(self, &options, WAYTATOR_VIDEO_ANNOTATE_FIELD_FILL_COLOR, FALSE);
     }
   }
 }
@@ -430,7 +425,7 @@ waytator_window_text_size_changed(GtkSpinButton *spin_button,
   WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
 
   if (!self->updating_ui)
-    waytator_window_set_tool_size(self, gtk_spin_button_get_value(spin_button));
+    waytator_window_set_size(self, gtk_spin_button_get_value(spin_button), TRUE);
 }
 
 static void
@@ -443,13 +438,15 @@ waytator_window_blur_type_changed(GtkDropDown *dropdown,
   (void) pspec;
 
   if (!self->updating_ui) {
-    self->blur_type = gtk_drop_down_get_selected(dropdown);
-    gtk_widget_queue_draw(GTK_WIDGET(self->drawing_area));
+    WaytatorVideoAnnotateStyle options;
+
+    waytator_window_get_options(self, &options);
+    options.blur_type = gtk_drop_down_get_selected(dropdown);
+    waytator_window_change_options(self, &options, WAYTATOR_VIDEO_ANNOTATE_FIELD_BLUR_TYPE, FALSE);
   }
 }
 
-//NULL for a tool the image editor doesn't have
-static GtkToggleButton *
+GtkToggleButton *
 waytator_window_tool_button(WaytatorWindow *self,
                             WaytatorTool    tool)
 {
@@ -481,7 +478,7 @@ waytator_window_tool_button(WaytatorWindow *self,
   case WAYTATOR_TOOL_COLOR:
     return self->color_tool_button;
   case WAYTATOR_TOOL_KEYS:
-    return NULL;
+    return self->keys_tool_button;
   default:
     return self->brush_tool_button;
   }
@@ -493,7 +490,9 @@ waytator_window_select_tool(WaytatorWindow *self,
 {
   GtkToggleButton *button = waytator_window_tool_button(self, tool);
 
-  if (button == NULL)
+  //a button that is hidden is one of a tool there is nothing here to use on
+  if (button == NULL
+      || !(self->tools_lent ? waytator_tool_works_on_videos(tool) : waytator_tool_works_on_images(tool)))
     return;
 
   //already active, the button won't toggle
@@ -507,21 +506,24 @@ void
 waytator_window_step_tool_size(WaytatorWindow *self,
                                int             direction)
 {
-  const double value = self->tool_widths[self->active_tool];
+  WaytatorVideoAnnotateStyle options;
+  double value;
   int target = -1;
 
-  if (!waytator_annotate_has_size(self->active_tool))
+  waytator_window_get_options(self, &options);
+  value = options.size;
+  if (!waytator_annotate_has_size(options.tool))
     return;
 
   //with the slider out the keys nudge, otherwise they walk the presets
-  if (!waytator_annotate_has_size_presets(self->active_tool) || self->size_drawer_open) {
-    waytator_window_set_tool_size(self, value + direction * MAX(1.0, round(value * 0.1)));
+  if (!waytator_annotate_has_size_presets(options.tool) || self->size_drawer_open) {
+    waytator_window_set_size(self, value + direction * MAX(1.0, round(value * 0.1)), TRUE);
     return;
   }
 
   //the neighbouring preset, or the nearest one that way when the size sits between two
   for (int i = 0; i < WAYTATOR_N_SIZE_PRESETS; i++) {
-    const double preset = waytator_annotate_get_size_preset(self->active_tool, i);
+    const double preset = waytator_annotate_get_size_preset(options.tool, i);
 
     if (direction > 0 && preset > value) {
       target = i;
@@ -532,10 +534,10 @@ waytator_window_step_tool_size(WaytatorWindow *self,
   }
 
   if (target >= 0)
-    waytator_window_set_tool_size(self, waytator_annotate_get_size_preset(self->active_tool, target));
+    waytator_window_set_size(self, waytator_annotate_get_size_preset(options.tool, target), TRUE);
 }
 
-//a button's key in its corner and its tooltip, from the shortcut it fires. nothing for a key another shortcut holds
+//a button's key in its corner and its tooltip, from the shortcut it fires. nothing for a key something else holds
 static void
 waytator_window_update_shortcut_hint(WaytatorWindow  *self,
                                      WaytatorShortcut shortcut,
@@ -555,6 +557,9 @@ waytator_window_update_shortcut_hint(WaytatorWindow  *self,
   if (accelerator != NULL
       && waytator_window_shortcut_conflict(self, shortcut, TRUE) < 0)
     gtk_accelerator_parse(accelerator, &keyval, &modifiers);
+  //a key the video editor has a use for never gets as far as the tool
+  if (self->tools_lent && waytator_video_editor_claims_key(keyval, modifiers))
+    keyval = 0;
 
   if (keyval != 0) {
     const gunichar character = gdk_keyval_to_unicode(gdk_keyval_to_upper(keyval));
@@ -636,7 +641,7 @@ waytator_window_setup_tool_shortcut_hints(WaytatorWindow *self)
   waytator_window_update_tool_shortcut_hints(self);
 }
 
-static void
+void
 waytator_window_connect_tool_toggle(WaytatorWindow  *self,
                                     GtkToggleButton *button)
 {
@@ -657,18 +662,21 @@ waytator_window_restore_strokes(WaytatorWindow *self,
 void
 waytator_window_update_tool_ui(WaytatorWindow *self)
 {
-  //neither draws anything, so neither has options to show
-  const gboolean is_pan_tool = self->active_tool == WAYTATOR_TOOL_PAN
-                            || self->active_tool == WAYTATOR_TOOL_SELECT;
+  WaytatorVideoAnnotateStyle options;
   const gboolean is_crop_tool = self->active_tool == WAYTATOR_TOOL_CROP;
   const gboolean is_ocr_tool = self->active_tool == WAYTATOR_TOOL_OCR;
   const gboolean is_color_tool = self->active_tool == WAYTATOR_TOOL_COLOR;
-  const gboolean has_fill_color = self->active_tool == WAYTATOR_TOOL_RECTANGLE
-                               || self->active_tool == WAYTATOR_TOOL_CIRCLE;
+  gboolean has_fill_color;
+  //neither draws anything, so neither has options to show
+  gboolean is_pan_tool;
   const gboolean is_shape_menu = self->active_tool == WAYTATOR_TOOL_RECTANGLE
                               || self->active_tool == WAYTATOR_TOOL_CIRCLE
                               || self->active_tool == WAYTATOR_TOOL_LINE
                               || self->active_tool == WAYTATOR_TOOL_ARROW;
+
+  waytator_window_get_options(self, &options);
+  has_fill_color = options.tool == WAYTATOR_TOOL_RECTANGLE || options.tool == WAYTATOR_TOOL_CIRCLE;
+  is_pan_tool = options.tool == WAYTATOR_TOOL_PAN || options.tool == WAYTATOR_TOOL_SELECT;
 
   if (is_shape_menu) {
     gtk_menu_button_set_icon_name(self->shapes_tool_button,
@@ -679,23 +687,23 @@ waytator_window_update_tool_ui(WaytatorWindow *self)
   }
 
   gtk_widget_set_visible(self->settings_group,
-                         self->texture != NULL && !is_pan_tool && !is_ocr_tool);
+                         (self->texture != NULL || self->tools_lent) && !is_pan_tool && !is_ocr_tool);
   gtk_widget_set_visible(self->crop_actions, is_crop_tool);
   gtk_widget_set_visible(self->color_panel, is_color_tool);
-  gtk_widget_set_visible(self->palette_box, waytator_tool_has_stroke_color(self->active_tool));
+  gtk_widget_set_visible(self->palette_box, waytator_tool_has_stroke_color(options.tool));
   gtk_widget_set_visible(GTK_WIDGET(self->fill_color_button), has_fill_color);
-  gtk_widget_set_visible(self->size_presets, waytator_annotate_has_size_presets(self->active_tool));
-  gtk_widget_set_visible(self->size_readout, waytator_annotate_has_size_presets(self->active_tool));
+  gtk_widget_set_visible(self->size_presets, waytator_annotate_has_size_presets(options.tool));
+  gtk_widget_set_visible(self->size_readout, waytator_annotate_has_size_presets(options.tool));
   gtk_revealer_set_reveal_child(self->size_drawer,
                                 self->size_drawer_open
-                                && waytator_annotate_has_size_presets(self->active_tool));
+                                && waytator_annotate_has_size_presets(options.tool));
   gtk_widget_set_visible(GTK_WIDGET(self->text_size_spin),
-                         waytator_annotate_has_text_size(self->active_tool));
+                         waytator_annotate_has_text_size(options.tool));
   gtk_widget_set_visible(GTK_WIDGET(self->blur_type_dropdown),
-                         self->active_tool == WAYTATOR_TOOL_BLUR);
+                         options.tool == WAYTATOR_TOOL_BLUR);
 
   waytator_widget_set_class(GTK_WIDGET(self->settings_group), "has-slider",
-                            waytator_annotate_has_size_presets(self->active_tool));
+                            waytator_annotate_has_size_presets(options.tool));
 
   if (is_ocr_tool)
     waytator_window_maybe_start_ocr(self);
@@ -712,12 +720,37 @@ waytator_window_install_history_actions(GtkWidgetClass *widget_class)
   gtk_widget_class_install_action(widget_class, "win.redo", NULL, waytator_window_redo_action);
 }
 
+//Enter or Escape and the number is done with, and in a video the next key is the video's
+static gboolean
+waytator_window_text_size_key_pressed(GtkEventControllerKey *controller,
+                                      guint                  keyval,
+                                      guint                  keycode,
+                                      GdkModifierType        state,
+                                      gpointer               user_data)
+{
+  WaytatorWindow *self = WAYTATOR_WINDOW(user_data);
+
+  (void) controller;
+  (void) keycode;
+  (void) state;
+
+  if (!self->tools_lent
+      || (keyval != GDK_KEY_Escape && keyval != GDK_KEY_Return && keyval != GDK_KEY_KP_Enter))
+    return FALSE;
+
+  if (keyval != GDK_KEY_Escape)
+    gtk_spin_button_update(self->text_size_spin);
+  waytator_window_focus_picture(self);
+  return TRUE;
+}
+
 static void
 waytator_window_setup_size_controls(WaytatorWindow *self)
 {
   GtkGesture *scrub = gtk_gesture_drag_new();
   GtkEventController *keys = gtk_event_controller_key_new();
   GtkEventController *focus = gtk_event_controller_focus_new();
+  GtkEventController *text_size_keys = gtk_event_controller_key_new();
   GtkWidget *button = gtk_widget_get_first_child(self->size_presets);
 
   for (guint i = 0; i < WAYTATOR_N_SIZE_PRESETS && button != NULL; i++) {
@@ -738,6 +771,11 @@ waytator_window_setup_size_controls(WaytatorWindow *self)
   g_signal_connect(focus, "leave", G_CALLBACK(waytator_window_size_entry_focus_left), self);
   gtk_widget_add_controller(GTK_WIDGET(self->size_value_entry), keys);
   gtk_widget_add_controller(GTK_WIDGET(self->size_value_entry), focus);
+
+  //ahead of the spinner, which keeps Enter to itself
+  gtk_event_controller_set_propagation_phase(text_size_keys, GTK_PHASE_CAPTURE);
+  g_signal_connect(text_size_keys, "key-pressed", G_CALLBACK(waytator_window_text_size_key_pressed), self);
+  gtk_widget_add_controller(GTK_WIDGET(self->text_size_spin), text_size_keys);
 
   //restore before connecting, so reading the preference back does not write it out again
   gtk_toggle_button_set_active(self->size_drawer_button, self->size_drawer_open);
