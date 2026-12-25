@@ -28,7 +28,9 @@ typedef struct {
 } WaytatorVideoTimelineSources;
 
 //the video, audio and objects rails under a ruler, scrolled and zoomed from the whole recording with room to
-//spare down to single frames. cuts, trims and moves made on it go straight into the edit
+//spare down to single frames. objects at the same time have a lane each, and from the fourth on the wheel over their
+//rail, a finger moved up or down on it or the bar at its end scrolls those. cuts, trims and moves made on it go
+//straight into the edit
 #define WAYTATOR_TYPE_VIDEO_TIMELINE (waytator_video_timeline_get_type())
 G_DECLARE_FINAL_TYPE(WaytatorVideoTimeline, waytator_video_timeline, WAYTATOR, VIDEO_TIMELINE, GtkWidget)
 
@@ -86,14 +88,18 @@ const guint *waytator_video_timeline_get_selected_objects(WaytatorVideoTimeline 
                                                           guint                 *n_ids);
 //ids the edit doesn't have are passed over, going by the edit itself, so an object can be selected as soon as it is
 //added. nothing is emitted when they already are what is selected, in whatever order, and giving none leaves the
-//stretches alone
+//stretches alone. chips that weren't selected are scrolled into view, whoever selects them
 void waytator_video_timeline_set_selected_objects(WaytatorVideoTimeline *self,
                                                   const guint           *ids,
                                                   guint                  n_ids);
+//scrolls to the chips of what is selected, for when it is pressed somewhere else again. where they are too far apart for
+//that, one in view is enough
+void waytator_video_timeline_show_selected_objects(WaytatorVideoTimeline *self);
 //selects every object of the edit, for a key like Ctrl+A. leaves everything as it is when there is none
 void waytator_video_timeline_select_all_objects(WaytatorVideoTimeline *self);
 //keeps the objects' rail as high as it is with objects on it, with a hint while it has none. in a timeline that gets
-//less than the height it asks for, the sound then gives way first, until its rail is gone
+//less than the height it asks for, the sound then gives way first, until its rail is gone, and then there are fewer
+//lanes in view
 void waytator_video_timeline_set_annotating(WaytatorVideoTimeline *self,
                                             gboolean               annotating);
 //calls off a drag of objects, which puts them back. FALSE when there is none, for the key to do something else

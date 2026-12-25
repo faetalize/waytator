@@ -1,14 +1,18 @@
 #pragma once
 
 //how the objects of a video are laid out on their rail: which share a chip, and which lane each chip goes on so that
-//none covers another. plain arithmetic
+//none covers another. there are as many lanes as that takes, always as high, and a rail too low for them all scrolls.
+//plain arithmetic
 
 #include "waytator-video-object.h"
 
 G_BEGIN_DECLS
 
-//more than this many at the same time, and the rest share the last lane
-#define WAYTATOR_VIDEO_MAX_LANES 6
+#define WAYTATOR_VIDEO_LANE_HEIGHT 20
+//between two lanes, less than between two rails so they read as one
+#define WAYTATOR_VIDEO_LANE_GAP 2
+//from one lane to the next
+#define WAYTATOR_VIDEO_LANE_STEP (WAYTATOR_VIDEO_LANE_HEIGHT + WAYTATOR_VIDEO_LANE_GAP)
 
 //what the rail draws for one object, or for several pen or highlighter strokes that follow each other in the list with
 //the same times: a word written by hand is one thing to look at, to move and to delete
@@ -25,7 +29,7 @@ typedef struct {
 
 //belongs to whoever made it, chips and all. holds references to the objects, so it outlasts the state it came from
 typedef struct {
-  //in the order they are drawn, the longest first, so on a lane that chips share the shorter ones are on top
+  //by when they start, and then by id
   WaytatorVideoChip *chips;
   guint n_chips;
   //at least 1
@@ -44,30 +48,25 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(WaytatorVideoLanes, waytator_video_lanes_free)
 //the chip an object is on, NULL when it is on none
 const WaytatorVideoChip *waytator_video_lanes_find(const WaytatorVideoLanes *lanes,
                                                    guint                     id);
-//where a lane lies on a rail of that height, from its top. one lane is as high as each of three, so the next two don't
-//change it, or as each of two on a rail that is too low for three that show what is on them
-void waytator_video_lanes_get_row(guint   n_lanes,
-                                  guint   lane,
-                                  double  rail_height,
-                                  double *y,
-                                  double *height);
-//a stretch of a lane that shows one chip, from one place across it to another
-typedef struct {
-  //which of the chips that were given
-  guint chip;
-  double left;
-  double right;
-  //lent to a chip that the ones above it cover, so it is what there is to see of that chip
-  gboolean lent;
-} WaytatorVideoLanePiece;
-
-//which chip shows where on a lane, given the whole of each from the bottom one to the top one, as
-//WaytatorVideoLanePiece from left to right. every chip that has a width gets a piece, however many lie over it: one
-//that shows less than least anywhere, or than its width if that is less, is lent some of the longest stretch it lies
-//under, up to least and never more than half
-GArray *waytator_video_lanes_get_pieces(const WaytatorVideoLanePiece *chips,
-                                        guint                         n_chips,
-                                        double                        least);
+//the farthest n lanes can be scrolled on a rail of that height, 0 when they all fit
+double waytator_video_lanes_get_farthest(guint  n_lanes,
+                                         double rail_height);
+//how far to scroll to have the chips of some objects in view, going no farther than it takes. when they don't all fit,
+//one that is in view already will do, or else the topmost of them. ids that are on no chip don't count
+double waytator_video_lanes_scroll_to(const WaytatorVideoLanes *lanes,
+                                      const guint              *ids,
+                                      guint                     n_ids,
+                                      double                    rail_height,
+                                      double                    scrolled);
+//where the thumb of a scroll bar is on a track of that height, which it is as much of as the rail shows of the lanes,
+//though never less than least
+void waytator_video_lanes_get_thumb(guint   n_lanes,
+                                    double  rail_height,
+                                    double  scrolled,
+                                    double  track_height,
+                                    double  least,
+                                    double *y,
+                                    double *height);
 //how far to shift a stretch of time so one of its ends lands on the nearest of the snaps, 0 when none is within reach
 //of either. for one end alone, give it as both
 gint64 waytator_video_lanes_snap(const gint64 *snaps,

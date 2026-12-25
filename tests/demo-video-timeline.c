@@ -49,6 +49,7 @@ static gboolean option_pill = FALSE;
 static gboolean option_check = FALSE;
 static double option_playhead = 37.5;
 static int option_objects = -1;
+static char *option_scroll = NULL;
 static gboolean option_annotating = FALSE;
 static char *option_render = NULL;
 static gboolean option_stock_colors = FALSE;
@@ -58,8 +59,9 @@ static const GOptionEntry demo_options[] = {
   { "height", 0, 0, G_OPTION_ARG_INT, &option_height, "Window height", "PX" },
   { "zoom", 0, 0, G_OPTION_ARG_STRING, &option_zoom, "fit, out, seconds or frames", "ZOOM" },
   { "scenario", 0, 0, G_OPTION_ARG_STRING, &option_scenario, "select, range, move, trim, grow, hover, hover-end, hover-start, "
-    "or with objects chip, chip-narrow, chip-word, chip-several, chip-move, chip-end, chip-hover or chip-hover-end", "NAME" },
-  { "objects", 0, 0, G_OPTION_ARG_INT, &option_objects, "Put objects on the video, up to nine at the same time", "N" },
+    "or with objects chip, chip-narrow, chip-word, chip-several, chip-move, chip-end, chip-hover, chip-hover-end or bar-hover", "NAME" },
+  { "objects", 0, 0, G_OPTION_ARG_INT, &option_objects, "Put objects on the video, so many of them at the same time", "N" },
+  { "scroll", 0, 0, G_OPTION_ARG_STRING, &option_scroll, "Show the top, middle or end of the lanes", "WHERE" },
   { "annotating", 0, 0, G_OPTION_ARG_NONE, &option_annotating, "As while drawing on the video", NULL },
   { "pill", 0, 0, G_OPTION_ARG_NONE, &option_pill, "Put the timeline on a dark floating pill", NULL },
   { "check", 0, 0, G_OPTION_ARG_NONE, &option_check, "Drive the handlers on a display of its own, check the results and quit", NULL },
@@ -302,8 +304,11 @@ demo_add_objects(WaytatorVideoEdit *edit,
   if (overlapping <= 0)
     return;
 
-  for (int i = 0; i < overlapping && i < (int) G_N_ELEMENTS(objects); i++)
-    demo_add_object(edit, objects[i].tool, objects[i].start, objects[i].end, objects[i].color, objects[i].text);
+  for (int i = 0; i < overlapping; i++) {
+    const int kind = i % (int) G_N_ELEMENTS(objects);
+
+    demo_add_object(edit, objects[kind].tool, objects[kind].start, objects[kind].end, objects[kind].color, objects[kind].text);
+  }
   demo_add_object(edit, WAYTATOR_TOOL_ARROW, 3, 6, 0xe01b24ff, NULL);
   demo_add_object(edit, WAYTATOR_TOOL_ARROW, 6, 9, 0x000000ff, NULL);
   demo_add_object(edit, WAYTATOR_TOOL_RECTANGLE, 9, 12, 0xffffffff, NULL);
@@ -401,15 +406,8 @@ static double
 demo_lane_y(Demo  *demo,
             guint  lane)
 {
-  double y;
-  double height;
-
-  waytator_video_lanes_get_row(demo->timeline->lanes->n_lanes,
-                               lane,
-                               demo->timeline->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS].size.height,
-                               &y,
-                               &height);
-  return demo->timeline->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS].origin.y + y + height / 2;
+  return demo->timeline->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS].origin.y
+       + lane * WAYTATOR_VIDEO_LANE_STEP + WAYTATOR_VIDEO_LANE_HEIGHT / 2.0 - demo->timeline->scrolled;
 }
 
 static double
@@ -972,96 +970,104 @@ demo_shows_icon(Demo  *demo,
   return n_white >= 4;
 }
 
-//whether a press somewhere on the rail gets to each chip, whatever is selected
+//whether a press somewhere on the rail gets to each chip once its lane is scrolled to, whatever is selected
 static gboolean
 demo_reaches_all(Demo *demo)
 {
   WaytatorVideoTimeline *timeline = demo->timeline;
+  const graphene_rect_t *rail = &timeline->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS];
   const double width = gtk_widget_get_width(GTK_WIDGET(timeline));
   g_autoptr(GHashTable) reached = g_hash_table_new(NULL, NULL);
 
   for (guint lane = 0; lane < timeline->lanes->n_lanes; lane++) {
-    const double y = demo_lane_y(demo, lane);
-
+    waytator_video_timeline_scroll_lanes(timeline, lane * WAYTATOR_VIDEO_LANE_STEP);
+    if (demo_lane_y(demo, lane) >= rail->origin.y + rail->size.height)
+      return FALSE;
     for (double x = timeline->gutter; x < width; x += 0.25) {
       WaytatorTimelineHit hit;
 
-      waytator_video_timeline_hit(timeline, x, y, FALSE, &hit);
+      waytator_video_timeline_hit(timeline, x, demo_lane_y(demo, lane), FALSE, &hit);
       if (hit.object != 0)
         g_hash_table_add(reached, GUINT_TO_POINTER(hit.object));
     }
   }
+  waytator_video_timeline_scroll_lanes(timeline, 0);
 
   return g_hash_table_size(reached) == timeline->lanes->n_chips;
 }
 
-//more at the same time than there are lanes
 static void
-demo_check_shared_lane(Demo *demo)
+demo_undo_all(Demo *demo)
+{
+  while (waytator_video_state_get_objects(demo->timeline->state)->len > 0)
+    waytator_video_edit_undo(demo->edit);
+}
+
+//adds n arrows that all show from 20 to 40 s, one on each lane
+static void
+demo_add_at_once(Demo    *demo,
+                 guint    n,
+                 guint32  color,
+                 guint   *ids)
+{
+  for (guint i = 0; i < n; i++)
+    ids[i] = demo_add_object(demo->edit, WAYTATOR_TOOL_ARROW, 20, 40, color, NULL);
+  demo_rail_height(demo);
+}
+
+//whether all of a chip is on the rail as it is scrolled
+static gboolean
+demo_in_view(Demo  *demo,
+             guint  id)
+{
+  const graphene_rect_t *rail = &demo->timeline->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS];
+  const graphene_rect_t chip = demo_chip(demo, id);
+
+  return chip.size.height == 20
+      && chip.origin.y >= rail->origin.y
+      && chip.origin.y + chip.size.height <= rail->origin.y + rail->size.height;
+}
+
+//how bright a point is, from 0 to 1
+static double
+demo_brightness(const guchar *pixels,
+                int           stride,
+                double        x,
+                double        y)
+{
+  return pixels[(int) y * stride + (int) x * 4 + 1] / 255.0;
+}
+
+//however many there are at the same time, each has a lane of its own that is as high as ever
+static void
+demo_check_lanes(Demo *demo)
 {
   WaytatorVideoTimeline *timeline = demo->timeline;
   WaytatorVideoEdit *edit = demo->edit;
+  const graphene_rect_t *video = &timeline->rails[WAYTATOR_VIDEO_RAIL_VIDEO];
   g_autoptr(GRand) random = g_rand_new_with_seed(7);
   g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(guint));
+  gboolean own = TRUE;
+  gboolean same = TRUE;
+  gboolean icons = TRUE;
   guint n_missed = 0;
-  guint n_shared = 0;
-  guint brief;
-  guint lasting;
+  guint n_scrolled = 0;
+  double scale;
 
   waytator_video_timeline_zoom_fit(timeline);
   waytator_video_timeline_set_playhead(timeline, 0);
+  waytator_video_timeline_set_selected_objects(timeline, NULL, 0);
+  scale = timeline->scale;
 
-  //a short one that begins before a long one on the same lane
-  for (guint i = 0; i < WAYTATOR_VIDEO_MAX_LANES - 1; i++)
-    demo_add_object(edit, WAYTATOR_TOOL_ARROW, 10, 90, 0x000000ff, NULL);
-  brief = demo_add_object(edit, WAYTATOR_TOOL_LINE, 30, 45, 0xff0000ff, NULL);
-  lasting = demo_add_object(edit, WAYTATOR_TOOL_LINE, 35, 80, 0x00ff00ff, NULL);
-  demo_rail_height(demo);
-  for (int selected = 0; selected < 2; selected++) {
-    const double y = demo_lane_y(demo, WAYTATOR_VIDEO_MAX_LANES - 1);
-    g_autofree guchar *pixels = NULL;
-    WaytatorTimelineHit on_brief;
-    WaytatorTimelineHit on_lasting;
-    int stride;
+  for (guint i = 0; i < 20; i++) {
+    const guint id = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 20, 40, 0xe00000ff, NULL);
 
-    waytator_video_timeline_set_selected_objects(timeline, &lasting, selected);
-    pixels = demo_picture(demo, &stride);
-    demo_expect(demo, demo_redness(pixels, stride, demo_x(demo, 40), y) > 0.05
-                      && demo_redness(pixels, stride, demo_x(demo, 60), y) < -0.05,
-                selected ? "with the long one selected too" : "the shorter of two chips on a lane is drawn on top");
-    waytator_video_timeline_hit(timeline, demo_x(demo, 40), y, FALSE, &on_brief);
-    waytator_video_timeline_hit(timeline, demo_x(demo, 60), y, FALSE, &on_lasting);
-    demo_expect(demo, on_brief.object == brief && on_lasting.object == lasting, "and a press gets the one that is seen");
-    demo_expect(demo, demo_is_accent(demo, pixels, stride, demo_x(demo, 40), demo_chip(demo, lasting).origin.y) == selected,
-                selected ? "the ring of what is selected goes all around it, over the other" : "which has no ring yet");
-  }
-
-  //on its way over the other one it is on top, and under it again once it is put back
-  for (int held = 1; held >= 0; held--) {
-    const double y = demo_lane_y(demo, WAYTATOR_VIDEO_MAX_LANES - 1);
-    g_autofree guchar *pixels = NULL;
-    g_autoptr(GArray) pieces = NULL;
-    int stride;
-
-    if (held)
-      demo_drag(demo, demo_x(demo, 60), y, demo_x(demo, 58), 0, FALSE);
-    else
-      waytator_video_timeline_escape(timeline);
-    pixels = demo_picture(demo, &stride);
-    demo_expect(demo, demo_redness(pixels, stride, demo_x(demo, 40), y) * (held ? -1 : 1) > 0.05,
-                held ? "a chip that is dragged is over the others" : "and under them again when it is put back");
-    pieces = waytator_video_timeline_lane_pieces(timeline, WAYTATOR_VIDEO_MAX_LANES - 1);
-    demo_expect(demo, pieces->len == (held ? 1 : 2), held ? "without the others making way for it" : "each where it shows");
-  }
-  while (waytator_video_state_get_objects(timeline->state)->len > 0)
-    waytator_video_edit_undo(edit);
-
-  //what a chip has room for, with one to four and then five lanes
-  for (guint i = 0; i < 5; i++) {
-    const guint wide = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 20, 40, 0xe00000ff, NULL);
-
-    demo_rail_height(demo);
-    demo_expect(demo, timeline->lanes->n_lanes == i + 1 && demo_shows_icon(demo, wide), "a chip has its icon on each of up to five lanes");
+    same &= demo_rail_height(demo) == 64 && demo_natural_height(demo) == 184 && video->size.height == 46
+         && timeline->scale == scale;
+    own &= timeline->lanes->n_lanes == i + 1 && waytator_video_lanes_find(timeline->lanes, id)->lane == i
+        && demo_chip(demo, id).size.height == 20;
+    waytator_video_timeline_scroll_lanes(timeline, i * WAYTATOR_VIDEO_LANE_STEP);
+    icons &= demo_shows_icon(demo, id);
     if (i == 0) {
       const double pixel = timeline->scale / WAYTATOR_VIDEO_SECOND;
       const guint icon = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 50, 50 + 17 * pixel, 0xe00000ff, NULL);
@@ -1069,34 +1075,39 @@ demo_check_shared_lane(Demo *demo)
       const guint bare = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 70, 70 + 11 * pixel, 0xe00000ff, NULL);
 
       demo_expect(demo, demo_chip(demo, icon).size.width < 16 && demo_shows_icon(demo, icon) && demo_shows_icon(demo, least),
-                  "one too narrow for more has it on all of its color");
+                  "a chip too narrow for more has its icon on all of its color");
       demo_expect(demo, !demo_shows_icon(demo, bare), "and only the color where it wouldn't fit");
     }
   }
-  while (waytator_video_state_get_objects(timeline->state)->len > 0)
-    waytator_video_edit_undo(edit);
+  demo_expect(demo, own, "each of up to 20 at the same time has a lane of its own, 20 px high");
+  demo_expect(demo, icons, "with its icon on it");
+  demo_expect(demo, same, "and the timeline takes nothing more for them, up or across");
+  demo_undo_all(demo);
 
-  //one just like it, which it would be hidden under
-  for (guint i = 0; i < WAYTATOR_VIDEO_MAX_LANES - 1; i++)
-    demo_add_object(edit, WAYTATOR_TOOL_ARROW, 10, 90, 0x000000ff, NULL);
-  brief = demo_add_object(edit, WAYTATOR_TOOL_LINE, 30, 60, 0xff0000ff, NULL);
-  lasting = demo_add_object(edit, WAYTATOR_TOOL_LINE, 30, 60, 0x00ff00ff, NULL);
+  //one over another for as long as it is dragged, and never at rest
   {
-    const graphene_rect_t chip = demo_chip(demo, brief);
-    const double y = demo_lane_y(demo, WAYTATOR_VIDEO_MAX_LANES - 1);
-    const double x = chip.origin.x + chip.size.width - WAYTATOR_TIMELINE_CHIP_LENT / 2.0;
-    g_autofree guchar *pixels = NULL;
-    WaytatorTimelineHit hit;
-    int stride;
+    const guint moved = demo_add_object(edit, WAYTATOR_TOOL_LINE, 50, 70, 0x00ff00ff, NULL);
+    const guint under = demo_add_object(edit, WAYTATOR_TOOL_LINE, 20, 45, 0xff0000ff, NULL);
 
-    pixels = demo_picture(demo, &stride);
-    waytator_video_timeline_hit(timeline, x, y, FALSE, &hit);
-    demo_expect(demo, demo_redness(pixels, stride, x, y) > 0.05 && hit.object == brief
-                      && demo_redness(pixels, stride, x - 40, y) < -0.05,
-                "a chip that is hidden under another shows and is pressed at the end of that one");
+    demo_rail_height(demo);
+    for (int held = 1; held >= 0; held--) {
+      const double y = demo_lane_y(demo, 0);
+      g_autofree guchar *pixels = NULL;
+      int stride;
+
+      if (held)
+        demo_drag_chip(demo, moved, 0.5, -20, 0, FALSE);
+      else
+        waytator_video_timeline_release(timeline, demo_x(demo, 40), y);
+      pixels = demo_picture(demo, &stride);
+      demo_expect(demo, demo_redness(pixels, stride, demo_x(demo, 40), y) * (held ? -1 : 1) > 0.05,
+                  held ? "a chip that is dragged is over the others" : "and not once it is let go of");
+    }
+    demo_expect(demo, waytator_video_lanes_find(timeline->lanes, moved)->lane == 1
+                      && waytator_video_lanes_find(timeline->lanes, under)->lane == 0,
+                "when each has a lane again");
+    demo_undo_all(demo);
   }
-  while (waytator_video_state_get_objects(timeline->state)->len > 0)
-    waytator_video_edit_undo(edit);
 
   for (int layout = 0; layout < 400; layout++) {
     const int n = g_rand_int_range(random, 1, 20);
@@ -1107,11 +1118,11 @@ demo_check_shared_lane(Demo *demo)
     for (int i = 0; i < n; i++) {
       guint id;
 
-      //a third of them for just as long as the one before
+      //a third of them for just as long as the one before, and another right after it
       if (g_rand_int_range(random, 0, 3) > 0) {
-        static const double lengths[] = { 0.1, 1, 3, 3, 3, 12, 40, 100 };
+        static const double lengths[] = { 0.1, 0.1, 1, 3, 3, 12, 40, 100 };
 
-        start = g_rand_double_range(random, 0, layout % 2 == 0 ? 99 : 20);
+        start = g_rand_boolean(random) ? MIN(start + length, 99) : g_rand_double_range(random, 0, layout % 2 == 0 ? 99 : 20);
         length = lengths[g_rand_int_range(random, 0, G_N_ELEMENTS(lengths))];
       }
       id = demo_add_object(edit, WAYTATOR_TOOL_ARROW, start, MIN(start + length, 102), 0xe01b24ff, NULL);
@@ -1119,13 +1130,445 @@ demo_check_shared_lane(Demo *demo)
         g_array_append_val(ids, id);
     }
     waytator_video_timeline_set_selected_objects(timeline, (const guint *) ids->data, ids->len);
-    n_shared += timeline->lanes->n_lanes == WAYTATOR_VIDEO_MAX_LANES;
+    n_scrolled += waytator_video_timeline_lanes_overflow(timeline);
     n_missed += !demo_reaches_all(demo);
-    while (waytator_video_state_get_objects(timeline->state)->len > 0)
-      waytator_video_edit_undo(edit);
+    demo_undo_all(demo);
   }
-  g_print("     %u of 400 layouts share a lane, %u have a chip nothing gets to\n", n_shared, n_missed);
-  demo_expect(demo, n_shared > 100 && n_missed == 0, "whatever is on the rail, every chip has a place to press it");
+  g_print("     %u of 400 layouts scroll, %u have a chip nothing gets to\n", n_scrolled, n_missed);
+  demo_expect(demo, n_scrolled > 100 && n_missed == 0, "whatever is on the rail, every chip has a place to press it");
+}
+
+//the bar at the end of the rail
+static void
+demo_check_bar(Demo *demo)
+{
+  WaytatorVideoTimeline *timeline = demo->timeline;
+  const graphene_rect_t *rail = &timeline->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS];
+  const double width = gtk_widget_get_width(GTK_WIDGET(timeline));
+  const double x = width - WAYTATOR_TIMELINE_LANES_BAR_ZONE / 2.0;
+  guint ids[20];
+  graphene_rect_t track;
+  graphene_rect_t thumb;
+  WaytatorTimelineHit hit;
+  g_autofree guchar *none = NULL;
+  int stride;
+
+  waytator_video_timeline_zoom_fit(timeline);
+  waytator_video_timeline_set_playhead(timeline, S(60));
+  waytator_video_timeline_pointer_leave(NULL, timeline);
+  demo_add_at_once(demo, 3, 0xe00000ff, ids);
+  none = demo_picture(demo, &stride);
+  waytator_video_timeline_hit(timeline, x, rail->origin.y + 5, FALSE, &hit);
+  demo_expect(demo, demo_brightness(none, stride, x, rail->origin.y + 20) < 0.2 && hit.kind == WAYTATOR_TIMELINE_HIT_EMPTY,
+              "three lanes fit, and there is no scroll bar");
+
+  //always there from the fourth on, without the pointer anywhere near
+  demo_undo_all(demo);
+  demo_add_at_once(demo, 4, 0xe00000ff, ids);
+  demo_wait(100);
+  {
+    g_autofree guchar *pixels = demo_picture(demo, &stride);
+    const double backdrop = demo_brightness(none, stride, x, rail->origin.y + 20);
+    double on_thumb;
+    double on_track;
+
+    waytator_video_timeline_get_lanes_bar(timeline, &track, &thumb);
+    on_thumb = demo_brightness(pixels, stride, x, thumb.origin.y + thumb.size.height / 2);
+    on_track = demo_brightness(pixels, stride, track.origin.x + 1, thumb.origin.y + thumb.size.height + 4);
+    demo_expect(demo, on_thumb > 0.5 && on_track > backdrop + 0.08 && on_track < on_thumb - 0.3,
+                "with a fourth there is one, its thumb plain to see on its track");
+    demo_expect(demo, thumb.size.width >= 8 && fabs(thumb.size.height / track.size.height - 64.0 / 86) < 0.01,
+                "that says how much of the lanes is in view");
+  }
+
+  //with 20 of them, at the top, in the middle and at the end
+  demo_undo_all(demo);
+  demo_add_at_once(demo, 20, 0xe00000ff, ids);
+  for (int place = 0; place < 3; place++) {
+    g_autofree guchar *pixels = NULL;
+    gboolean arrows[2] = { FALSE, FALSE };
+    gboolean shaded[2];
+    const double chip_x = demo_x(demo, 30);
+
+    waytator_video_timeline_scroll_lanes(timeline, waytator_video_timeline_farthest(timeline) * place / 2);
+    //with a lane right at the top in the middle too
+    if (place == 1)
+      waytator_video_timeline_scroll_lanes(timeline, 8 * WAYTATOR_VIDEO_LANE_STEP);
+    pixels = demo_picture(demo, &stride);
+    waytator_video_timeline_get_lanes_bar(timeline, &track, &thumb);
+    for (int y = 0; y < 8; y++) {
+      arrows[0] |= demo_brightness(pixels, stride, x, track.origin.y + y) > 0.6 && track.origin.y + y < thumb.origin.y;
+      arrows[1] |= demo_brightness(pixels, stride, x, track.origin.y + track.size.height - 1 - y) > 0.6
+                && track.origin.y + track.size.height - 1 - y > thumb.origin.y + thumb.size.height;
+    }
+    shaded[0] = pixels[(int) (rail->origin.y + 2) * stride + (int) chip_x * 4 + 2]
+              < pixels[(int) (rail->origin.y + 32) * stride + (int) chip_x * 4 + 2] - 20;
+    shaded[1] = pixels[(int) (rail->origin.y + 61) * stride + (int) chip_x * 4 + 2]
+              < pixels[(int) (rail->origin.y + 32) * stride + (int) chip_x * 4 + 2] - 20;
+    demo_expect(demo, arrows[0] == (place > 0) && arrows[1] == (place < 2)
+                      && shaded[0] == (place > 0) && shaded[1] == (place < 2),
+                place == 0 ? "at the top an arrow and a shade say that there is more below"
+                           : place == 1 ? "in the middle both ways" : "and at the end above");
+    demo_expect(demo, thumb.size.height >= 14 && track.origin.y >= rail->origin.y
+                      && fabs(thumb.origin.y + thumb.size.height * place / 2.0
+                              - track.origin.y - track.size.height * place / 2.0) < (place == 1 ? 2 : 0.01),
+                "with the thumb where it belongs");
+  }
+
+  //dragged from end to end, and past it, and pressed beside the thumb
+  waytator_video_timeline_scroll_lanes(timeline, 0);
+  waytator_video_timeline_get_lanes_bar(timeline, &track, &thumb);
+  waytator_video_timeline_press(timeline, x, thumb.origin.y + 3, 0, FALSE);
+  demo_expect(demo, timeline->drag.mode == WAYTATOR_TIMELINE_DRAG_LANES_BAR && timeline->scrolled == 0,
+              "pressing the thumb holds it where it is");
+  waytator_video_timeline_motion(timeline, x - 300, thumb.origin.y + 3 + (track.size.height - thumb.size.height) / 2);
+  demo_expect(demo, fabs(timeline->scrolled - 17 * 22 / 2.0) < 0.01, "half way down the track is half way down the lanes");
+  waytator_video_timeline_motion(timeline, x, thumb.origin.y + 300);
+  demo_expect(demo, timeline->scrolled == 17 * 22, "and it stops at the end");
+  waytator_video_timeline_release(timeline, x, thumb.origin.y + 300);
+  demo_expect(demo, demo_in_view(demo, ids[19]) && demo_has_selected(demo, 0, 0) && timeline->drag.mode == WAYTATOR_TIMELINE_DRAG_NONE,
+              "which is where the last lane is");
+  waytator_video_timeline_press(timeline, width - 1, rail->origin.y + 32, 0, FALSE);
+  demo_expect(demo, fabs(timeline->scrolled - 17 * 22 / 2.0) < 0.01, "a press beside the thumb brings it there, up to the very edge");
+  waytator_video_timeline_motion(timeline, width - 1, rail->origin.y - 100);
+  waytator_video_timeline_release(timeline, width - 1, rail->origin.y - 100);
+  demo_expect(demo, timeline->scrolled == 0, "and it can be dragged on from there");
+  waytator_video_timeline_pointer_motion(NULL, x, rail->origin.y + 30, timeline);
+  demo_expect(demo, timeline->hover.kind == WAYTATOR_TIMELINE_HIT_LANES_BAR && timeline->cursor == NULL, "it lights up under the pointer");
+  waytator_video_timeline_hit(timeline, width - WAYTATOR_TIMELINE_LANES_BAR_ZONE - 3, rail->origin.y + 30, TRUE, &hit);
+  demo_expect(demo, hit.kind == WAYTATOR_TIMELINE_HIT_LANES_BAR, "a finger gets hold of it from a little way off");
+
+  //the ring around a chip has its room at either end of the rail
+  waytator_video_timeline_set_selected_objects(timeline, (guint[]) { ids[0], ids[2] }, 2);
+  {
+    g_autofree guchar *pixels = demo_picture(demo, &stride);
+
+    demo_expect(demo, demo_is_accent(demo, pixels, stride, demo_x(demo, 30), rail->origin.y - 1)
+                      && demo_is_accent(demo, pixels, stride, demo_x(demo, 30), demo_chip(demo, ids[2]).origin.y),
+                "the ring of what is selected is whole on the first lane and on the last");
+  }
+  waytator_video_timeline_set_selected_objects(timeline, NULL, 0);
+
+  //nothing is under it: not the end of the video, with the handle of a chip that lasts to there, nor a chip zoomed in on
+  {
+    const gint64 duration = waytator_video_timeline_duration(timeline);
+    const guint last = demo_add_object(timeline->edit, WAYTATOR_TOOL_LINE, 90, duration / 1e6, 0x00ff00ff, NULL);
+    const double end = demo_x(demo, duration / 1e6);
+    g_autofree guchar *pixels = NULL;
+    double least = 1;
+
+    demo_expect(demo, end < waytator_video_timeline_chips_end(timeline) - 2, "the video ends before the bar");
+    waytator_video_timeline_set_selected_objects(timeline, &last, 1);
+    waytator_video_timeline_hit(timeline, end + 2, demo_chip(demo, last).origin.y + 10, FALSE, &hit);
+    demo_expect(demo, hit.kind == WAYTATOR_TIMELINE_HIT_CHIP_END && hit.object == last, "and what lasts to there is held by its end");
+    waytator_video_timeline_set_selected_objects(timeline, NULL, 0);
+
+    waytator_video_timeline_set_playhead(timeline, S(30));
+    for (int i = 0; i < 6; i++)
+      waytator_video_timeline_zoom_in(timeline);
+    waytator_video_timeline_set_playhead(timeline, S(60));
+    pixels = demo_picture(demo, &stride);
+    waytator_video_timeline_get_lanes_bar(timeline, &track, &thumb);
+    for (double at = waytator_video_timeline_chips_end(timeline); at < width; at++)
+      least = MIN(least, 1 - fabs(demo_redness(pixels, stride, at, rail->origin.y + 30)));
+    demo_expect(demo, demo_redness(pixels, stride, waytator_video_timeline_chips_end(timeline) - 1, rail->origin.y + 30) > 0.05
+                      && least > 0.97,
+                "a chip that goes on past the view stops at the bar");
+    waytator_video_timeline_zoom_fit(timeline);
+  }
+
+  //in short windows
+  waytator_video_timeline_set_annotating(timeline, TRUE);
+  demo_expect(demo, demo_rail_height_at(demo, 110) == 42 && waytator_video_timeline_farthest(timeline) == 18 * 22
+                    && demo_chip(demo, ids[0]).size.height == 20,
+              "a short timeline shows two lanes, as high as ever, and scrolls to the others");
+  waytator_video_timeline_set_annotating(timeline, FALSE);
+  demo_expect(demo, demo_rail_height_at(demo, 110) == 20 && waytator_video_timeline_farthest(timeline) == 19 * 22, "or one");
+  waytator_video_timeline_scroll_lanes(timeline, 1000);
+  waytator_video_timeline_get_lanes_bar(timeline, &track, &thumb);
+  demo_expect(demo, demo_in_view(demo, ids[19]) && thumb.origin.y >= track.origin.y + 7 && thumb.size.height >= 8, "with room for its thumb to go");
+  waytator_video_timeline_scroll_lanes(timeline, 0);
+  demo_expect(demo, demo_reaches_all(demo), "every chip can be pressed there too");
+  waytator_video_timeline_scroll_lanes(timeline, 1000);
+  demo_expect(demo, demo_rail_height(demo) == 64 && timeline->scrolled == 17 * 22, "a higher one again shows nothing after the last");
+  waytator_video_timeline_pointer_leave(NULL, timeline);
+  demo_undo_all(demo);
+}
+
+//whether the view is so many pixels later than it was
+static gboolean
+demo_went(Demo   *demo,
+          double  offset,
+          double  pixels)
+{
+  return fabs((demo->timeline->offset - offset) / demo->timeline->scale - pixels) < 0.01;
+}
+
+static void
+demo_check_wheel_and_finger(Demo *demo)
+{
+  WaytatorVideoTimeline *timeline = demo->timeline;
+  const graphene_rect_t *rail = &timeline->rails[WAYTATOR_TIMELINE_RAIL_OBJECTS];
+  const double over_chips = demo_rail_y(demo, WAYTATOR_TIMELINE_RAIL_OBJECTS);
+  guint ids[10];
+  double offset;
+  double x;
+
+  waytator_video_timeline_zoom_fit(timeline);
+  waytator_video_timeline_set_playhead(timeline, S(30));
+  waytator_video_timeline_zoom_in(timeline);
+  waytator_video_timeline_zoom_in(timeline);
+  x = demo_x(demo, 30);
+  offset = timeline->offset;
+
+  //with everything in view the wheel goes through time there too
+  demo_add_at_once(demo, 3, 0xe00000ff, ids);
+  waytator_video_timeline_pointer_motion(NULL, x, over_chips, timeline);
+  waytator_video_timeline_scroll_by(timeline, 0, 1, TRUE, 0);
+  demo_expect(demo, demo_went(demo, offset, 48) && timeline->scrolled == 0,
+              "over lanes that all fit the wheel scrolls through time");
+  waytator_video_timeline_set_view(timeline, offset, timeline->scale);
+  demo_undo_all(demo);
+
+  demo_add_at_once(demo, 10, 0xe00000ff, ids);
+  waytator_video_timeline_pointer_motion(NULL, x, over_chips, timeline);
+  demo_expect(demo, timeline->hover.object == ids[1], "the pointer is on the second chip");
+  waytator_video_timeline_scroll_by(timeline, 0, 1, TRUE, 0);
+  demo_expect(demo, timeline->scrolled == 22 && timeline->offset == offset, "with more than that it scrolls them, a lane a turn");
+  demo_expect(demo, timeline->hover.object == ids[2], "which brings another chip under the pointer");
+  waytator_video_timeline_scroll_by(timeline, 0, 0.25, TRUE, 0);
+  demo_expect(demo, timeline->scrolled == 27.5, "a quarter of a turn goes a quarter of that");
+  for (int i = 0; i < 10; i++)
+    waytator_video_timeline_scroll_by(timeline, 0, 0.3, FALSE, 0);
+  demo_expect(demo, fabs(timeline->scrolled - 30.5) < 0.001 && timeline->offset == offset,
+              "a touchpad scrolls by the pixel, and small motions add up");
+  waytator_video_timeline_scroll_by(timeline, 2, 5, FALSE, 0);
+  demo_expect(demo, fabs(timeline->scrolled - 35.5) < 0.001 && timeline->offset == offset, "without drifting through time on the way");
+  waytator_video_timeline_scroll_by(timeline, 5, 2, FALSE, 0);
+  demo_expect(demo, fabs(timeline->scrolled - 35.5) < 0.001 && timeline->offset > offset, "sideways it goes through time");
+  waytator_video_timeline_set_view(timeline, offset, timeline->scale);
+  waytator_video_timeline_scroll_by(timeline, 1, 0, TRUE, 0);
+  demo_expect(demo, demo_went(demo, offset, 48), "so does a wheel that turns sideways");
+  waytator_video_timeline_set_view(timeline, offset, timeline->scale);
+  waytator_video_timeline_scroll_by(timeline, 0, 1, TRUE, GDK_SHIFT_MASK);
+  demo_expect(demo, demo_went(demo, offset, 48) && fabs(timeline->scrolled - 35.5) < 0.001, "and one with Shift held");
+  waytator_video_timeline_set_view(timeline, offset, timeline->scale);
+  waytator_video_timeline_scroll_by(timeline, 0, 100, TRUE, 0);
+  demo_expect(demo, timeline->scrolled == 7 * 22 && timeline->offset == offset, "it stops at the last lane, and time stands still there too");
+  waytator_video_timeline_scroll_by(timeline, 0, -100, TRUE, 0);
+  demo_expect(demo, timeline->scrolled == 0, "and at the first");
+  {
+    const double scale = timeline->scale;
+
+    waytator_video_timeline_scroll_by(timeline, 0, -1, TRUE, GDK_CONTROL_MASK);
+    demo_expect(demo, timeline->scale < scale && timeline->scrolled == 0, "with Ctrl held it zooms, as everywhere");
+    waytator_video_timeline_set_view(timeline, offset, scale);
+  }
+  waytator_video_timeline_pointer_motion(NULL, x, demo_rail_y(demo, WAYTATOR_VIDEO_RAIL_VIDEO), timeline);
+  waytator_video_timeline_scroll_by(timeline, 0, 1, TRUE, 0);
+  demo_expect(demo, demo_went(demo, offset, 48) && timeline->scrolled == 0, "over the pictures the wheel goes through time");
+  waytator_video_timeline_set_view(timeline, offset, timeline->scale);
+  waytator_video_timeline_pointer_leave(NULL, timeline);
+
+  //a finger, wherever on the lanes it comes down: on a chip, on its end and beside it
+  {
+    const graphene_rect_t chip = demo_chip(demo, ids[1]);
+    const double places[] = { chip.origin.x + chip.size.width / 2, chip.origin.x + chip.size.width - 3, demo_x(demo, 45) };
+    const double y = chip.origin.y + 10;
+    gboolean scrolls = TRUE;
+    gboolean pans = TRUE;
+
+    for (guint i = 0; i < G_N_ELEMENTS(places); i++) {
+      waytator_video_timeline_press(timeline, places[i], y, 0, TRUE);
+      waytator_video_timeline_motion(timeline, places[i] + 1, y - 4);
+      waytator_video_timeline_motion(timeline, places[i] + 3, y - 30);
+      scrolls &= timeline->scrolled == 30 && timeline->offset == offset;
+      waytator_video_timeline_motion(timeline, places[i] - 40, y - 20);
+      demo_wait(WAYTATOR_TIMELINE_TOUCH_HOLD + 50);
+      waytator_video_timeline_release(timeline, places[i] - 40, y - 20);
+      scrolls &= timeline->scrolled == 20 && timeline->offset == offset && demo_has_selected(demo, 0, 0)
+              && demo_is_at(demo, ids[1], 20, 40);
+      waytator_video_timeline_scroll_lanes(timeline, 0);
+    }
+    demo_expect(demo, scrolls, "a finger that moves up scrolls the lanes along with it, and does nothing else");
+    for (guint i = 0; i < G_N_ELEMENTS(places); i += 2) {
+      waytator_video_timeline_press(timeline, places[i], y, 0, TRUE);
+      waytator_video_timeline_motion(timeline, places[i] - 30, y - 6);
+      waytator_video_timeline_motion(timeline, places[i] - 60, y - 30);
+      waytator_video_timeline_release(timeline, places[i] - 60, y - 30);
+      pans &= timeline->scrolled == 0 && demo_went(demo, offset, 60);
+      waytator_video_timeline_set_view(timeline, offset, timeline->scale);
+    }
+    demo_expect(demo, pans, "one that moves sideways goes through time");
+    waytator_video_timeline_press(timeline, places[0], y, 0, TRUE);
+    demo_wait(WAYTATOR_TIMELINE_TOUCH_HOLD + 100);
+    waytator_video_timeline_motion(timeline, places[0], y - 30);
+    demo_expect(demo, timeline->drag.mode == WAYTATOR_TIMELINE_DRAG_OBJECT_MOVE && timeline->scrolled == 0,
+                "one that has picked a chip up keeps hold of it");
+    waytator_video_timeline_escape(timeline);
+    waytator_video_timeline_set_selected_objects(timeline, NULL, 0);
+    waytator_video_timeline_press(timeline, places[1], y, 0, TRUE);
+    waytator_video_timeline_motion(timeline, places[1] + 30, y - 4);
+    waytator_video_timeline_release(timeline, places[1] + 30, y - 4);
+    demo_expect(demo, demo_get_object(demo, ids[1]).end > S(40) && timeline->scrolled == 0, "and one that pulls at an end does that");
+    waytator_video_edit_undo(demo->edit);
+  }
+  demo_undo_all(demo);
+
+  //with nothing to scroll to, up and down is as good as sideways
+  demo_add_at_once(demo, 2, 0xe00000ff, ids);
+  waytator_video_timeline_press(timeline, x, rail->origin.y + 10, 0, TRUE);
+  waytator_video_timeline_motion(timeline, x - 5, rail->origin.y - 20);
+  demo_expect(demo, timeline->drag.mode == WAYTATOR_TIMELINE_DRAG_PAN, "without more lanes a finger only goes through time");
+  waytator_video_timeline_release(timeline, x - 5, rail->origin.y - 20);
+  demo_undo_all(demo);
+}
+
+static void
+demo_select_last(WaytatorVideoEdit *edit,
+                 gpointer           data)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
+  const GArray *objects = waytator_video_state_get_objects(state);
+
+  if (objects->len > 12)
+    waytator_video_timeline_set_selected_objects(data, &waytator_video_objects_get(objects, objects->len - 1)->id, 1);
+}
+
+//what is scrolled to by itself, and what isn't
+static void
+demo_check_in_view(Demo *demo)
+{
+  WaytatorVideoTimeline *timeline = demo->timeline;
+  WaytatorVideoEdit *edit = demo->edit;
+  guint ids[12];
+  guint id;
+  double y;
+
+  waytator_video_timeline_zoom_fit(timeline);
+  waytator_video_timeline_set_playhead(timeline, S(30));
+  waytator_video_timeline_set_selected_objects(timeline, NULL, 0);
+  demo_add_at_once(demo, 12, 0xe00000ff, ids);
+
+  waytator_video_timeline_set_selected_objects(timeline, &ids[8], 1);
+  demo_expect(demo, demo_in_view(demo, ids[8]) && timeline->scrolled == 6 * 22, "what is selected is scrolled to, no farther than it takes");
+  waytator_video_timeline_set_selected_objects(timeline, &ids[7], 1);
+  demo_expect(demo, timeline->scrolled == 6 * 22, "what is in view already isn't");
+  waytator_video_timeline_set_selected_objects(timeline, &ids[2], 1);
+  demo_expect(demo, demo_in_view(demo, ids[2]) && timeline->scrolled == 2 * 22, "also up");
+  waytator_video_timeline_scroll_lanes(timeline, 0);
+  waytator_video_timeline_set_selected_objects(timeline, &ids[2], 1);
+  waytator_video_timeline_scroll_lanes(timeline, 9 * 22);
+  waytator_video_timeline_set_selected_objects(timeline, NULL, 0);
+  demo_expect(demo, timeline->scrolled == 9 * 22, "letting go of it stays where it is");
+  waytator_video_timeline_set_selected_objects(timeline, &ids[11], 1);
+  waytator_video_timeline_scroll_lanes(timeline, 0);
+  waytator_video_timeline_show_selected_objects(timeline);
+  demo_expect(demo, demo_in_view(demo, ids[11]), "and it is scrolled back to when it is pressed on the video again");
+
+  //drawn, or a copy: selected right after it was added
+  waytator_video_timeline_scroll_lanes(timeline, 0);
+  id = demo_add_object(edit, WAYTATOR_TOOL_ARROW, 30, 33, 0xe00000ff, NULL);
+  demo_expect(demo, timeline->scrolled == 0, "something new alone doesn't move the lanes");
+  waytator_video_timeline_set_selected_objects(timeline, &id, 1);
+  demo_expect(demo, waytator_video_lanes_find(timeline->lanes, id)->lane == 12 && demo_in_view(demo, id), "but what was just drawn is in view");
+  {
+    guint copy;
+
+    waytator_video_timeline_scroll_lanes(timeline, 0);
+    waytator_video_edit_duplicate_objects(edit, &id, 1, &copy);
+    waytator_video_timeline_set_selected_objects(timeline, &copy, 1);
+    demo_expect(demo, demo_in_view(demo, copy) && timeline->scrolled > 0, "and so is a copy");
+    waytator_video_edit_undo(edit);
+  }
+
+  //undo and edits leave them where they are, as long as there is something there
+  waytator_video_timeline_scroll_lanes(timeline, 50);
+  waytator_video_edit_undo(edit);
+  waytator_video_edit_split(edit, S(5));
+  waytator_video_edit_remove(edit, 0, S(2));
+  waytator_video_edit_undo(edit);
+  waytator_video_edit_undo(edit);
+  demo_expect(demo, timeline->scrolled == 50 && timeline->lanes->n_lanes == 12, "edits and undoing them leave the lanes where they are");
+  waytator_video_timeline_scroll_lanes(timeline, 1000);
+  waytator_video_edit_remove_objects(edit, &ids[6], 6);
+  demo_expect(demo, timeline->scrolled == 3 * 22 && demo_in_view(demo, ids[5]), "when some go away there is nothing empty after the last");
+  waytator_video_edit_undo(edit);
+  demo_expect(demo, timeline->scrolled == 3 * 22, "and it stays there when they come back");
+
+  //during a drag they hold still, however much goes on
+  waytator_video_timeline_set_selected_objects(timeline, NULL, 0);
+  waytator_video_timeline_scroll_lanes(timeline, 5 * 22 + 8);
+  y = demo_chip(demo, ids[5]).origin.y + 15;
+  waytator_video_timeline_pointer_motion(NULL, demo_x(demo, 30), y, timeline);
+  demo_drag(demo, demo_x(demo, 30), y, demo_x(demo, 75), 0, FALSE);
+  demo_expect(demo, timeline->drag.mode == WAYTATOR_TIMELINE_DRAG_OBJECT_MOVE && demo_has_selected(demo, 1, ids[5])
+                    && timeline->scrolled == 5 * 22 + 8,
+              "a chip that is cut off by the end of the rail can be dragged without the lanes moving");
+  waytator_video_timeline_scroll_by(timeline, 0, 1, TRUE, 0);
+  demo_expect(demo, timeline->scrolled == 5 * 22 + 8, "not for the wheel either");
+  waytator_video_timeline_release(timeline, demo_x(demo, 75), y);
+  demo_expect(demo, waytator_video_lanes_find(timeline->lanes, ids[5])->lane == 0 && demo_in_view(demo, ids[5]),
+              "let go of, it is in view on the lane it went to");
+  demo_drag_chip(demo, ids[5], 0.5, -45, 0, TRUE);
+  demo_expect(demo, waytator_video_lanes_find(timeline->lanes, ids[5])->lane > 3 && demo_in_view(demo, ids[5]),
+              "also when it was selected before");
+  waytator_video_edit_undo(edit);
+  waytator_video_edit_undo(edit);
+  waytator_video_timeline_scroll_lanes(timeline, 1000);
+  demo_drag(demo, demo_x(demo, 60), timeline->ruler.origin.y + 5, demo_x(demo, 62), 0, FALSE);
+  waytator_video_timeline_set_selected_objects(timeline, &ids[0], 1);
+  waytator_video_edit_remove_objects(edit, &ids[4], 8);
+  demo_expect(demo, timeline->scrolled == 9 * 22, "what is selected or gone meanwhile waits for the end of any other drag too");
+  waytator_video_timeline_release(timeline, demo_x(demo, 62), timeline->ruler.origin.y + 5);
+  demo_expect(demo, timeline->scrolled == 0 && demo_in_view(demo, ids[0]), "and then has its way");
+  waytator_video_edit_undo(edit);
+
+  //clicked where it is cut off
+  waytator_video_timeline_set_selected_objects(timeline, NULL, 0);
+  waytator_video_timeline_scroll_lanes(timeline, 12);
+  demo_drag(demo, demo_x(demo, 30), demo_lane_y(demo, 3) - 5, demo_x(demo, 30), 0, TRUE);
+  demo_expect(demo, demo_has_selected(demo, 1, ids[3]) && timeline->scrolled == 22, "a chip that is cut off comes in whole with a click");
+  waytator_video_timeline_scroll_lanes(timeline, 12);
+  timeline->clicked_object = 0;
+  demo_drag(demo, demo_x(demo, 30), demo_lane_y(demo, 3) - 5, demo_x(demo, 30), 0, TRUE);
+  demo_expect(demo, timeline->scrolled == 22, "also when it was selected already");
+  waytator_video_timeline_set_selected_objects(timeline, (guint[]) { ids[0], ids[3] }, 2);
+  waytator_video_timeline_scroll_lanes(timeline, 22);
+  timeline->clicked_object = 0;
+  demo_drag(demo, demo_x(demo, 30), demo_lane_y(demo, 3), demo_x(demo, 30), GDK_CONTROL_MASK, TRUE);
+  demo_expect(demo, demo_has_selected(demo, 1, ids[0]) && timeline->scrolled == 22, "taking one out of the selection doesn't move them to the rest");
+  waytator_video_timeline_scroll_lanes(timeline, 100);
+  waytator_video_timeline_select_all_objects(timeline);
+  demo_expect(demo, timeline->scrolled == 100, "nor does selecting everything, some of which is in view");
+
+  //another video, whose rail has more lanes too, and one selected by someone who hears of it before the timeline does
+  {
+    g_autoptr(WaytatorVideoEdit) other = demo_make_edit();
+
+    g_signal_connect(other, "changed", G_CALLBACK(demo_select_last), timeline);
+    for (guint i = 0; i < 12; i++)
+      ids[i] = demo_add_object(other, WAYTATOR_TOOL_ARROW, 20, 40, 0xe00000ff, NULL);
+    waytator_video_timeline_set_edit(timeline, other);
+    demo_expect(demo, timeline->scrolled == 0 && timeline->lanes->n_lanes == 12, "another video starts at the first lane");
+    id = demo_add_object(other, WAYTATOR_TOOL_ARROW, 20, 40, 0xe00000ff, NULL);
+    demo_expect(demo, demo_has_selected(demo, 1, id) && demo_in_view(demo, id), "what is selected as it is added is in view as well");
+  }
+
+  //selected before the rail has the height to scroll
+  {
+    g_autoptr(WaytatorVideoEdit) other = demo_make_edit();
+
+    waytator_video_timeline_set_edit(timeline, other);
+    demo_rail_height(demo);
+    for (guint i = 0; i < 12; i++)
+      ids[i] = demo_add_object(other, WAYTATOR_TOOL_ARROW, 20, 40, 0xe00000ff, NULL);
+    waytator_video_timeline_set_selected_objects(timeline, &ids[9], 1);
+    demo_expect(demo, demo_rail_height(demo) == 64 && demo_in_view(demo, ids[9]) && timeline->scrolled == 7 * 22,
+                "what is selected while the rail is still low is in view once it has its height");
+    waytator_video_timeline_set_edit(timeline, edit);
+  }
+  demo_undo_all(demo);
 }
 
 static void
@@ -1195,14 +1638,15 @@ demo_check_objects(Demo *demo)
     waytator_video_timeline_hit(timeline, demo_x(demo, 50), objects->origin.y - 1, FALSE, &hit);
     demo_expect(demo, hit.rail == WAYTATOR_TIMELINE_RAIL_OBJECTS, "with nothing left of it to press");
     demo_rail_height_at(demo, 110);
-    demo_expect(demo, objects->size.height == 40 && video->size.height == 28 && audio->size.height == 0,
-                "then the other two give way alike");
+    demo_expect(demo, objects->size.height == 42 && video->size.height == 26 && audio->size.height == 0,
+                "then the other two give way alike, down to two lanes");
     for (int height = 110; height <= 300; height++) {
       demo_rail_height_at(demo, height);
       fits &= objects->origin.y + objects->size.height + WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT == height
-           && video->size.height >= 28 && (audio->size.height == 0 || audio->size.height >= 12);
+           && video->size.height >= 26 && (audio->size.height == 0 || audio->size.height >= 12)
+           && (objects->size.height == 42 || objects->size.height == 64);
     }
-    demo_expect(demo, fits, "whatever the height, the rails fill it");
+    demo_expect(demo, fits, "whatever the height, the rails fill it and the lanes are whole");
 
     //with its height the same, the sound comes back once nobody annotates
     demo_add_object(edit, WAYTATOR_TOOL_ARROW, 10, 13, 0xe01b24ff, NULL);
@@ -1211,6 +1655,14 @@ demo_check_objects(Demo *demo)
     demo_rail_height_at(demo, 130);
     demo_expect(demo, audio->size.height > 12 && video->size.height > audio->size.height,
                 "the sound is there again after annotating, however short the timeline");
+    fits = TRUE;
+    for (int height = 110; height <= 300; height++) {
+      demo_rail_height_at(demo, height);
+      fits &= objects->origin.y + objects->size.height + WAYTATOR_TIMELINE_SCROLLBAR_HEIGHT == height
+           && video->size.height > audio->size.height && audio->size.height > 12
+           && ((int) objects->size.height + 2) % 22 == 0 && objects->size.height >= 20;
+    }
+    demo_expect(demo, fits, "and the lanes are whole then too, one at least");
     waytator_video_edit_undo(edit);
     waytator_video_timeline_set_annotating(timeline, TRUE);
   }
@@ -1711,6 +2163,17 @@ demo_set_zoom(Demo *demo)
 }
 
 static void
+demo_set_scroll(Demo *demo)
+{
+  const double farthest = waytator_video_timeline_farthest(demo->timeline);
+
+  if (g_strcmp0(option_scroll, "middle") == 0)
+    waytator_video_timeline_scroll_lanes(demo->timeline, farthest / 2);
+  else if (g_strcmp0(option_scroll, "end") == 0)
+    waytator_video_timeline_scroll_lanes(demo->timeline, farthest);
+}
+
+static void
 demo_set_scenario(Demo *demo)
 {
   WaytatorVideoTimeline *timeline = demo->timeline;
@@ -1749,6 +2212,11 @@ demo_set_scenario(Demo *demo)
     waytator_video_timeline_pointer_motion(NULL, demo_x(demo, 82), demo_lane_y(demo, 0), timeline);
   } else if (g_strcmp0(option_scenario, "chip-hover-end") == 0) {
     waytator_video_timeline_pointer_motion(NULL, demo_x(demo, 77) + 4, demo_lane_y(demo, 0), timeline);
+  } else if (g_strcmp0(option_scenario, "bar-hover") == 0) {
+    waytator_video_timeline_pointer_motion(NULL,
+                                           gtk_widget_get_width(GTK_WIDGET(timeline)) - WAYTATOR_TIMELINE_LANES_BAR_ZONE / 2.0,
+                                           demo_rail_y(demo, WAYTATOR_TIMELINE_RAIL_OBJECTS),
+                                           timeline);
   } else if (g_strcmp0(option_scenario, "grow") == 0) {
     //the end of the first block pulled out against the plain split after it, which holds it where it is
     demo_drag(demo, demo_x(demo, 20) - 3, demo_rail_y(demo, WAYTATOR_VIDEO_RAIL_VIDEO), demo_x(demo, 22.5) - 3, 0, FALSE);
@@ -1763,6 +2231,19 @@ demo_quit(Demo *demo)
   g_application_quit(g_application_get_default());
 }
 
+//as large as was asked for, also on a display that is smaller
+static void
+demo_allocate_whole(Demo *demo)
+{
+  GtkWidget *widget = GTK_WIDGET(demo->timeline);
+
+  gtk_widget_allocate(widget,
+                      option_width - 24 + gtk_widget_get_margin_start(widget) + gtk_widget_get_margin_end(widget),
+                      option_height - 24 + gtk_widget_get_margin_top(widget) + gtk_widget_get_margin_bottom(widget),
+                      -1,
+                      NULL);
+}
+
 //the timeline's own render node through gsk's cairo renderer, which draws everything gtk can, unlike a
 //backend that only knows some kinds of node
 static gboolean
@@ -1771,8 +2252,8 @@ demo_render(gpointer data)
   Demo *demo = data;
   GtkWidget *widget = GTK_WIDGET(demo->timeline);
   const int margin = 12;
-  const int width = gtk_widget_get_width(widget) + 2 * margin;
-  const int height = gtk_widget_get_height(widget) + 2 * margin;
+  const int width = option_width;
+  const int height = option_height;
   const GdkRGBA background = adw_style_manager_get_dark(adw_style_manager_get_default())
                            ? (GdkRGBA) { 0.133f, 0.133f, 0.149f, 1 }
                            : (GdkRGBA) { 0.98f, 0.98f, 0.984f, 1 };
@@ -1782,6 +2263,7 @@ demo_render(gpointer data)
   g_autoptr(GskRenderer) renderer = gsk_cairo_renderer_new();
   g_autoptr(GdkTexture) texture = NULL;
 
+  demo_allocate_whole(demo);
   gtk_snapshot_append_color(snapshot, &background, &GRAPHENE_RECT_INIT(0, 0, width, height));
   if (option_pill)
     waytator_video_timeline_append_rounded(snapshot,
@@ -1813,14 +2295,20 @@ demo_start(gpointer data)
       return G_SOURCE_CONTINUE;
     demo_check(demo);
     demo_check_objects(demo);
-    demo_check_shared_lane(demo);
+    demo_check_lanes(demo);
+    demo_check_bar(demo);
+    demo_check_wheel_and_finger(demo);
+    demo_check_in_view(demo);
     g_print("%s\n", demo->failures == 0 ? "all good" : "some checks failed");
     demo_quit(demo);
     return G_SOURCE_REMOVE;
   }
 
+  if (option_render != NULL)
+    demo_allocate_whole(demo);
   demo_set_zoom(demo);
   demo_set_scenario(demo);
+  demo_set_scroll(demo);
   if (option_render != NULL)
     g_timeout_add(800, demo_render, demo);
   return G_SOURCE_REMOVE;

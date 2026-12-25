@@ -1,12 +1,5 @@
 #include "waytator-video-lanes.h"
 
-#include <math.h>
-
-//between two lanes, less than between two rails so they read as one
-#define WAYTATOR_VIDEO_LANE_GAP 2
-//with the badge and the words of a chip at the size they are meant to be
-#define WAYTATOR_VIDEO_LANE_FULL_HEIGHT 16
-
 //whether a stroke goes on the chip of the one below it in the list. only a line drawn by hand comes in many pieces, and
 //a pen's and a highlighter's have an icon each
 static gboolean
@@ -97,27 +90,13 @@ waytator_video_lanes_compare(gconstpointer a,
   return first->ids[0] < second->ids[0] ? -1 : first->ids[0] > second->ids[0];
 }
 
-//a longer chip goes under a shorter one, which it would cover whole
-static gint
-waytator_video_lanes_compare_lengths(gconstpointer a,
-                                     gconstpointer b)
-{
-  const WaytatorVideoChip *first = a;
-  const WaytatorVideoChip *second = b;
-  const gint64 first_length = first->end - first->start;
-  const gint64 second_length = second->end - second->start;
-
-  if (first_length != second_length)
-    return first_length > second_length ? -1 : 1;
-  return waytator_video_lanes_compare(a, b);
-}
-
-//the first lane with nothing on it for as long as the chip lasts, or the last one there can be
+//the first lane with nothing on it for as long as the chip lasts, one more than there are when none is free
 static guint
 waytator_video_lanes_find_lane(const GArray            *chips,
+                               guint                    n_lanes,
                                const WaytatorVideoChip *chip)
 {
-  gboolean taken[WAYTATOR_VIDEO_MAX_LANES] = { FALSE };
+  g_autofree gboolean *taken = g_new0(gboolean, n_lanes);
   guint lane = 0;
 
   for (guint i = 0; i < chips->len; i++) {
@@ -126,7 +105,7 @@ waytator_video_lanes_find_lane(const GArray            *chips,
     if (other->start < chip->end && chip->start < other->end)
       taken[other->lane] = TRUE;
   }
-  while (lane < WAYTATOR_VIDEO_MAX_LANES - 1 && taken[lane])
+  while (lane < n_lanes && taken[lane])
     lane++;
   return lane;
 }
@@ -168,12 +147,12 @@ waytator_video_lanes_new(const GArray             *objects,
   for (guint i = 0; i < added->len; i++) {
     WaytatorVideoChip *chip = &g_array_index(added, WaytatorVideoChip, i);
 
-    chip->lane = waytator_video_lanes_find_lane(chips, chip);
+    chip->lane = waytator_video_lanes_find_lane(chips, lanes->n_lanes, chip);
     lanes->n_lanes = MAX(lanes->n_lanes, chip->lane + 1);
     g_array_append_vals(chips, chip, 1);
   }
 
-  g_array_sort(chips, waytator_video_lanes_compare_lengths);
+  g_array_sort(chips, waytator_video_lanes_compare);
   lanes->n_chips = chips->len;
   lanes->chips = (WaytatorVideoChip *) g_array_free(g_steal_pointer(&chips), FALSE);
   return lanes;
@@ -207,100 +186,66 @@ waytator_video_lanes_find(const WaytatorVideoLanes *lanes,
   return NULL;
 }
 
+double
+waytator_video_lanes_get_farthest(guint  n_lanes,
+                                  double rail_height)
+{
+  return MAX(n_lanes * WAYTATOR_VIDEO_LANE_STEP - WAYTATOR_VIDEO_LANE_GAP - rail_height, 0);
+}
+
+double
+waytator_video_lanes_scroll_to(const WaytatorVideoLanes *lanes,
+                               const guint              *ids,
+                               guint                     n_ids,
+                               double                    rail_height,
+                               double                    scrolled)
+{
+  guint first = G_MAXUINT;
+  guint last = 0;
+  gboolean in_view = FALSE;
+  double top;
+  double bottom;
+
+  for (guint i = 0; i < n_ids; i++) {
+    const WaytatorVideoChip *chip = waytator_video_lanes_find(lanes, ids[i]);
+
+    if (chip == NULL)
+      continue;
+    first = MIN(first, chip->lane);
+    last = MAX(last, chip->lane);
+    top = chip->lane * WAYTATOR_VIDEO_LANE_STEP;
+    if (top >= scrolled && top + WAYTATOR_VIDEO_LANE_HEIGHT <= scrolled + rail_height)
+      in_view = TRUE;
+  }
+  if (first == G_MAXUINT)
+    return scrolled;
+
+  top = first * WAYTATOR_VIDEO_LANE_STEP;
+  bottom = last * WAYTATOR_VIDEO_LANE_STEP + WAYTATOR_VIDEO_LANE_HEIGHT;
+  if (bottom - top > rail_height) {
+    if (in_view)
+      return scrolled;
+    bottom = top + WAYTATOR_VIDEO_LANE_HEIGHT;
+  }
+
+  //the top one last, on a rail that is lower than a lane
+  scrolled = MIN(MAX(scrolled, bottom - rail_height), top);
+  return CLAMP(scrolled, 0, waytator_video_lanes_get_farthest(lanes->n_lanes, rail_height));
+}
+
 void
-waytator_video_lanes_get_row(guint   n_lanes,
-                             guint   lane,
-                             double  rail_height,
-                             double *y,
-                             double *height)
+waytator_video_lanes_get_thumb(guint   n_lanes,
+                               double  rail_height,
+                               double  scrolled,
+                               double  track_height,
+                               double  least,
+                               double *y,
+                               double *height)
 {
-  const int fitting = (int) ((rail_height + WAYTATOR_VIDEO_LANE_GAP)
-                             / (WAYTATOR_VIDEO_LANE_FULL_HEIGHT + WAYTATOR_VIDEO_LANE_GAP));
-  const guint n_rows = MAX(n_lanes, (guint) CLAMP(fitting, 2, 3));
-  const double each = (rail_height + WAYTATOR_VIDEO_LANE_GAP) / n_rows;
-  //whole pixels, so every chip has sharp edges, with what doesn't divide spread over the lanes
-  const double top = round(lane * each);
-  const double bottom = round((lane + 1) * each) - WAYTATOR_VIDEO_LANE_GAP;
+  const double farthest = waytator_video_lanes_get_farthest(n_lanes, rail_height);
 
-  *y = top;
-  *height = MAX(bottom - top, 1.0);
-}
-
-//puts a chip under the pieces there are, on what they leave free
-static void
-waytator_video_lanes_slide_under(GArray                       *pieces,
-                                 const WaytatorVideoLanePiece *chip,
-                                 guint                         index)
-{
-  double left = chip->left;
-
-  for (guint i = 0; i <= pieces->len && left < chip->right; i++) {
-    const WaytatorVideoLanePiece *next = i < pieces->len ? &g_array_index(pieces, WaytatorVideoLanePiece, i) : NULL;
-    const double right = next != NULL ? MIN(next->left, chip->right) : chip->right;
-    const double after = next != NULL ? next->right : chip->right;
-
-    if (right > left) {
-      const WaytatorVideoLanePiece piece = { index, left, right, FALSE };
-
-      g_array_insert_val(pieces, i, piece);
-      i++;
-    }
-    left = MAX(left, after);
-  }
-}
-
-//lends a chip the end of the longest stretch it lies under, unless it shows enough of itself. the end, as a chip has its
-//icon at its start
-static void
-waytator_video_lanes_lend(GArray                       *pieces,
-                          const WaytatorVideoLanePiece *chip,
-                          guint                         index,
-                          double                        least)
-{
-  double own = 0;
-  double longest = 0;
-  guint lender = 0;
-  WaytatorVideoLanePiece lent = { .chip = index, .lent = TRUE };
-  WaytatorVideoLanePiece rest;
-
-  for (guint i = 0; i < pieces->len; i++) {
-    const WaytatorVideoLanePiece *piece = &g_array_index(pieces, WaytatorVideoLanePiece, i);
-    const double length = MIN(piece->right, chip->right) - MAX(piece->left, chip->left);
-
-    if (piece->chip == index) {
-      own = MAX(own, length);
-    } else if (length > longest) {
-      longest = length;
-      lender = i;
-    }
-  }
-  if (own >= MIN(least, chip->right - chip->left) || own >= longest / 2)
-    return;
-
-  rest = g_array_index(pieces, WaytatorVideoLanePiece, lender);
-  lent.right = MIN(rest.right, chip->right);
-  lent.left = lent.right - MIN(least, longest / 2);
-  g_array_index(pieces, WaytatorVideoLanePiece, lender).right = lent.left;
-  g_array_insert_val(pieces, lender + 1, lent);
-  if (rest.right > lent.right) {
-    rest.left = lent.right;
-    g_array_insert_val(pieces, lender + 2, rest);
-  }
-}
-
-GArray *
-waytator_video_lanes_get_pieces(const WaytatorVideoLanePiece *chips,
-                                guint                         n_chips,
-                                double                        least)
-{
-  GArray *pieces = g_array_new(FALSE, FALSE, sizeof(WaytatorVideoLanePiece));
-
-  for (guint i = n_chips; i-- > 0;)
-    waytator_video_lanes_slide_under(pieces, &chips[i], i);
-  //the shortest first, it has the least to choose from
-  for (guint i = n_chips; i-- > 0;)
-    waytator_video_lanes_lend(pieces, &chips[i], i, least);
-  return pieces;
+  *height = CLAMP(track_height * rail_height / (rail_height + farthest), MIN(least, track_height), track_height);
+  *y = farthest > 0 ? (track_height - *height) * scrolled / farthest : 0;
 }
 
 gint64
