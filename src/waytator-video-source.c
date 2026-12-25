@@ -414,6 +414,16 @@ waytator_video_source_find_audio(WaytatorVideoSource *source,
     source->audio_offset = av_rescale_q(stream->start_time, stream->time_base, AV_TIME_BASE_Q) - source->start_time;
 }
 
+//once the frames are known, since only what was pressed while they show counts
+static void
+waytator_video_source_find_keys(WaytatorVideoSource *source,
+                                AVFormatContext     *format)
+{
+  const AVDictionaryEntry *tag = av_dict_get(format->metadata, WAYTATOR_RECORDED_KEYS_TAG, NULL, 0);
+
+  source->recorded_keys = waytator_recorded_keys_parse(tag != NULL ? tag->value : NULL, source->frames->duration);
+}
+
 WaytatorVideoSource *
 waytator_video_source_open(const char   *path,
                            GCancellable *cancellable,
@@ -449,8 +459,6 @@ waytator_video_source_open(const char   *path,
 
   source = g_atomic_rc_box_new0(WaytatorVideoSource);
   source->path = g_strdup(path);
-  //the file's own aren't read yet
-  source->recorded_keys = waytator_recorded_keys_new();
   source->stream_index = waytator_video_find_stream(format);
   if (source->stream_index < 0) {
     g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "%s is not a video", name);
@@ -488,6 +496,7 @@ waytator_video_source_open(const char   *path,
     return NULL;
   }
   waytator_video_source_find_audio(source, format);
+  waytator_video_source_find_keys(source, format);
 
   avformat_close_input(&format);
   return g_steal_pointer(&source);

@@ -6,6 +6,7 @@
 #include <libavutil/hwcontext.h>
 #include <libavutil/opt.h>
 
+#include "waytator-recorded-keys.h"
 #include "waytator-video-source.h"
 #include "waytator-video-thumbnails.h"
 
@@ -505,6 +506,73 @@ test_rotation(void)
   g_assert_no_error(error);
   test_check_frame(decoder, 13);
   test_check_frame(decoder, 2);
+}
+
+//the video copied into an mp4 with a tag, and what is read from it
+static WaytatorVideoSource *
+test_open_with_tag(const char *path,
+                   const char *name,
+                   const char *text)
+{
+  g_autoptr(GError) error = NULL;
+  AVFormatContext *input = NULL;
+  AVFormatContext *output = NULL;
+  AVDictionary *options = NULL;
+  AVPacket *packet = av_packet_alloc();
+  AVStream *stream;
+  WaytatorVideoSource *source;
+
+  g_assert_cmpint(avformat_open_input(&input, test_video_get(TEST_CONSTANT)->path, NULL, NULL), >=, 0);
+  g_assert_cmpint(avformat_find_stream_info(input, NULL), >=, 0);
+  g_assert_cmpint(avformat_alloc_output_context2(&output, NULL, "mp4", path), >=, 0);
+  stream = avformat_new_stream(output, NULL);
+  g_assert_cmpint(avcodec_parameters_copy(stream->codecpar, input->streams[0]->codecpar), >=, 0);
+  stream->codecpar->codec_tag = 0;
+  stream->time_base = input->streams[0]->time_base;
+  av_dict_set(&output->metadata, name, text, 0);
+  av_dict_set(&options, "movflags", "+use_metadata_tags", 0);
+  g_assert_cmpint(avio_open(&output->pb, path, AVIO_FLAG_WRITE), >=, 0);
+  g_assert_cmpint(avformat_write_header(output, &options), >=, 0);
+  while (av_read_frame(input, packet) >= 0) {
+    av_packet_rescale_ts(packet, input->streams[0]->time_base, stream->time_base);
+    packet->pos = -1;
+    g_assert_cmpint(av_interleaved_write_frame(output, packet), >=, 0);
+  }
+  g_assert_cmpint(av_write_trailer(output), >=, 0);
+  avio_closep(&output->pb);
+  avformat_free_context(output);
+  avformat_close_input(&input);
+  av_dict_free(&options);
+  av_packet_free(&packet);
+
+  source = waytator_video_source_open(path, NULL, &error);
+  g_unlink(path);
+  g_assert_no_error(error);
+  return source;
+}
+
+//the shortcuts a recording has in it, those that are inside the video. it is ten seconds long
+static void
+test_recorded_keys(void)
+{
+  g_autofree char *path = g_build_filename(test_dir, "tagged.mp4", NULL);
+  g_autoptr(WaytatorVideoSource) tagged = test_open_with_tag(path, WAYTATOR_RECORDED_KEYS_TAG,
+                                                             "1\n9999000 Escape\n10000001 Super+A\n"
+                                                             "500000 super+t: Öffne das Terminal\nnonsense");
+  g_autoptr(WaytatorVideoSource) other = test_open_with_tag(path, "comment", "1\n0 Escape");
+  g_autoptr(WaytatorVideoSource) plain = test_open(TEST_VARIABLE);
+  const GArray *keys = waytator_video_source_get_recorded_keys(tagged);
+
+  g_assert_cmpuint(keys->len, ==, 2);
+  g_assert_cmpint(waytator_recorded_keys_get(keys, 0)->time, ==, 500000);
+  g_assert_cmpstr(waytator_recorded_keys_get(keys, 0)->text, ==, "Super+T: Öffne das Terminal");
+  g_assert_cmpint(waytator_recorded_keys_get(keys, 1)->time, ==, 9999000);
+  g_assert_cmpstr(waytator_recorded_keys_get(keys, 1)->text, ==, "Escape");
+
+  g_assert_nonnull(waytator_video_source_get_recorded_keys(other));
+  g_assert_cmpuint(waytator_video_source_get_recorded_keys(other)->len, ==, 0);
+  g_assert_nonnull(waytator_video_source_get_recorded_keys(plain));
+  g_assert_cmpuint(waytator_video_source_get_recorded_keys(plain)->len, ==, 0);
 }
 
 static void
@@ -1031,6 +1099,7 @@ main(int   argc,
   g_test_add_func("/video-source/index", test_index);
   g_test_add_func("/video-source/variable-rate", test_variable_rate);
   g_test_add_func("/video-source/rotation", test_rotation);
+  g_test_add_func("/video-source/recorded-keys", test_recorded_keys);
   g_test_add_func("/video-source/not-video", test_not_video);
   g_test_add_func("/video-source/open-async", test_open_async);
   g_test_add_func("/video-source/random-access", test_random_access);

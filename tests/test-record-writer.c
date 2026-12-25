@@ -22,6 +22,7 @@
 
 #include "fake-nvidia/fake-nvidia-test.h"
 #include "waytator-record-writer.h"
+#include "waytator-recorded-keys.h"
 #include "waytator-video-encoder.h"
 
 #define WIDTH 640
@@ -1593,6 +1594,118 @@ test_sound_gaps(void)
   remove_tree(folder);
 }
 
+//the tag with the shortcuts in a file, NULL when it has none
+static char *
+read_keys(const char *path)
+{
+  AVFormatContext *format = NULL;
+  const AVDictionaryEntry *tag;
+  char *text;
+
+  g_assert_cmpint(avformat_open_input(&format, path, NULL, NULL), >=, 0);
+  tag = av_dict_get(format->metadata, WAYTATOR_RECORDED_KEYS_TAG, NULL, AV_DICT_MATCH_CASE);
+  text = tag != NULL ? g_strdup(tag->value) : NULL;
+  avformat_close_input(&format);
+  return text;
+}
+
+//two seconds of a picture that changes once, with sound, and with what was pressed in them. the software encoder makes the
+//same file every time
+static void
+record_keys(Run          *run,
+            const char   *folder,
+            const char   *name,
+            gboolean      set,
+            const GArray *keys)
+{
+  run_open(run, folder, name, WAYTATOR_VIDEO_ENCODER_SOFTWARE, TRUE);
+  waytator_record_writer_add_picture(run->writer, make_moving_pattern(AV_PIX_FMT_BGR0, 0), BASE);
+  feed_sound(run->writer, 0, 2000000);
+  waytator_record_writer_add_picture(run->writer, make_moving_pattern(AV_PIX_FMT_BGR0, 1), BASE + 700000);
+  if (set)
+    waytator_record_writer_set_keys(run->writer, keys);
+  run_finish(run, 2000000);
+  g_assert_no_error(run->error);
+  g_assert_true(run->ok);
+}
+
+//what was pressed is in the file, in times from its first picture, without what came before it or once it had stopped. it
+//still plays, and has its index in front
+static void
+test_keys_in_the_file(void)
+{
+  g_autofree char *folder = g_dir_make_tmp("waytator-record-test-XXXXXX", NULL);
+  GArray *keys = waytator_recorded_keys_new();
+  g_autofree char *text = NULL;
+  g_autofree char *file = NULL;
+  gsize length;
+  Run run;
+  Recording recording;
+
+  waytator_recorded_keys_add(keys, BASE - 1, "Super+A: Too early");
+  waytator_recorded_keys_add(keys, BASE, "Super+T: Open terminal");
+  waytator_recorded_keys_add(keys, BASE + 1999999, "Ctrl+:: L'été");
+  waytator_recorded_keys_add(keys, BASE + 1234567, "Ctrl+K Ctrl+S");
+  waytator_recorded_keys_add(keys, BASE + 2000000, "Super+B: Too late");
+  record_keys(&run, folder, "keys", TRUE, keys);
+  //it has a copy
+  g_array_unref(keys);
+
+  text = read_keys(run.path);
+  g_assert_cmpstr(text, ==, "1\n0 Super+T: Open terminal\n1234567 Ctrl+K Ctrl+S\n1999999 Ctrl+:: L'été");
+  recording_read(&recording, run.path);
+  check_pattern(&recording, 0.2);
+  check_pattern(&recording, 0.9);
+  g_assert_cmpfloat_with_epsilon(recording.duration, 2.0, 0.1);
+  recording_clear(&recording);
+  g_assert_true(g_file_get_contents(run.path, &file, &length, NULL));
+  g_assert_true((char *) memmem(file, length, "moov", 4) < (char *) memmem(file, length, "mdat", 4));
+  //how the tags of such a file are written
+  g_assert_nonnull(memmem(file, length, "mdta", 4));
+
+  run_clear(&run);
+  remove_tree(folder);
+}
+
+//without any in it the file is the same to the byte, whether there was a list or not, with its tags written the usual way
+static void
+test_no_keys_no_trace(void)
+{
+  g_autofree char *folder = g_dir_make_tmp("waytator-record-test-XXXXXX", NULL);
+  g_autoptr(GArray) outside = waytator_recorded_keys_new();
+  g_autoptr(GArray) none = waytator_recorded_keys_new();
+  const struct {
+    gboolean set;
+    const GArray *keys;
+  } cases[] = { { FALSE, NULL }, { TRUE, NULL }, { TRUE, none }, { TRUE, outside } };
+  g_autofree char *first = NULL;
+  gsize first_length = 0;
+
+  waytator_recorded_keys_add(outside, BASE - 500000, "Super+T: Open terminal");
+  waytator_recorded_keys_add(outside, BASE + 2500000, "Super+T: Open terminal");
+
+  for (guint i = 0; i < G_N_ELEMENTS(cases); i++) {
+    g_autofree char *name = g_strdup_printf("plain-%u", i);
+    g_autofree char *file = NULL;
+    gsize length;
+    Run run;
+
+    record_keys(&run, folder, name, cases[i].set, cases[i].keys);
+    g_assert_null(read_keys(run.path));
+    g_assert_true(g_file_get_contents(run.path, &file, &length, NULL));
+    g_assert_null(memmem(file, length, "mdta", 4));
+    if (i == 0) {
+      first = g_steal_pointer(&file);
+      first_length = length;
+    } else {
+      g_assert_cmpmem(file, length, first, first_length);
+    }
+    run_clear(&run);
+  }
+
+  remove_tree(folder);
+}
+
 static int
 open_files(void)
 {
@@ -2033,6 +2146,8 @@ main(int    argc,
   g_test_add_func("/record-writer/drm-cpu", test_drm_cpu);
   g_test_add_func("/record-writer/silent-sound", test_silent_sound);
   g_test_add_func("/record-writer/sound-gaps", test_sound_gaps);
+  g_test_add_func("/record-writer/keys-in-the-file", test_keys_in_the_file);
+  g_test_add_func("/record-writer/no-keys-no-trace", test_no_keys_no_trace);
   g_test_add_func("/record-writer/crop-cpu", test_crop_cpu);
   g_test_add_func("/record-writer/resize-cpu", test_resize_cpu);
   g_test_add_func("/record-writer/crash-lively", test_crash_lively);
