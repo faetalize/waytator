@@ -144,6 +144,53 @@ test_same_edit_by_another_route(Fixture       *fixture,
   g_assert_true(matches_now(fixture, copy));
 }
 
+static guint
+annotate(Fixture *fixture,
+         double   red)
+{
+  WaytatorStroke *stroke = g_new0(WaytatorStroke, 1);
+  g_autoptr(WaytatorVideoObject) object = NULL;
+
+  stroke->tool = WAYTATOR_TOOL_ARROW;
+  stroke->width = 6.0;
+  stroke->r = red;
+  stroke->a = 1.0;
+  stroke->points = g_array_new(FALSE, FALSE, sizeof(WaytatorPoint));
+  object = waytator_video_object_new(stroke);
+  return waytator_video_edit_add_object(fixture->edit, object, MS(200), MS(500));
+}
+
+//an annotation is in the file, so one that was drawn, moved or colored since needs another, and drawing the very same
+//again doesn't
+static void
+test_annotations(Fixture       *fixture,
+                 gconstpointer  data)
+{
+  g_autoptr(WaytatorVideoCopy) plain = copy_now(fixture);
+  g_autoptr(WaytatorVideoCopy) copy = NULL;
+  guint id;
+
+  (void) data;
+
+  id = annotate(fixture, 1.0);
+  g_assert_false(matches_now(fixture, plain));
+  copy = copy_now(fixture);
+  g_assert_true(matches_now(fixture, copy));
+
+  g_assert_true(waytator_video_edit_set_object_times(fixture->edit, id, MS(300), MS(600)));
+  g_assert_false(matches_now(fixture, copy));
+  g_assert_true(waytator_video_edit_set_object_times(fixture->edit, id, MS(200), MS(500)));
+  g_assert_true(matches_now(fixture, copy));
+
+  g_assert_true(waytator_video_edit_remove_objects(fixture->edit, &id, 1));
+  g_assert_false(matches_now(fixture, copy));
+  g_assert_true(matches_now(fixture, plain));
+  annotate(fixture, 1.0);
+  g_assert_true(matches_now(fixture, copy));
+  annotate(fixture, 0.5);
+  g_assert_false(matches_now(fixture, copy));
+}
+
 static void
 test_profile(Fixture       *fixture,
              gconstpointer  data)
@@ -286,6 +333,7 @@ main(int    argc,
   ADD("/video-copy/edited", test_edited);
   ADD("/video-copy/undo-past-copy", test_undo_past_copy);
   ADD("/video-copy/same-edit-by-another-route", test_same_edit_by_another_route);
+  ADD("/video-copy/annotations", test_annotations);
   ADD("/video-copy/profile", test_profile);
   ADD("/video-copy/file-gone", test_file_gone);
   ADD("/video-copy/keep-failed", test_keep_failed);

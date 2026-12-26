@@ -4,12 +4,14 @@
 #include "waytator-color.h"
 #include "waytator-countdown.h"
 #include "waytator-document.h"
+#include "waytator-last-tool.h"
 #include "waytator-palm-rejection.h"
 #include "waytator-paste-key.h"
 #include "waytator-pen-eraser.h"
 #include "waytator-select.h"
 #include "waytator-settings.h"
 #include "waytator-types.h"
+#include "waytator-video-annotate.h"
 #include "waytator-video-copy.h"
 #include "waytator-window.h"
 
@@ -118,6 +120,8 @@ struct _WaytatorWindow {
   GtkLabel *zoom_osd;
   GMenu *app_menu;
   char *app_menu_key;
+  //how many times the row with the zoom controls went into that menu
+  guint zoom_menu_rows;
   GtkWidget *start_window_controls_pill;
   GtkWindowControls *start_window_controls;
   GListModel *start_window_controls_children;
@@ -150,6 +154,8 @@ struct _WaytatorWindow {
   GtkToggleButton *text_tool_button;
   GtkToggleButton *blur_tool_button;
   GtkToggleButton *color_tool_button;
+  //for videos only, NULL until one is annotated
+  GtkToggleButton *keys_tool_button;
   GtkButton *rotate_counter_clockwise_button;
   GtkButton *flip_horizontal_button;
   GtkButton *flip_vertical_button;
@@ -419,6 +425,16 @@ struct _WaytatorWindow {
 
   //takes the canvas' place while a video is open, see waytator-window-video.c
   GtkWidget *video_editor;
+  //the video on its way is to be copied as soon as it is open
+  gboolean copy_once_open;
+  //the tools and their options are with the video editor, see waytator-window-video-tools.c. which tool is active and how
+  //each draws is a video's then, and other_tools has an image's. it is the other way round once they are back
+  gboolean tools_lent;
+  WaytatorLastTool other_tools;
+  //set while one takes the other's place, which picks a tool without anyone having picked one
+  gboolean swapping_tools;
+  //what the options were last seen to show
+  WaytatorVideoAnnotateStyle shown_options;
 };
 
 GPtrArray *waytator_window_strokes(WaytatorWindow *self);
@@ -451,6 +467,38 @@ void waytator_window_update_video_save_controls(WaytatorWindow *self);
 void waytator_window_video_save(WaytatorWindow          *self,
                                 WaytatorVideoSaveRequest request);
 AdwPreferencesPage *waytator_window_new_videos_page(WaytatorWindow *self);
+//the shortcuts that go on recordings and whether they do, for the page about recordings
+AdwPreferencesGroup *waytator_window_new_recorded_shortcuts_group(WaytatorWindow *self);
+
+//the tools on a video, see waytator-window-video-tools.c
+void waytator_window_setup_video_tools(WaytatorWindow *self);
+//into the image editor again, set the way they were for the image. does nothing when they never left
+void waytator_window_take_back_tools(WaytatorWindow *self);
+//begins annotating with a tool, unless videos don't have it or can't be annotated right now
+void waytator_window_pick_video_tool(WaytatorWindow *self,
+                                     WaytatorTool    tool);
+//active_tool is another one now, or how it draws
+void waytator_window_video_tool_picked(WaytatorWindow *self);
+//the preferences for the pointer and the pen
+void waytator_window_update_video_input(WaytatorWindow *self);
+//whose options are shown, and what they say: the selected object's on a video, or else the active tool's. everything
+//that shows or changes them asks here
+void waytator_window_get_options(WaytatorWindow             *self,
+                                 WaytatorVideoAnnotateStyle *options);
+//changes the fields picked of whatever they belong to. more_to_come for a slider, see waytator_video_editor_restyle
+void waytator_window_change_options(WaytatorWindow                   *self,
+                                    const WaytatorVideoAnnotateStyle *options,
+                                    WaytatorVideoAnnotateField        fields,
+                                    gboolean                          more_to_come);
+//brings the controls up to date with them
+void waytator_window_show_options(WaytatorWindow *self);
+//gives the keyboard back to the image or the video
+void waytator_window_focus_picture(WaytatorWindow *self);
+//what tools draw with before anything else is picked, WAYTATOR_N_TOOLS of each
+void waytator_window_default_tool_colors(WaytatorWindow *self,
+                                         gboolean        on_video,
+                                         GdkRGBA        *colors,
+                                         GdkRGBA        *fill_colors);
 void waytator_window_update_ocr_overlay(WaytatorWindow *self);
 void waytator_window_maybe_start_ocr(WaytatorWindow *self);
 void waytator_window_update_ocr_panel(WaytatorWindow *self);
@@ -486,6 +534,11 @@ gboolean waytator_window_capture_tablet_button(WaytatorWindow *self,
 int waytator_window_shortcut_conflict(WaytatorWindow  *self,
                                       WaytatorShortcut shortcut,
                                       gboolean         with_overrides);
+//NULL for one the window has no button for
+GtkToggleButton *waytator_window_tool_button(WaytatorWindow *self,
+                                             WaytatorTool    tool);
+void waytator_window_connect_tool_toggle(WaytatorWindow  *self,
+                                         GtkToggleButton *button);
 void waytator_window_select_tool(WaytatorWindow *self,
                                  WaytatorTool    tool);
 void waytator_window_step_tool_size(WaytatorWindow *self,
@@ -506,6 +559,10 @@ void waytator_window_palette_sync(WaytatorWindow *self);
 gboolean waytator_window_palette_fit(WaytatorWindow *self);
 //the tools the pinned colors are for
 gboolean waytator_tool_has_stroke_color(WaytatorTool tool);
+//the drawing tools, which all draw with the same one. a text on a video isn't among them, there it is a caption that is
+//read on its plate
+gboolean waytator_tool_shares_color(WaytatorTool tool,
+                                    gboolean     on_video);
 //one color for the tools sharing it, and one fill, after a remembered tool brought back one each
 void waytator_window_share_tool_colors(WaytatorWindow *self);
 //the tool in use draws with this color from now on

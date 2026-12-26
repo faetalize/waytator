@@ -748,8 +748,12 @@ popover .zoom-row button.selected-tool:hover {
   font-feature-settings: "tnum";
 }
 
-/* the video editor's timeline draws itself. this only hands it the accent colour, so it follows the theme
-   and anything that overrides it */
+/* the video editor's timeline draws itself. this only hands it its colours: white for what is written on the dark
+   panel, whatever the theme writes in, and the accent, which follows the theme and anything that overrides it */
+videotimeline {
+  color: white;
+}
+
 videotimeline > accent {
   color: @accent_bg_color;
 }
@@ -781,6 +785,31 @@ videotimeline > accent {
 .video-editor button.flat:disabled,
 .video-editor menubutton:disabled > button {
   color: alpha(white, 0.35);
+}
+
+/* a popover of a button in the strip has the theme's own colours, the shapes in theirs too */
+.video-editor popover button.flat {
+  color: inherit;
+}
+
+/* the tools to annotate with, inside the strip, which has a tool group's padding already */
+.video-editor .tool-group .tool-group {
+  padding: 0;
+}
+
+/* like a tool in the image tools' dock, there is room around the icon for the key in the corner, and with it these are
+   as tall as every other button in the strip. the editor sets how wide they are, and closes them up in a narrow window
+   like that dock */
+.video-editor .video-tools button.flat,
+.video-editor .video-tools menubutton > button {
+  min-width: 20px;
+  min-height: 22px;
+  padding: 5px 4px;
+}
+
+/* the same as over an image */
+.video-editor .video-tools popover button.flat.shape-choice {
+  padding: 4px;
 }
 
 .video-editor button.video-text-button {
@@ -818,11 +847,6 @@ videotimeline > accent {
   color: white;
   font-size: 0.9em;
   font-weight: 600;
-}
-
-/* smaller still on a narrow window, before the buttons to the start and the end have to go */
-.video-time.video-time-small {
-  font-size: 0.8em;
 }
 
 .video-footer {
@@ -1091,4 +1115,10 @@ preferencesgroup {
 preferencesgroup.flash {
   border-radius: 12px;
   box-shadow: 0 0 0 3px alpha(@accent_color, 0.55);
+}
+
+/* Preferences: when the keys typed into its field can't be listened for, recording some others is the way out and not
+   what is wrong */
+row.entry.error .record-shortcut {
+  color: var(--window-fg-color);
 }

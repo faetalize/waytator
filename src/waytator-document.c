@@ -1,6 +1,6 @@
 #include "waytator-document.h"
 
-#include "waytator-stroke.h"
+#include "waytator-stroke-types.h"
 
 #define WAYTATOR_HISTORY_LIMIT 50
 
@@ -78,34 +78,6 @@ waytator_document_snapshot_free(WaytatorDocumentSnapshot *snapshot)
   g_clear_pointer(&snapshot->image_pixels, g_bytes_unref);
   g_clear_pointer(&snapshot->strokes, g_ptr_array_unref);
   g_free(snapshot);
-}
-
-static gboolean
-waytator_stroke_equal(WaytatorStroke *left,
-                      WaytatorStroke *right)
-{
-  if (left == right)
-    return TRUE;
-
-  if (left == NULL || right == NULL)
-    return FALSE;
-
-  if (left->tool != right->tool
-      || left->width != right->width
-      || left->r != right->r
-      || left->g != right->g
-      || left->b != right->b
-      || left->a != right->a
-      || left->blur_type != right->blur_type
-      || left->pressure != right->pressure
-      || left->rotation != right->rotation
-      || left->points->len != right->points->len
-      || g_strcmp0(left->text, right->text) != 0)
-    return FALSE;
-
-  return memcmp(left->points->data,
-                right->points->data,
-                left->points->len * sizeof(WaytatorPoint)) == 0;
 }
 
 static gboolean

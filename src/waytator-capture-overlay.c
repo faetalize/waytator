@@ -44,6 +44,8 @@ struct _WaytatorCaptureView {
   GtkToggleButton *delay_button;
   GtkToggleButton *system_sound_button;
   GtkToggleButton *microphone_button;
+  //NULL when there are no shortcuts to show
+  GtkToggleButton *shortcuts_button;
   GtkLabel *delay_label;
   GtkRevealer *delay_choices;
   GtkRevealer *shift_hint;
@@ -92,6 +94,9 @@ struct _WaytatorCaptureOverlay {
   gboolean record;
   gboolean system_sound;
   gboolean microphone;
+  //whether there are shortcuts to put on the recording, and whether they go on this one
+  gboolean has_shortcuts;
+  gboolean show_shortcuts;
   guint delay_seconds;
   double brake_speed;
   //held while shift is, on the view the pointer was over when it went down
@@ -431,6 +436,7 @@ waytator_capture_overlay_finish_record(WaytatorCaptureOverlay *overlay,
   if (choice != NULL) {
     choice->system_sound = overlay->system_sound;
     choice->microphone = overlay->microphone;
+    choice->show_shortcuts = overlay->has_shortcuts && overlay->show_shortcuts;
     choice->delay_seconds = overlay->delay_seconds;
   }
 
@@ -1456,7 +1462,8 @@ waytator_capture_modes_add(WaytatorCaptureModes *self,
                            GtkWidget            *button)
 {
   gtk_widget_set_parent(button, GTK_WIDGET(self));
-  g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_modes_button_toggled), self);
+  //not after this is gone: Window closes the overlay from a handler of the same click
+  g_signal_connect_object(button, "toggled", G_CALLBACK(waytator_capture_modes_button_toggled), self, G_CONNECT_DEFAULT);
 }
 
 static void
@@ -1521,32 +1528,41 @@ waytator_capture_overlay_magnifier_toggled(GtkToggleButton     *button,
     waytator_window_reload_preferences(GTK_APPLICATION(g_application_get_default()), NULL);
 }
 
-//both stay the way they were left for the next recording
+//what goes on a recording besides the picture. all of it stays the way it was left for the next one
 static void
-waytator_capture_overlay_sound_toggled(GtkToggleButton     *button,
+waytator_capture_overlay_extra_toggled(GtkToggleButton     *button,
                                        WaytatorCaptureView *view)
 {
   WaytatorCaptureOverlay *overlay = view->overlay;
-  const gboolean microphone = button == view->microphone_button;
   const gboolean active = gtk_toggle_button_get_active(button);
+  const char *key;
 
   if (overlay->updating)
     return;
 
-  if (microphone)
+  if (button == view->microphone_button) {
     overlay->microphone = active;
-  else
+    key = "record_microphone";
+  } else if (button == view->shortcuts_button) {
+    overlay->show_shortcuts = active;
+    key = "recording_show_shortcuts";
+  } else {
     overlay->system_sound = active;
+    key = "record_system_sound";
+  }
 
   overlay->updating = TRUE;
   for (guint i = 0; i < overlay->views->len; i++) {
     WaytatorCaptureView *other = g_ptr_array_index(overlay->views, i);
 
-    gtk_toggle_button_set_active(microphone ? other->microphone_button : other->system_sound_button, active);
+    gtk_toggle_button_set_active(other->system_sound_button, overlay->system_sound);
+    gtk_toggle_button_set_active(other->microphone_button, overlay->microphone);
+    if (other->shortcuts_button != NULL)
+      gtk_toggle_button_set_active(other->shortcuts_button, overlay->show_shortcuts);
   }
   overlay->updating = FALSE;
 
-  if (waytator_settings_save_boolean(microphone ? "record_microphone" : "record_system_sound", active))
+  if (waytator_settings_save_boolean(key, active))
     waytator_window_reload_preferences(GTK_APPLICATION(g_application_get_default()), NULL);
 }
 
@@ -1859,7 +1875,7 @@ waytator_capture_overlay_build_pill(WaytatorCaptureView *view)
                                                     "audio-volume-muted-symbolic",
                                                     "System sound",
                                                     view->overlay->system_sound);
-    g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_sound_toggled), view);
+    g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_extra_toggled), view);
     view->system_sound_button = GTK_TOGGLE_BUTTON(button);
 
     button = waytator_capture_overlay_append_switch(view,
@@ -1867,8 +1883,18 @@ waytator_capture_overlay_build_pill(WaytatorCaptureView *view)
                                                     "microphone-disabled-symbolic",
                                                     "Microphone",
                                                     view->overlay->microphone);
-    g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_sound_toggled), view);
+    g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_extra_toggled), view);
     view->microphone_button = GTK_TOGGLE_BUTTON(button);
+
+    if (view->overlay->has_shortcuts) {
+      button = waytator_capture_overlay_append_switch(view,
+                                                      "waytator-keys-symbolic",
+                                                      NULL,
+                                                      "Show shortcuts",
+                                                      view->overlay->show_shortcuts);
+      g_signal_connect(button, "toggled", G_CALLBACK(waytator_capture_overlay_extra_toggled), view);
+      view->shortcuts_button = GTK_TOGGLE_BUTTON(button);
+    }
     waytator_capture_overlay_append_separator(view);
   }
 
@@ -2030,6 +2056,8 @@ waytator_capture_overlay_new(GPtrArray                           *outputs,
   overlay->magnifier = settings.capture_magnifier;
   overlay->system_sound = settings.record_system_sound;
   overlay->microphone = settings.record_microphone;
+  overlay->has_shortcuts = settings.recording_shortcuts[0] != NULL;
+  overlay->show_shortcuts = settings.recording_show_shortcuts;
   overlay->brake_speed = settings.capture_brake_speed;
   overlay->offer_hide = offer_hide;
   overlay->hide_waytator = hide_waytator;

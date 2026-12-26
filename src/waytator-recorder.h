@@ -6,6 +6,9 @@
 
 G_BEGIN_DECLS
 
+//how good a recording is, from 0 to 100 as in a profile, high because it is mostly text that has to stay readable
+#define WAYTATOR_RECORDER_QUALITY 88
+
 //what to record and how
 typedef struct {
   //an area of a screen, a whole screen or a window
@@ -64,6 +67,11 @@ void waytator_recorder_set_microphone_muted(WaytatorRecorder *recorder,
 void waytator_recorder_set_ended_func(WaytatorRecorder         *recorder,
                                       WaytatorRecorderEndedFunc func,
                                       gpointer                  user_data);
+//the shortcuts that were pressed, for the saved file to have in it, see waytator_record_writer_set_keys. a list of
+//waytator-recorded-keys.h in g_get_monotonic_time()'s microseconds, copied. right before stop_async: what comes after its stop
+//isn't counted
+void waytator_recorder_set_keys(WaytatorRecorder *recorder,
+                                const GArray     *keys);
 //stops now and saves the recording, the result is the saved file. main thread
 void waytator_recorder_stop_async(WaytatorRecorder   *recorder,
                                   GAsyncReadyCallback callback,

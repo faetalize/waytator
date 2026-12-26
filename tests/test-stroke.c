@@ -548,6 +548,290 @@ test_arrowhead_is_hit(void)
   waytator_stroke_free(arrow);
 }
 
+//a stroke drawn in parts while the pen is down looks like the whole one that replaces it: no gap where two parts meet and
+//nothing darker where they overlap
+static void
+test_parts_make_the_whole(void)
+{
+  const WaytatorTool tools[] = { WAYTATOR_TOOL_BRUSH, WAYTATOR_TOOL_MARKER };
+
+  for (guint t = 0; t < G_N_ELEMENTS(tools); t++) {
+    WaytatorStroke *stroke = waytator_test_stroke_new(0.5);
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, CANVAS_WIDTH, CANVAS_HEIGHT);
+    cairo_t *cr = cairo_create(surface);
+    cairo_surface_t *whole;
+    int inked = 0;
+
+    stroke->tool = tools[t];
+    for (int i = 0; i <= 16; i++)
+      waytator_stroke_add_point(stroke, 20.0 + i * 10.0, i % 2 == 0 ? 40.0 : 60.0);
+
+    cairo_push_group(cr);
+    waytator_stroke_render_part(cr, stroke, 0, 9);
+    waytator_stroke_render_part(cr, stroke, 8, 9);
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, waytator_stroke_get_opacity(stroke));
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+
+    whole = waytator_test_render(stroke);
+    for (int y = 0; y < CANVAS_HEIGHT; y++) {
+      for (int x = 0; x < CANVAS_WIDTH; x++) {
+        const int alpha = waytator_test_alpha(whole, x, y);
+
+        inked += alpha > 0;
+        //the edges are smoothed once for each part, so only the inside is exact
+        if (alpha == 0 || alpha == waytator_test_alpha(whole, 100, 50))
+          g_assert_cmpint(abs(waytator_test_alpha(surface, x, y) - alpha), <=, 1);
+      }
+    }
+    g_assert_cmpint(inked, >, 1000);
+
+    cairo_surface_destroy(whole);
+    cairo_surface_destroy(surface);
+    waytator_stroke_free(stroke);
+  }
+}
+
+static double
+waytator_test_text_width(double   scale,
+                         gboolean unhint)
+{
+  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, CANVAS_WIDTH, CANVAS_HEIGHT);
+  cairo_t *cr = cairo_create(surface);
+  cairo_text_extents_t extents;
+
+  cairo_scale(cr, scale, scale);
+  if (unhint)
+    waytator_stroke_unhint_text(cr);
+  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+  cairo_set_font_size(cr, 24.0);
+  cairo_text_extents(cr, "The quick brown fox jumps over the lazy dog", &extents);
+  cairo_destroy(cr);
+  cairo_surface_destroy(surface);
+  return extents.x_advance;
+}
+
+static void
+test_unhinted_text_keeps_its_width(void)
+{
+  const double width = waytator_test_text_width(1.0, TRUE);
+
+  if (width < 1.0) {
+    g_test_skip("no font to measure text with");
+    return;
+  }
+
+  g_test_message("hinted %f %f", waytator_test_text_width(1.0, FALSE), waytator_test_text_width(0.4, FALSE));
+  g_assert_cmpfloat_with_epsilon(waytator_test_text_width(0.4, TRUE), width, width * 0.005);
+  g_assert_cmpfloat_with_epsilon(waytator_test_text_width(2.0, TRUE), width, width * 0.005);
+}
+
+//what the box of a text says is where its ink is, on screen at any zoom and in a file, or the handles don't sit on it
+static void
+test_text_fills_its_box(void)
+{
+  const double scales[] = { 0.4, 0.75, 1.0, 2.5 };
+  WaytatorStroke *stroke = waytator_test_stroke_new(1.0);
+  double left;
+  double top;
+  double right;
+  double bottom;
+
+  stroke->tool = WAYTATOR_TOOL_TEXT;
+  stroke->text = g_strdup("Fill in the title, then click");
+  waytator_stroke_add_point(stroke, 30.0, 60.0);
+  if (!waytator_stroke_get_bounds(stroke, &left, &top, &right, &bottom) || right - left < 1.0) {
+    g_test_skip("no font to measure text with");
+    waytator_stroke_free(stroke);
+    return;
+  }
+
+  for (guint i = 0; i < G_N_ELEMENTS(scales); i++) {
+    cairo_surface_t *surface = cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, NULL);
+    cairo_t *cr = cairo_create(surface);
+    double x;
+    double y;
+    double width;
+    double height;
+
+    cairo_scale(cr, scales[i], scales[i]);
+    waytator_stroke_render(cr, stroke, NULL);
+    cairo_destroy(cr);
+    cairo_recording_surface_ink_extents(surface, &x, &y, &width, &height);
+    cairo_surface_destroy(surface);
+
+    g_test_message("at %g: %f to %f, the box is %f to %f",
+                   scales[i], x / scales[i], (x + width) / scales[i], left, right);
+    //ink is counted in whole pixels
+    g_assert_cmpfloat_with_epsilon(x, left * scales[i], 2.0);
+    g_assert_cmpfloat_with_epsilon(x + width, right * scales[i], 2.0);
+    g_assert_cmpfloat_with_epsilon(y, top * scales[i], 2.0);
+    g_assert_cmpfloat_with_epsilon(y + height, bottom * scales[i], 2.0);
+  }
+
+  waytator_stroke_free(stroke);
+}
+
+//a blur hides everything between its corners, so a press anywhere in it is on it
+static void
+test_blur_is_hit_inside(void)
+{
+  const GdkRGBA clear = {0.0, 0.0, 0.0, 0.0};
+  WaytatorStroke *blur = waytator_stroke_new(WAYTATOR_TOOL_BLUR, 60.0, &clear, &clear, 0);
+
+  waytator_stroke_add_point(blur, 180.0, 80.0);
+  waytator_stroke_add_point(blur, 20.0, 20.0);
+  g_assert_true(waytator_stroke_hit(blur, 100.0, 50.0, 2.0));
+  g_assert_true(waytator_stroke_hit(blur, 25.0, 75.0, 2.0));
+  g_assert_true(waytator_stroke_hit(blur, 181.0, 50.0, 2.0));
+  //its width is how strong it is and adds nothing around it
+  g_assert_false(waytator_stroke_hit(blur, 190.0, 50.0, 2.0));
+  g_assert_false(waytator_stroke_hit(blur, 100.0, 90.0, 2.0));
+
+  waytator_stroke_free(blur);
+}
+
+//a highlighter line is what its nib covers on the way from point to point: compared with one dragged there in steps far
+//smaller than a pixel. the zigzag goes every way there is, over itself too
+static void
+test_highlighter_is_its_nib_dragged(void)
+{
+  static const double points[][2] = {
+    { 30.0, 30.0 }, { 90.0, 55.0 }, { 60.5, 80.0 }, { 40.0, 45.0 }, { 100.0, 45.0 }, { 100.0, 75.0 },
+    { 150.0, 20.0 }, { 170.0, 70.0 }, { 120.0, 35.3 },
+  };
+  WaytatorStroke *stroke = waytator_test_stroke_new(1.0);
+  cairo_surface_t *dragged = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, CANVAS_WIDTH, CANVAS_HEIGHT);
+  cairo_t *cr = cairo_create(dragged);
+  cairo_surface_t *surface;
+  int inked = 0;
+
+  stroke->tool = WAYTATOR_TOOL_MARKER;
+  for (guint i = 0; i < G_N_ELEMENTS(points); i++) {
+    waytator_stroke_add_point(stroke, points[i][0], points[i][1]);
+    if (i == 0)
+      continue;
+
+    for (int step = 0; step <= 1000; step++) {
+      const double x = points[i - 1][0] + (points[i][0] - points[i - 1][0]) * step / 1000.0;
+      const double y = points[i - 1][1] + (points[i][1] - points[i - 1][1]) * step / 1000.0;
+
+      cairo_rectangle(cr, x - 5.0, y - 10.0, 10.0, 20.0);
+    }
+  }
+  cairo_set_source_rgba(cr, 1.0, 0.0, 0.0, waytator_stroke_get_opacity(stroke));
+  cairo_fill(cr);
+  cairo_destroy(cr);
+  cairo_surface_flush(dragged);
+
+  surface = waytator_test_render(stroke);
+  for (int y = 0; y < CANVAS_HEIGHT; y++) {
+    for (int x = 0; x < CANVAS_WIDTH; x++) {
+      const int alpha = waytator_test_alpha(dragged, x, y);
+
+      inked += alpha > 0;
+      //cairo's own error along a slanted edge. a nib set down every 2 px is off by 50 there
+      g_assert_cmpint(abs(waytator_test_alpha(surface, x, y) - alpha), <=, 10);
+    }
+  }
+  g_assert_cmpint(inked, >, 3000);
+
+  cairo_surface_destroy(surface);
+  cairo_surface_destroy(dragged);
+  waytator_stroke_free(stroke);
+}
+
+//the words on a plate are drawn like the ones without, and the plate is as high for any of them
+static void
+test_a_text_can_have_a_plate(void)
+{
+  static const char *const texts[] = { "a", "Hey", "gypsum", "Éa" };
+  const GdkRGBA black = { 0.0, 0.0, 0.0, 1.0 };
+  const GdkRGBA green = { 0.0, 1.0, 0.0, 1.0 };
+  double height = 0.0;
+
+  for (guint i = 0; i < G_N_ELEMENTS(texts); i++) {
+    WaytatorStroke *bare = waytator_stroke_new(WAYTATOR_TOOL_TEXT, 40.0, &black, NULL, 0);
+    WaytatorStroke *plate = waytator_stroke_new(WAYTATOR_TOOL_TEXT, 40.0, &black, &green, 0);
+    cairo_surface_t *surfaces[2];
+    double left;
+    double top;
+    double right;
+    double bottom;
+    double ink[4];
+    guint n_black = 0;
+
+    bare->text = g_strdup(texts[i]);
+    plate->text = g_strdup(texts[i]);
+    waytator_stroke_add_point(bare, 60.0, 90.0);
+    waytator_stroke_add_point(plate, 60.0, 90.0);
+    if (!waytator_stroke_get_bounds(bare, &ink[0], &ink[1], &ink[2], &ink[3]) || ink[2] - ink[0] < 1.0) {
+      g_test_skip("no font to measure text with");
+      waytator_stroke_free(bare);
+      waytator_stroke_free(plate);
+      return;
+    }
+
+    g_assert_true(waytator_stroke_get_bounds(plate, &left, &top, &right, &bottom));
+    g_assert_cmpfloat(ink[0] - left, >, 15.0);
+    g_assert_cmpfloat(right - ink[2], >, 15.0);
+    g_assert_cmpfloat(ink[1] - top, >, 8.0);
+    g_assert_cmpfloat(bottom - ink[3], >, 8.0);
+    //an accent on a capital may need more
+    if (i == 0)
+      height = bottom - top;
+    else if (i < 3)
+      g_assert_cmpfloat(bottom - top, ==, height);
+
+    for (int k = 0; k < 2; k++) {
+      cairo_t *cr;
+
+      surfaces[k] = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 300, 160);
+      cr = cairo_create(surfaces[k]);
+      waytator_stroke_unhint_text(cr);
+      //without a plate of its own, one is put under it by hand
+      if (k == 0) {
+        cairo_rectangle(cr, 0, 0, 300, 160);
+        cairo_set_source_rgb(cr, 0.0, 1.0, 0.0);
+        cairo_fill(cr);
+      }
+      waytator_stroke_render(cr, k == 0 ? bare : plate, NULL);
+      cairo_destroy(cr);
+      cairo_surface_flush(surfaces[k]);
+    }
+    for (int y = 0; y < 160; y++) {
+      const guint32 *first = (const guint32 *) (const void *) (cairo_image_surface_get_data(surfaces[0])
+                                                               + y * cairo_image_surface_get_stride(surfaces[0]));
+      const guint32 *second = (const guint32 *) (const void *) (cairo_image_surface_get_data(surfaces[1])
+                                                                + y * cairo_image_surface_get_stride(surfaces[1]));
+
+      for (int x = 0; x < 300; x++) {
+        if (x > ink[0] - 2 && x < ink[2] + 2 && y > ink[1] - 2 && y < ink[3] + 2) {
+          g_assert_cmphex(first[x], ==, second[x]);
+          n_black += second[x] == 0xff000000;
+        }
+        if (x + 1 < left || x > right || y + 1 < top || y > bottom)
+          g_assert_cmphex(second[x], ==, 0);
+      }
+      //its sides are straight, the corners round
+      if (y > top + 20 && y < bottom - 20)
+        g_assert_cmphex(second[(int) left + 2], ==, 0xff00ff00);
+    }
+    g_assert_cmpuint(n_black, >, 10);
+    g_assert_cmphex(((const guint32 *) (const void *) (cairo_image_surface_get_data(surfaces[1])
+                                                       + (int) (top + 2) * cairo_image_surface_get_stride(surfaces[1])))
+                    [(int) left + 2], ==, 0);
+
+    g_assert_true(waytator_stroke_hit(plate, left + 3.0, bottom - 3.0, 0.0));
+    g_assert_false(waytator_stroke_hit(bare, left + 3.0, bottom - 3.0, 0.0));
+    waytator_stroke_free(bare);
+    waytator_stroke_free(plate);
+    cairo_surface_destroy(surfaces[0]);
+    cairo_surface_destroy(surfaces[1]);
+  }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -569,6 +853,12 @@ main(int argc, char **argv)
   g_test_add_func("/stroke/sweep-across-erases", test_sweep_across_erases);
   g_test_add_func("/stroke/flat-ellipse-ends-where-drawn", test_flat_ellipse_ends_where_drawn);
   g_test_add_func("/stroke/arrowhead-is-hit", test_arrowhead_is_hit);
+  g_test_add_func("/stroke/parts-make-the-whole", test_parts_make_the_whole);
+  g_test_add_func("/stroke/unhinted-text-keeps-its-width", test_unhinted_text_keeps_its_width);
 
+  g_test_add_func("/stroke/text-fills-its-box", test_text_fills_its_box);
+  g_test_add_func("/stroke/a-text-can-have-a-plate", test_a_text_can_have_a_plate);
+  g_test_add_func("/stroke/blur-is-hit-inside", test_blur_is_hit_inside);
+  g_test_add_func("/stroke/highlighter-is-its-nib-dragged", test_highlighter_is_its_nib_dragged);
   return g_test_run();
 }

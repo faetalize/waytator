@@ -36,12 +36,12 @@ test_round_trip(void)
   written.fill_colors[WAYTATOR_TOOL_RECTANGLE] = blue;
   written.blur_type = 1;
 
-  waytator_last_tool_write(&written, key_file);
+  waytator_last_tool_write(&written, WAYTATOR_LAST_TOOL_GROUP, key_file);
   data = g_key_file_to_data(key_file, NULL, NULL);
   g_assert_true(g_key_file_load_from_data(loaded, data, -1, G_KEY_FILE_NONE, NULL));
 
   waytator_test_last_tool_init(&read);
-  waytator_last_tool_read(&read, loaded);
+  waytator_last_tool_read(&read, WAYTATOR_LAST_TOOL_GROUP, loaded);
   g_assert_cmpint(read.tool, ==, WAYTATOR_TOOL_ARROW);
   g_assert_cmpfloat(read.widths[WAYTATOR_TOOL_BRUSH], ==, 16.0);
   g_assert_cmpfloat(read.widths[WAYTATOR_TOOL_TEXT], ==, 150.0);
@@ -64,7 +64,7 @@ test_bad_values_are_ignored(void)
   g_key_file_set_integer(key_file, WAYTATOR_LAST_TOOL_GROUP, "blur_type", 7);
 
   waytator_test_last_tool_init(&last_tool);
-  waytator_last_tool_read(&last_tool, key_file);
+  waytator_last_tool_read(&last_tool, WAYTATOR_LAST_TOOL_GROUP, key_file);
   g_assert_cmpint(last_tool.tool, ==, WAYTATOR_TOOL_BRUSH);
   g_assert_cmpfloat(last_tool.widths[WAYTATOR_TOOL_BRUSH], ==, 8.0);
   g_assert_cmpfloat(last_tool.widths[WAYTATOR_TOOL_LINE], ==, 8.0);
@@ -72,7 +72,8 @@ test_bad_values_are_ignored(void)
   g_assert_cmpint(last_tool.blur_type, ==, 0);
 }
 
-//a window closing writes only the tool, and a preference saved later keeps it
+//a window closing writes only the tool, and a preference saved later keeps it. a video's tools are kept beside an
+//image's, and neither takes the place of the other
 static void
 test_saved_beside_the_preferences(void)
 {
@@ -90,7 +91,10 @@ test_saved_beside_the_preferences(void)
   waytator_test_last_tool_init(&written);
   written.tool = WAYTATOR_TOOL_MARKER;
   written.widths[WAYTATOR_TOOL_MARKER] = 40.0;
-  g_assert_true(waytator_last_tool_save(&written));
+  g_assert_true(waytator_last_tool_save(&written, WAYTATOR_LAST_TOOL_GROUP));
+  written.tool = WAYTATOR_TOOL_KEYS;
+  written.widths[WAYTATOR_TOOL_MARKER] = 60.0;
+  g_assert_true(waytator_last_tool_save(&written, WAYTATOR_LAST_VIDEO_TOOL_GROUP));
 
   g_assert_true(g_key_file_load_from_file(on_disk, path, G_KEY_FILE_NONE, NULL));
   g_assert_true(g_key_file_get_boolean(on_disk, WAYTATOR_SETTINGS_GROUP, "close_on_copy", NULL));
@@ -102,9 +106,12 @@ test_saved_beside_the_preferences(void)
   g_assert_true(g_file_set_contents(path, data, -1, NULL));
 
   waytator_test_last_tool_init(&read);
-  g_assert_true(waytator_last_tool_load(&read));
+  g_assert_true(waytator_last_tool_load(&read, WAYTATOR_LAST_TOOL_GROUP));
   g_assert_cmpint(read.tool, ==, WAYTATOR_TOOL_MARKER);
   g_assert_cmpfloat(read.widths[WAYTATOR_TOOL_MARKER], ==, 40.0);
+  g_assert_true(waytator_last_tool_load(&read, WAYTATOR_LAST_VIDEO_TOOL_GROUP));
+  g_assert_cmpint(read.tool, ==, WAYTATOR_TOOL_KEYS);
+  g_assert_cmpfloat(read.widths[WAYTATOR_TOOL_MARKER], ==, 60.0);
 }
 
 int

@@ -301,6 +301,7 @@ waytator_window_sync_state(WaytatorWindow *self)
     return;
   }
 
+  waytator_window_take_back_tools(self);
   gtk_widget_set_visible(self->bottom_bar, TRUE);
   gtk_stack_set_visible_child(self->canvas_stack,
                               has_image ? GTK_WIDGET(self->canvas_view) : self->empty_page);

@@ -24,6 +24,7 @@ typedef struct {
   gint64 time;
   WaytatorVideoFrame *frame;
   GdkTexture *texture;
+  //the id of the segment it is from, an index would be another one's after a cut
   guint segment;
 } WaytatorVideoQueued;
 
@@ -136,6 +137,9 @@ waytator_video_player_show(WaytatorVideoPlayer *self,
 
   if (frame != NULL)
     waytator_video_frame_ref(frame);
+  //the decoder can keep the frame for a long time yet, and what GTK made of its texture takes far more room than it does
+  if (self->frame != NULL && self->frame != frame)
+    waytator_video_frame_drop_texture(self->frame);
   g_clear_pointer(&self->frame, waytator_video_frame_unref);
   self->frame = frame;
   g_set_object(&self->texture, texture);
@@ -215,11 +219,13 @@ waytator_video_player_run_show(WaytatorVideoPlayer  *self,
                                GCancellable         *cancellable)
 {
   g_autoptr(WaytatorVideoFrame) frame = NULL;
+  guint segment_index;
   guint segment;
   guint index;
 
-  if (!waytator_video_state_frame_at(state, time, &segment, &index))
+  if (!waytator_video_state_frame_at(state, time, &segment_index, &index))
     return;
+  segment = waytator_video_state_get_segment(state, segment_index)->id;
 
   frame = waytator_video_decoder_peek(decoder, index);
   if (frame == NULL) {
@@ -268,6 +274,7 @@ waytator_video_player_run_play(WaytatorVideoPlayer  *self,
     gint64 now;
     gint64 step_start;
     gint64 step_end;
+    guint segment_index;
     guint segment;
     guint index;
 
@@ -291,7 +298,8 @@ waytator_video_player_run_play(WaytatorVideoPlayer  *self,
       continue;
     }
 
-    waytator_video_state_frame_at(state, step_start, &segment, &index);
+    waytator_video_state_frame_at(state, step_start, &segment_index, &index);
+    segment = waytator_video_state_get_segment(state, segment_index)->id;
     if (!have_last || index != last_index || segment != last_segment) {
       //going backwards the optimized copy saves decoding each stretch over again
       GdkTexture *quick = direction < 0 ? waytator_video_player_proxy_texture(self, index) : NULL;
@@ -682,6 +690,14 @@ waytator_video_player_set_state(WaytatorVideoPlayer *self,
   if (self->state == state)
     return;
 
+  //what is drawn on the video has nothing to do with playing it, so the sound and the frames on their way carry on.
+  //the decoding thread keeps the state it has, whose segments are the same ones
+  if (waytator_video_state_same_footage(self->state, state)) {
+    waytator_video_state_unref(self->state);
+    self->state = waytator_video_state_ref(state);
+    return;
+  }
+
   g_clear_pointer(&self->state, waytator_video_state_unref);
   self->state = waytator_video_state_ref(state);
   waytator_video_player_set_position(self, CLAMP(self->position, 0, MAX(duration - 1, 0)));
@@ -695,12 +711,12 @@ waytator_video_player_set_state(WaytatorVideoPlayer *self,
 
 GdkTexture *
 waytator_video_player_get_texture(WaytatorVideoPlayer *self,
-                                  guint               *segment_index)
+                                  guint               *segment)
 {
   g_return_val_if_fail(WAYTATOR_IS_VIDEO_PLAYER(self), NULL);
 
-  if (segment_index != NULL)
-    *segment_index = self->frame_segment;
+  if (segment != NULL)
+    *segment = self->frame_segment;
   return self->texture;
 }
 

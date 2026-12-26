@@ -42,8 +42,9 @@ Depends:
  ${misc:Depends},
  wl-clipboard,
 #OCR goes through tesseract, screen recording through the ScreenCast portal, as do screenshots on desktops
-#without wlr-screencopy
+#without wlr-screencopy. recordings that show shortcuts ask for the password through pkexec
 Recommends:
+ pkexec,
  tesseract-ocr,
  xdg-desktop-portal,
 Description: Fast screen capture and editing

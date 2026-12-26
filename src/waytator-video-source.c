@@ -13,6 +13,7 @@
 #include <libswscale/swscale.h>
 #include <math.h>
 
+#include "waytator-recorded-keys.h"
 #include "waytator-video-encoder.h"
 
 //decoded frames kept around the last one asked for. whatever wants frames in memory reads through the
@@ -52,6 +53,7 @@ struct _WaytatorVideoSource {
   int audio_channels;
   gint64 audio_offset;
   char *codec_name;
+  GArray *recorded_keys;
 };
 
 struct _WaytatorVideoFrame {
@@ -143,6 +145,7 @@ waytator_video_source_clear(gpointer data)
   g_free(source->timestamps);
   avcodec_parameters_free(&source->parameters);
   g_free(source->codec_name);
+  g_clear_pointer(&source->recorded_keys, g_array_unref);
 }
 
 WaytatorVideoSource *
@@ -211,20 +214,29 @@ waytator_video_stream_orientation(const AVStream *stream)
   return turns < 0 ? turns + 4 : turns;
 }
 
+//in pictures a second
+#define WAYTATOR_VIDEO_MAX_RATE 240
+
 static gboolean
 waytator_video_rate_is_sane(AVRational rate)
 {
-  return rate.num > 0 && rate.den > 0 && av_q2d(rate) >= 1.0 && av_q2d(rate) <= 240.0;
+  return rate.num > 0 && rate.den > 0 && av_q2d(rate) >= 1.0 && av_q2d(rate) <= WAYTATOR_VIDEO_MAX_RATE;
 }
 
-//a rate to lay the timeline's frame grid on. a recording that only has frames for the moments the screen
-//changed still has a nominal rate it was captured at
+//a rate to lay the timeline's frame grid on. a recording that only has frames for the moments the screen changed still has a
+//nominal rate it was captured at, which waytator's own with shortcuts say themselves. for every other video it is what ffmpeg
+//makes of its frames
 static AVRational
-waytator_video_stream_rate(const AVStream *stream)
+waytator_video_stream_rate(const AVFormatContext *format,
+                           const AVStream        *stream)
 {
+  const AVDictionaryEntry *tag = av_dict_get(format->metadata, WAYTATOR_RECORDED_RATE_TAG, NULL, 0);
   AVRational rate = { 30, 1 };
+  guint64 recorded;
 
-  if (waytator_video_rate_is_sane(stream->r_frame_rate))
+  if (tag != NULL && g_ascii_string_to_unsigned(tag->value, 10, 1, WAYTATOR_VIDEO_MAX_RATE, &recorded, NULL))
+    rate.num = (int) recorded;
+  else if (waytator_video_rate_is_sane(stream->r_frame_rate))
     rate = stream->r_frame_rate;
   else if (waytator_video_rate_is_sane(stream->avg_frame_rate))
     rate = stream->avg_frame_rate;
@@ -337,7 +349,7 @@ waytator_video_source_index(WaytatorVideoSource *source,
                             GCancellable        *cancellable,
                             GError             **error)
 {
-  const AVRational rate = waytator_video_stream_rate(stream);
+  const AVRational rate = waytator_video_stream_rate(format, stream);
   const AVRational microseconds = { 1, WAYTATOR_VIDEO_SECOND };
   g_autoptr(GArray) infos = NULL;
   WaytatorVideoFrames *frames;
@@ -409,6 +421,16 @@ waytator_video_source_find_audio(WaytatorVideoSource *source,
   source->audio_channels = stream->codecpar->ch_layout.nb_channels;
   if (stream->start_time != AV_NOPTS_VALUE)
     source->audio_offset = av_rescale_q(stream->start_time, stream->time_base, AV_TIME_BASE_Q) - source->start_time;
+}
+
+//once the frames are known, since only what was pressed while they show counts
+static void
+waytator_video_source_find_keys(WaytatorVideoSource *source,
+                                AVFormatContext     *format)
+{
+  const AVDictionaryEntry *tag = av_dict_get(format->metadata, WAYTATOR_RECORDED_KEYS_TAG, NULL, 0);
+
+  source->recorded_keys = waytator_recorded_keys_parse(tag != NULL ? tag->value : NULL, source->frames->duration);
 }
 
 WaytatorVideoSource *
@@ -483,6 +505,7 @@ waytator_video_source_open(const char   *path,
     return NULL;
   }
   waytator_video_source_find_audio(source, format);
+  waytator_video_source_find_keys(source, format);
 
   avformat_close_input(&format);
   return g_steal_pointer(&source);
@@ -585,6 +608,12 @@ const char *
 waytator_video_source_get_codec_name(WaytatorVideoSource *source)
 {
   return source->codec_name;
+}
+
+const GArray *
+waytator_video_source_get_recorded_keys(WaytatorVideoSource *source)
+{
+  return source->recorded_keys;
 }
 
 int
@@ -1034,6 +1063,12 @@ waytator_video_dmabuf_texture(const AVFrame *frame)
   }
 
   return texture;
+}
+
+void
+waytator_video_frame_drop_texture(WaytatorVideoFrame *frame)
+{
+  g_clear_object(&frame->texture);
 }
 
 GdkTexture *

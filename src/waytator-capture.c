@@ -1837,19 +1837,26 @@ waytator_capture_backend_from_environment(void)
   return WAYTATOR_CAPTURE_BACKEND_AUTO;
 }
 
+gboolean
+waytator_capture_is_on_gnome(void)
+{
+  const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
+  g_auto(GStrv) desktops = g_strsplit(desktop != NULL ? desktop : "", ":", -1);
+
+  return g_strv_contains((const char *const *) desktops, "GNOME");
+}
+
 //GNOME has no screencopy and its portal only takes a screenshot without asking after a permission it cannot ask
 //for during a capture, so there the capture is GNOME's own screenshot UI
 gboolean
 waytator_capture_uses_gnome_ui(void)
 {
   const WaytatorCaptureBackend backend = waytator_capture_backend_from_environment();
-  g_auto(GStrv) desktops = NULL;
 
   if (backend != WAYTATOR_CAPTURE_BACKEND_AUTO)
     return backend == WAYTATOR_CAPTURE_BACKEND_GNOME;
 
-  desktops = g_strsplit(g_getenv("XDG_CURRENT_DESKTOP") != NULL ? g_getenv("XDG_CURRENT_DESKTOP") : "", ":", -1);
-  return g_strv_contains((const char *const *) desktops, "GNOME");
+  return waytator_capture_is_on_gnome();
 }
 
 void

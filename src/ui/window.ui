@@ -578,6 +578,9 @@
                             <property name="transition-duration">180</property>
                             <property name="child">
                               <object class="GtkScale" id="width_scale">
+                                <accessibility>
+                                  <property name="label">Size</property>
+                                </accessibility>
                                 <property name="orientation">horizontal</property>
                                 <property name="draw-value">False</property>
                                 <property name="round-digits">0</property>
@@ -702,6 +705,9 @@
                                         </child>
                                         <child>
                                           <object class="GtkText" id="size_value_entry">
+                                            <accessibility>
+                                              <property name="label">Size</property>
+                                            </accessibility>
                                             <property name="width-chars">3</property>
                                             <property name="max-width-chars">3</property>
                                             <property name="max-length">3</property>
@@ -781,6 +787,9 @@
                             </child>
                             <child>
                               <object class="GtkSpinButton" id="text_size_spin">
+                                <accessibility>
+                                  <property name="label">Size</property>
+                                </accessibility>
                                 <property name="valign">center</property>
                                 <property name="adjustment">
                                   <object class="GtkAdjustment">

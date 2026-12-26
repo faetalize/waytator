@@ -37,14 +37,15 @@ typedef struct {
   double reach;
 } WaytatorSelectMetrics;
 
-//everything but a blur, which is merged into the image as soon as it is drawn
-gboolean waytator_select_can_select(WaytatorStroke *stroke);
+//what waytator_select_pick can pick: everything but a blur, which is merged into the image as soon as it is drawn. on a
+//video a blur stays an object of its own, so all the rest here works on one too, as on a rectangle that doesn't turn
+gboolean waytator_select_can_select(const WaytatorStroke *stroke);
 //the box around the stroke itself, see waytator_stroke_get_bounds, with padding added all round
-gboolean waytator_select_get_box(WaytatorStroke    *stroke,
-                                 double             padding,
-                                 WaytatorSelectBox *box);
+gboolean waytator_select_get_box(const WaytatorStroke *stroke,
+                                 double                padding,
+                                 WaytatorSelectBox    *box);
 //the box as it is shown: clear of the stroke's ink by the padding, which for a shape means outside its outline
-gboolean waytator_select_get_frame(WaytatorStroke              *stroke,
+gboolean waytator_select_get_frame(const WaytatorStroke        *stroke,
                                    const WaytatorSelectMetrics *metrics,
                                    WaytatorSelectBox           *box);
 //the point across the box at x and y from -1 to 1, as the image has it
@@ -53,17 +54,17 @@ void waytator_select_box_point(const WaytatorSelectBox *box,
                                double                   across_y,
                                double                  *x,
                                double                  *y);
-gboolean waytator_select_has_handle(WaytatorStroke *stroke,
-                                    WaytatorHandle  handle);
+gboolean waytator_select_has_handle(const WaytatorStroke *stroke,
+                                    WaytatorHandle        handle);
 //where a handle is drawn and pressed, FALSE for one the stroke doesn't have
-gboolean waytator_select_get_handle(WaytatorStroke              *stroke,
+gboolean waytator_select_get_handle(const WaytatorStroke        *stroke,
                                     const WaytatorSelectMetrics *metrics,
                                     WaytatorHandle               handle,
                                     double                      *x,
                                     double                      *y);
 //what a press on the selected stroke takes hold of: a handle within reach, else the stroke when the press is
 //inside its box or on its ink
-WaytatorHandle waytator_select_hit(WaytatorStroke              *stroke,
+WaytatorHandle waytator_select_hit(const WaytatorStroke        *stroke,
                                    const WaytatorSelectMetrics *metrics,
                                    double                       x,
                                    double                       y);
@@ -74,18 +75,21 @@ int waytator_select_pick(GPtrArray *strokes,
                          double     radius);
 //puts stroke where dragging handle from start to x, y leaves original, the stroke as it was when the drag began.
 //worked out from original every time, so a long drag doesn't add up rounding. snap is the snap key: turning stops
-//every 15 degrees, a line's end every 45 and a rectangle or ellipse stays as wide as it is tall
-void waytator_select_drag(WaytatorStroke *stroke,
-                          WaytatorStroke *original,
-                          WaytatorHandle  handle,
-                          double          start_x,
-                          double          start_y,
-                          double          x,
-                          double          y,
-                          gboolean        snap);
+//every 15 degrees, a line's end every 45 and a rectangle or ellipse stays as wide as it is tall. size_scale is how many
+//pixels of the picture a size of 1 takes, 1 on an image and waytator_annotate_get_size_scale on a video: the limits of
+//a text's and of key caps' size go by it
+void waytator_select_drag(WaytatorStroke       *stroke,
+                          const WaytatorStroke *original,
+                          WaytatorHandle        handle,
+                          double                start_x,
+                          double                start_y,
+                          double                x,
+                          double                y,
+                          gboolean              snap,
+                          double                size_scale);
 //back to where original is, for a drag that is called off
-void waytator_select_restore(WaytatorStroke *stroke,
-                             WaytatorStroke *original);
+void waytator_select_restore(WaytatorStroke       *stroke,
+                             const WaytatorStroke *original);
 
 //a rectangle on screen
 typedef struct {

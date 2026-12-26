@@ -3,27 +3,10 @@
 #include <adwaita.h>
 #include <cairo.h>
 
+#include "waytator-stroke-types.h"
+
 #define WAYTATOR_SETTINGS_GROUP "preferences"
 #define WAYTATOR_SETTINGS_FILE "waytator/settings.ini"
-
-typedef enum {
-  WAYTATOR_TOOL_PAN,
-  WAYTATOR_TOOL_SELECT,
-  WAYTATOR_TOOL_CROP,
-  WAYTATOR_TOOL_BRUSH,
-  WAYTATOR_TOOL_MARKER,
-  WAYTATOR_TOOL_ERASER,
-  WAYTATOR_TOOL_RECTANGLE,
-  WAYTATOR_TOOL_CIRCLE,
-  WAYTATOR_TOOL_LINE,
-  WAYTATOR_TOOL_ARROW,
-  WAYTATOR_TOOL_OCR,
-  WAYTATOR_TOOL_TEXT,
-  WAYTATOR_TOOL_BLUR,
-  WAYTATOR_TOOL_COLOR,
-} WaytatorTool;
-
-#define WAYTATOR_N_TOOLS (WAYTATOR_TOOL_COLOR + 1)
 
 typedef enum {
   WAYTATOR_ERASER_STYLE_DUAL_RING,
@@ -57,7 +40,7 @@ typedef enum {
   WAYTATOR_SHORTCUT_CAPTURE_ALL,
   //one per WaytatorTool, in the same order
   WAYTATOR_SHORTCUT_TOOL_FIRST,
-  WAYTATOR_SHORTCUT_TOOL_LAST = WAYTATOR_SHORTCUT_TOOL_FIRST + WAYTATOR_TOOL_COLOR,
+  WAYTATOR_SHORTCUT_TOOL_LAST = WAYTATOR_SHORTCUT_TOOL_FIRST + WAYTATOR_N_TOOLS - 1,
   WAYTATOR_SHORTCUT_SIZE_DECREASE,
   WAYTATOR_SHORTCUT_SIZE_INCREASE,
   //the Color tool's, acts while held: the image as it was until the key, click or button is let go
@@ -81,34 +64,6 @@ typedef enum {
   WAYTATOR_AFTER_SAVE_CLOSE,
   WAYTATOR_AFTER_SAVE_COPY_CLOSE,
 } WaytatorAfterSave;
-
-typedef struct {
-  double x;
-  double y;
-  //0 to 1, only read when the stroke has pressure
-  double pressure;
-} WaytatorPoint;
-
-typedef struct {
-  WaytatorTool tool;
-  double width;
-  double r;
-  double g;
-  double b;
-  double a;
-  double fill_r;
-  double fill_g;
-  double fill_b;
-  double fill_a;
-  int blur_type;
-  //a pen stroke drawn with a stylus, its width follows each point's pressure
-  gboolean pressure;
-  //how far it is turned about its pivot, in radians, clockwise on screen. lines and arrows keep it at 0 and
-  //move their ends instead, see waytator_stroke_get_pivot
-  double rotation;
-  GArray *points;
-  char *text;
-} WaytatorStroke;
 
 typedef struct {
   int left;
@@ -137,9 +92,9 @@ typedef enum {
   WAYTATOR_EXPORT_SAVE,
 } WaytatorExportKind;
 
-typedef WaytatorStroke *(*WaytatorStrokeCopyFunc)(WaytatorStroke *stroke);
+typedef WaytatorStroke *(*WaytatorStrokeCopyFunc)(const WaytatorStroke *stroke);
 typedef void (*WaytatorStrokeRenderFunc)(cairo_t *cr,
-                                         WaytatorStroke *stroke,
+                                         const WaytatorStroke *stroke,
                                          cairo_surface_t *source_surface);
 
 typedef struct {

@@ -604,12 +604,19 @@ waytator_recording_bar_new(GdkMonitor                  *monitor,
 }
 
 void
-waytator_recording_bar_set_saving(WaytatorRecordingBar *bar)
+waytator_recording_bar_set_saving(WaytatorRecordingBar *bar,
+                                  double                fraction)
 {
+  const int percent = (int) (CLAMP(fraction, 0.0, 1.0) * 100.0);
+  g_autofree char *text = percent > 0 ? g_strdup_printf("Saving %d%%", percent) : g_strdup("Saving…");
+
   bar->saving = TRUE;
   g_clear_handle_id(&bar->tick_id, g_source_remove);
   gtk_widget_set_sensitive(bar->stop_button, FALSE);
-  gtk_label_set_text(GTK_LABEL(bar->time_label), "Saving…");
+  if (g_str_equal(gtk_label_get_text(GTK_LABEL(bar->time_label)), text))
+    return;
+
+  gtk_label_set_text(GTK_LABEL(bar->time_label), text);
   waytator_recording_bar_keep_on_screen(bar);
 }
 

@@ -143,8 +143,11 @@ waytator_chrome_apply(WaytatorWindow            *self,
   //the centred title keeps the same gap to the pills either side of it, even while it is squeezed
   gtk_widget_set_margin_start(self->file_group, gap);
   gtk_widget_set_margin_end(self->file_group, gap);
-  gtk_box_set_spacing(GTK_BOX(self->tool_group), folds->tight ? WAYTATOR_CHROME_TOOL_GAP_TIGHT : WAYTATOR_CHROME_TOOL_GAP);
-  waytator_widget_set_class(self->tool_group, "tight", folds->tight);
+  //the video editor closes them up with the rest of its strip while it has them
+  if (!self->tools_lent) {
+    gtk_box_set_spacing(GTK_BOX(self->tool_group), folds->tight ? WAYTATOR_CHROME_TOOL_GAP_TIGHT : WAYTATOR_CHROME_TOOL_GAP);
+    waytator_widget_set_class(self->tool_group, "tight", folds->tight);
+  }
   waytator_widget_set_class(self->settings_group, "tight", folds->tight);
 
   //a video can't be zoomed or moved out from under the top bar, so it is kept below it
@@ -346,6 +349,7 @@ waytator_chrome_layout_main_menu(WaytatorWindow *self)
   g_autofree char *key = g_strdup_printf("%d%d%d%d%d%d%d:%s", has_image, folds->title, folds->save, folds->keep_open,
                                          folds->trash, folds->zoom, closes_on_copy, file_name);
   g_autoptr(GMenu) common = g_menu_new();
+  g_autofree char *zoom_id = NULL;
 
   if (g_strcmp0(key, self->app_menu_key) == 0)
     return;
@@ -380,7 +384,10 @@ waytator_chrome_layout_main_menu(WaytatorWindow *self)
     g_autoptr(GMenu) section = g_menu_new();
     g_autoptr(GMenuItem) row = g_menu_item_new(NULL, NULL);
 
-    g_menu_item_set_attribute(row, "custom", "s", "zoom-row");
+    //never the same twice: GTK's popover keeps the freed name of a custom row that left the menu, and compares it with the
+    //next one that is called the same
+    zoom_id = g_strdup_printf("zoom-row-%u", self->zoom_menu_rows++);
+    g_menu_item_set_attribute(row, "custom", "s", zoom_id);
     g_menu_append_item(section, row);
     g_menu_append_section(self->app_menu, NULL, G_MENU_MODEL(section));
   }
@@ -395,7 +402,7 @@ waytator_chrome_layout_main_menu(WaytatorWindow *self)
 
     if (gtk_widget_get_parent(self->zoom_menu_row) != NULL)
       gtk_popover_menu_remove_child(popover, self->zoom_menu_row);
-    gtk_popover_menu_add_child(popover, self->zoom_menu_row, "zoom-row");
+    gtk_popover_menu_add_child(popover, self->zoom_menu_row, zoom_id);
   }
 }
 

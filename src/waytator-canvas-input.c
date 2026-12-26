@@ -1,10 +1,12 @@
 #include "waytator-window-private.h"
 
+#include "waytator-annotate.h"
 #include "waytator-stroke.h"
 #include "waytator-tablet-button.h"
 #include "waytator-transform.h"
 #include "waytator-dot-cursor.h"
 #include "waytator-tool-behaviour.h"
+#include "waytator-video-editor.h"
 #include "waytator-window-test-report.h"
 
 #include <math.h>
@@ -322,6 +324,11 @@ waytator_window_touch_event(GtkEventControllerLegacy *controller,
 void
 waytator_window_call_off_touches(WaytatorWindow *self)
 {
+  if (waytator_window_is_video(self)) {
+    waytator_video_editor_call_off_touches(WAYTATOR_VIDEO_EDITOR(self->video_editor));
+    return;
+  }
+
   //touches beside the image count too, a pan or a drag of the select tool can begin there
   if (waytator_palm_rejection_touches_down(&self->palm_rejection) == 0)
     return;
@@ -589,7 +596,9 @@ waytator_window_begin_draw_stroke(WaytatorWindow *self)
   self->current_stroke = waytator_stroke_new(self->active_tool,
                                              self->tool_widths[self->active_tool],
                                              &self->tool_colors[self->active_tool],
-                                             &self->tool_fill_colors[self->active_tool],
+                                             waytator_annotate_has_fill(self->active_tool, FALSE)
+                                               ? &self->tool_fill_colors[self->active_tool]
+                                               : NULL,
                                              self->blur_type);
   waytator_window_add_draw_point(self, self->last_draw_x, self->last_draw_y);
 
@@ -749,7 +758,7 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
   if (focus != NULL && GTK_IS_EDITABLE(focus))
     return FALSE;
 
-  //the video editor's keys come first, and the image tools have nothing to work on
+  //the video editor's keys come first, a tool on one of them is picked with its button
   if (waytator_window_is_video(self)) {
     if ((focus == NULL || gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL)
         && waytator_window_video_handle_key(self, keyval, state))
@@ -757,6 +766,7 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
   }
 
   if (keyval == GDK_KEY_Escape
+      && !waytator_window_is_video(self)
       && (state & gtk_accelerator_get_default_mod_mask()) == 0) {
     if (waytator_window_cancel_current_interaction(self))
       return TRUE;
@@ -787,6 +797,7 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
 
   //like the tool shortcuts, not from inside preferences and friends
   if ((keyval == GDK_KEY_Delete || keyval == GDK_KEY_KP_Delete || keyval == GDK_KEY_BackSpace)
+      && !waytator_window_is_video(self)
       && (state & gtk_accelerator_get_default_mod_mask()) == 0
       && (focus == NULL || gtk_widget_get_ancestor(focus, ADW_TYPE_DIALOG) == NULL)
       && waytator_window_delete_selection(self))
@@ -803,9 +814,6 @@ waytator_window_global_key_pressed(GtkEventControllerKey *controller,
   for (int i = 0; i < WAYTATOR_N_SHORTCUTS; i++) {
     if (!waytator_window_shortcut_is_active(self, i)
         || !waytator_window_parse_shortcut_match(waytator_window_shortcut_accel(self, i), keyval, state))
-      continue;
-
-    if (i >= WAYTATOR_SHORTCUT_TOOL_FIRST && waytator_window_is_video(self))
       continue;
 
     //the toolbar ones are mostly bare letters, keep them out of preferences and friends
@@ -838,6 +846,8 @@ waytator_window_global_key_released(GtkEventControllerKey *controller,
 
   waytator_paste_key_release(&self->paste_key, keyval);
   waytator_window_release_shortcut(self, keycode, NULL);
+  if (waytator_window_is_video(self))
+    waytator_video_editor_release_key(WAYTATOR_VIDEO_EDITOR(self->video_editor), keyval);
 }
 
 static void
@@ -888,9 +898,6 @@ waytator_window_pad_event(GtkEventControllerLegacy *controller,
         || g_strcmp0(waytator_window_shortcut_accel(self, i), accelerator) != 0)
       continue;
 
-    if (i >= WAYTATOR_SHORTCUT_TOOL_FIRST && waytator_window_is_video(self))
-      continue;
-
     //same as the keys, the toolbar ones stay out of preferences and friends
     if (i >= WAYTATOR_SHORTCUT_TOOL_FIRST
         && focus != NULL
@@ -905,18 +912,6 @@ waytator_window_pad_event(GtkEventControllerLegacy *controller,
 }
 
 #define WAYTATOR_ZOOM_STEP 1.15
-
-static gboolean
-waytator_tool_uses_angle_snapping(WaytatorTool tool)
-{
-  return tool == WAYTATOR_TOOL_LINE || tool == WAYTATOR_TOOL_ARROW;
-}
-
-static gboolean
-waytator_tool_uses_aspect_ratio_snapping(WaytatorTool tool)
-{
-  return tool == WAYTATOR_TOOL_RECTANGLE || tool == WAYTATOR_TOOL_CIRCLE;
-}
 
 gboolean
 waytator_window_snap_modifier_active(GtkGestureDrag *gesture,
@@ -942,39 +937,15 @@ waytator_window_maybe_snap_shape_endpoint(GtkGestureDrag *gesture,
                                           double         *x,
                                           double         *y)
 {
+  const WaytatorPoint *start;
+
   if (self->current_stroke == NULL
       || self->current_stroke->points->len == 0
-      || x == NULL
-      || y == NULL)
+      || !waytator_window_snap_modifier_active(gesture, self))
     return;
 
-  if (!waytator_window_snap_modifier_active(gesture, self))
-    return;
-
-  {
-    const WaytatorPoint *start = &g_array_index(self->current_stroke->points, WaytatorPoint, 0);
-    const double dx = *x - start->x;
-    const double dy = *y - start->y;
-
-    if (fabs(dx) < 0.0001 && fabs(dy) < 0.0001)
-      return;
-
-    if (waytator_tool_uses_angle_snapping(self->active_tool)) {
-      const double distance = hypot(dx, dy);
-      const double snapped_angle = round(atan2(dy, dx) / (G_PI / 4.0)) * (G_PI / 4.0);
-
-      *x = start->x + cos(snapped_angle) * distance;
-      *y = start->y + sin(snapped_angle) * distance;
-      return;
-    }
-
-    if (waytator_tool_uses_aspect_ratio_snapping(self->active_tool)) {
-      const double side = MAX(fabs(dx), fabs(dy));
-
-      *x = start->x + (dx < 0.0 ? -side : side);
-      *y = start->y + (dy < 0.0 ? -side : side);
-    }
-  }
+  start = &g_array_index(self->current_stroke->points, WaytatorPoint, 0);
+  waytator_annotate_snap_end(self->active_tool, start->x, start->y, x, y);
 }
 
 double
