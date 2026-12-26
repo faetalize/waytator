@@ -172,6 +172,8 @@ Result:
 - the `waytator` binary: `${HOME}/.local/bin/waytator`
 - the desktop entry: `${HOME}/.local/share/applications/dev.faetalize.waytator.desktop`
 - the app icon: `dev.faetalize.waytator.png` under `${HOME}/.local/share/icons/hicolor/{128x128,256x256,512x512}/apps/`
+- the helper that [shows shortcuts on recordings](#showing-the-shortcuts-you-press): `${HOME}/.local/libexec/waytator-shortcut-helper`
+- the words of its password prompt: `${HOME}/.local/share/polkit-1/actions/dev.faetalize.waytator.shortcuts.policy`. polkit only looks for them system-wide, so the prompt from this install has polkit's own words
 
 The app's identifier is `dev.faetalize.waytator`. If you have an older version of the app installed with a different identifier (e.g. `dev.waytator.Waytator`), make sure to remove it first to avoid conflicts.
 
@@ -311,9 +313,9 @@ Run the same command again to stop, or bind `--stop-recording` to a key of its o
 
 Showing off your setup? waytator puts the shortcuts you press on the recording as key caps, each with a label that says what it does. It works on any compositor.
 
-List them in Preferences → Recordings, such as `Super+T` with the label `Open terminal`, and turn on Show shortcuts. The bar that starts a recording has a button for it too.
+List them in Preferences → Recordings, such as `Super+T` with the label `Open terminal`, and turn on Show shortcuts. The names from your compositor's settings work too: `Mod+Page_Down` or `XF86AudioRaiseVolume`. The bar that starts a recording has a button for it too.
 
-In the editor each one is an annotation like any other: move it, change its words or delete it. They are stored in the recording, so they are there again whenever you open it. Without the editor, or with `--notify`, they are put on the video before it is saved and copied.
+In the editor each one is an annotation like any other: move it, change its words or delete it. The recording keeps the ones you pressed, so they are back whenever you open it. What you change about them is in what you save or copy from the editor, like any other edit. Without the editor, or with `--notify`, they are put on the video before it is saved and copied.
 
 **Recording asks for your password.** Wayland lets no app see keys meant for another one, so a small helper reads the keyboard with root's rights:
 
