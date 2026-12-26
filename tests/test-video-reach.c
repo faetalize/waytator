@@ -116,6 +116,17 @@ test_nearest(void)
 
     g_assert_true(waytator_video_reach_hold_step(&place, strokes, 1, &dx, &dy));
     g_assert_true(test_is_in_reach(&place, stroke, dx, dy));
+    {
+      //pushed against the same edge once more it doesn't go anywhere, not even by a hair, which would be a step to undo
+      g_autoptr(WaytatorStroke) held = waytator_stroke_copy(stroke);
+      const WaytatorStroke *again[] = { held };
+      double more_x = wanted_x - dx;
+      double more_y = wanted_y - dy;
+
+      waytator_stroke_move(held, dx, dy);
+      if (hypot(more_x, more_y) > 2.0 && waytator_video_reach_hold_step(&place, again, 1, &more_x, &more_y))
+        g_assert_true((more_x == 0.0 && more_y == 0.0) || hypot(more_x, more_y) > 1e-6);
+    }
     off = hypot(dx - wanted_x, dy - wanted_y);
     if (test_is_in_reach(&place, stroke, wanted_x, wanted_y))
       g_assert_cmpfloat(off, ==, 0.0);

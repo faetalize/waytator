@@ -415,6 +415,17 @@ waytator_video_reach_does_for_all(const GArray                *reaches,
   return TRUE;
 }
 
+//what is left of a step by rounding is none, or pushing something against an edge again would count as moving it
+static void
+waytator_video_reach_settle_step(double *dx,
+                                 double *dy)
+{
+  if (hypot(*dx, *dy) <= WAYTATOR_VIDEO_REACH_SLACK) {
+    *dx = 0.0;
+    *dy = 0.0;
+  }
+}
+
 gboolean
 waytator_video_reach_hold_step(const WaytatorVideoPlace    *place,
                                const WaytatorStroke *const *strokes,
@@ -445,6 +456,7 @@ waytator_video_reach_hold_step(const WaytatorVideoPlace    *place,
     if (!held) {
       *dx = x;
       *dy = y;
+      waytator_video_reach_settle_step(dx, dy);
       return TRUE;
     }
   }
@@ -464,6 +476,7 @@ waytator_video_reach_hold_step(const WaytatorVideoPlace    *place,
     }
     *dx *= low;
     *dy *= low;
+    waytator_video_reach_settle_step(dx, dy);
     return TRUE;
   }
   return FALSE;
