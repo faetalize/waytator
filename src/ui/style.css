@@ -1107,3 +1107,9 @@ preferencesgroup.flash {
   border-radius: 12px;
   box-shadow: 0 0 0 3px alpha(@accent_color, 0.55);
 }
+
+/* Preferences: when the keys typed into its field can't be listened for, recording some others is the way out and not
+   what is wrong */
+row.entry.error .record-shortcut {
+  color: var(--window-fg-color);
+}

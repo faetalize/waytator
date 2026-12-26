@@ -1680,6 +1680,39 @@ test_full_list(Fixture      *fixture,
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+static GdkRGBA
+get_color(GtkWidget *widget)
+{
+  GdkRGBA color;
+
+  gtk_widget_get_color(widget, &color);
+  return color;
+}
+
+//the field is what is wrong, and Record is a way out of it
+static void
+test_record_stays_calm(Fixture      *fixture,
+                       gconstpointer data)
+{
+  WaytatorWindow *window = open_add_dialog("");
+  GtkWidget *row = find_in_windows(ADW_TYPE_ENTRY_ROW, "Shortcut");
+  GtkWidget *record = find_widget(row, GTK_TYPE_TOGGLE_BUTTON, "Record");
+  const GdkRGBA row_before = get_color(row);
+  const GdkRGBA before = get_color(record);
+  GdkRGBA after;
+
+  (void) fixture;
+  (void) data;
+
+  assert_turned_down("t", "_Add", "Add Ctrl, Alt or Super");
+  after = get_color(row);
+  g_assert_false(gdk_rgba_equal(&after, &row_before));
+  after = get_color(record);
+  g_test_message("%s, then %s", gdk_rgba_to_string(&before), gdk_rgba_to_string(&after));
+  g_assert_true(gdk_rgba_equal(&after, &before));
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 static const char pkexec[] =
   "#!/bin/sh\n"
   "echo $$ > \"$WAYTATOR_TEST_PID\"\n"
@@ -1746,6 +1779,7 @@ add_tests(void)
   ADD("preferences", test_preferences);
   ADD("label-in-the-keys", test_label_in_the_keys);
   ADD("full-list", test_full_list);
+  ADD("record-stays-calm", test_record_stays_calm);
 }
 
 int

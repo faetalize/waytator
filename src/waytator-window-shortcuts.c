@@ -349,6 +349,7 @@ waytator_shortcut_dialog_open(WaytatorShortcutList *list,
   adw_entry_row_set_activates_default(self->keys_row, TRUE);
   adw_entry_row_set_activates_default(self->label_row, TRUE);
   gtk_widget_set_valign(GTK_WIDGET(self->catch_button), GTK_ALIGN_CENTER);
+  gtk_widget_add_css_class(GTK_WIDGET(self->catch_button), "record-shortcut");
   adw_entry_row_add_suffix(self->keys_row, GTK_WIDGET(self->catch_button));
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), GTK_WIDGET(self->keys_row));
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), GTK_WIDGET(self->label_row));
