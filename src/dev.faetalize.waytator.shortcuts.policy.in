@@ -8,8 +8,8 @@
        auth_admin rather than auth_admin_keep: it asks for every recording, and nothing else started meanwhile gets the same
        for free. nobody who isn't sitting at the machine is asked at all -->
   <action id="dev.faetalize.waytator.shortcuts">
-    <description>Show the shortcuts you press in a recording</description>
-    <message>Authentication is needed to show the shortcuts you press in the recording</message>
+    <description>Listen for your shortcuts while waytator records</description>
+    <message>Authentication is needed to listen for your shortcuts while waytator records</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
