@@ -628,6 +628,51 @@ test_ends(void)
   g_assert_cmpint(test_end(helper, NULL), ==, WAYTATOR_SHORTCUT_EXIT_FAILED);
 }
 
+//whoever started it can stop reading what it says and keep the pipe open. it still ends with its input
+static void
+test_ends_unread(void)
+{
+  struct input_event presses[64];
+  TestHelper *helper;
+  int waited = 0;
+  int status = 0;
+  int full = 0;
+
+  test_new_world();
+  test_add_keyboard();
+  helper = test_start(NULL, test_orders, -1);
+  test_expect(helper, "ready");
+  g_assert_cmpint(fcntl(helper->output, F_SETPIPE_SZ, 4096), >, 0);
+
+  //more than fits, until it doesn't read the keyboard any more either
+  for (guint i = 0; i < G_N_ELEMENTS(presses); i++)
+    presses[i] = test_event(i, EV_KEY, KEY_F12, 1);
+  while (full < 200) {
+    if (write(helper->keyboards[0], presses, sizeof presses) < 0) {
+      g_assert_cmpint(errno, ==, EAGAIN);
+      g_usleep(1000);
+      full++;
+    } else {
+      full = 0;
+    }
+  }
+
+  close(helper->input);
+  while (waitpid(helper->pid, &status, WNOHANG) == 0 && waited++ < 5000)
+    g_usleep(1000);
+  if (waited > 5000)
+    kill(helper->pid, SIGKILL);
+  g_assert_cmpint(waited, <=, 5000);
+  g_assert_true(WIFEXITED(status));
+  g_assert_cmpint(WEXITSTATUS(status), ==, WAYTATOR_SHORTCUT_EXIT_DONE);
+
+  close(helper->output);
+  close(helper->errors);
+  close(helper->keyboards[0]);
+  g_string_free(helper->said, TRUE);
+  g_free(helper);
+}
+
 static char *
 test_read_status(GPid        pid,
                  const char *name)
@@ -736,6 +781,7 @@ main(int   argc,
   g_test_add_func("/shortcut-helper/unplugged", test_unplugged);
   g_test_add_func("/shortcut-helper/picks-keyboards", test_picks_keyboards);
   g_test_add_func("/shortcut-helper/ends", test_ends);
+  g_test_add_func("/shortcut-helper/ends-unread", test_ends_unread);
   g_test_add_func("/shortcut-helper/rights", test_rights);
   g_test_add_func("/shortcut-helper/bad-users", test_bad_users);
 

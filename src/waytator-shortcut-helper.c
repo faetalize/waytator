@@ -13,7 +13,7 @@
 //  3. it gives root's rights up for good, before it reads the first key, and makes sure they are gone. from then on it runs as
 //     the user who started it, whom pkexec names in PKEXEC_UID, and in a group none of that user's programs are in
 //  4. it prints "ready", and the shortcuts as they are pressed
-//  5. it ends with its input, so it is gone when waytator is
+//  5. it ends with its input, so it is gone when waytator is, and doesn't wait for anybody to read what it said before that
 //
 //it starts no program, writes no file, takes no arguments and looks at nothing else in its environment. started by somebody
 //who may read the keyboards anyway it does the same without step 3 having anything to give up, and it doesn't run for a root
@@ -68,6 +68,19 @@ read_orders(WaytatorShortcutOrders *orders)
     }
   }
   return refusal;
+}
+
+//one line of what it has to tell. stdin ending goes before a reader that takes its time or has stopped reading, and leaves the
+//line unsaid. there is room for a line in any pipe that has any
+static void
+say(const char *line)
+{
+  struct pollfd fds[] = { { .fd = STDOUT_FILENO, .events = POLLOUT }, { .fd = STDIN_FILENO, .events = POLLIN } };
+
+  while (poll(fds, 2, -1) < 0 && errno == EINTR)
+    ;
+  if (fds[1].revents == 0 && write(STDOUT_FILENO, line, strlen(line)) < 0)
+    exit(fail(WAYTATOR_SHORTCUT_EXIT_FAILED, "nobody hears what it has to say"));
 }
 
 //asks the kernel which modifiers are down
@@ -174,8 +187,12 @@ read_keyboard(const WaytatorShortcutOrders *orders,
       continue;
 
     index = waytator_shortcut_press(orders, held, keyboard, event->code, event->value);
-    if (index >= 0)
-      printf("%lld %d\n", event->input_event_sec * 1000000LL + event->input_event_usec, index);
+    if (index >= 0) {
+      char line[64];
+
+      snprintf(line, sizeof line, "%lld %d\n", event->input_event_sec * 1000000LL + event->input_event_usec, index);
+      say(line);
+    }
   }
   return true;
 }
@@ -190,12 +207,12 @@ listen_for_shortcuts(const WaytatorShortcutOrders *orders,
   //stdin comes after the keyboards
   fds[n_keyboards] = (struct pollfd) { .fd = STDIN_FILENO, .events = POLLIN };
 
-  puts("ready");
-  while (fflush(stdout) == 0) {
+  say("ready\n");
+  for (;;) {
     if (poll(fds, n_keyboards + 1, -1) < 0) {
       if (errno == EINTR)
         continue;
-      break;
+      return false;
     }
     if (fds[n_keyboards].revents != 0)
       return true;
@@ -209,7 +226,6 @@ listen_for_shortcuts(const WaytatorShortcutOrders *orders,
       }
     }
   }
-  return false;
 }
 
 int
