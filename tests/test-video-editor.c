@@ -465,6 +465,22 @@ test_find_entry(TestEditor *test)
   return NULL;
 }
 
+//what a shortcut does, in a field of its own under the one for the keys
+static GtkWidget *
+test_find_label(TestEditor *test)
+{
+  return gtk_widget_get_next_sibling(gtk_widget_get_parent(test_find_entry(test)));
+}
+
+static gboolean
+test_has_keyboard(TestEditor *test,
+                  GtkWidget  *widget)
+{
+  GtkWidget *focus = gtk_root_get_focus(GTK_ROOT(test->window));
+
+  return focus != NULL && gtk_widget_is_ancestor(focus, widget);
+}
+
 //--- the strip
 
 //the tools of the footage and those to annotate with take each other's place, with the button, a tool's key and Escape
@@ -1703,7 +1719,7 @@ test_is_listening(GtkWidget *entry)
   return g_strcmp0(gtk_entry_get_placeholder_text(GTK_ENTRY(entry)), "Press a shortcut") == 0;
 }
 
-//the popover for a shortcut listens until a whole one was pressed and let go of, and then gives the keyboard to its entry
+//the popover for a shortcut listens until a whole one was pressed and let go of, and then asks what it does
 static void
 test_records_a_shortcut(void)
 {
@@ -1733,6 +1749,7 @@ test_records_a_shortcut(void)
   test_listen_key(popover, "key-released", GDK_KEY_Control_L, GDK_CONTROL_MASK);
   g_assert_false(test_is_listening(entry));
   g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, "Ctrl+Q");
+  g_assert_true(test_has_keyboard(test, test_find_label(test)));
   g_assert_cmpuint(test_n_objects(test), ==, 0);
 
   //again, and off before there was one: the first is still there
@@ -1760,6 +1777,7 @@ test_records_again_with_a_label(void)
 {
   g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
   GtkEditable *entry;
+  GtkEditable *label;
   GtkWidget *popover;
 
   test_press_key(test, GDK_KEY_y, 0);
@@ -1767,19 +1785,64 @@ test_records_again_with_a_label(void)
   test_wait(test_find_entry(test) != NULL);
   entry = GTK_EDITABLE(test_find_entry(test));
   popover = gtk_widget_get_ancestor(GTK_WIDGET(entry), GTK_TYPE_POPOVER);
+  label = GTK_EDITABLE(test_find_label(test));
   gtk_widget_grab_focus(GTK_WIDGET(entry));
-  gtk_editable_set_text(entry, "Super+T: Open: terminal");
+  gtk_editable_set_text(entry, "Super+T");
+  gtk_editable_set_text(label, "Open: terminal");
 
   test_click(gtk_widget_get_next_sibling(GTK_WIDGET(entry)));
   g_assert_cmpstr(gtk_editable_get_text(entry), ==, "");
   test_listen_key(popover, "key-pressed", GDK_KEY_Control_L, 0);
-  g_assert_cmpstr(gtk_editable_get_text(entry), ==, "Ctrl: Open: terminal");
+  g_assert_cmpstr(gtk_editable_get_text(entry), ==, "Ctrl+");
   test_listen_key(popover, "key-pressed", GDK_KEY_colon, GDK_CONTROL_MASK);
   test_listen_key(popover, "key-released", GDK_KEY_colon, GDK_CONTROL_MASK);
   test_listen_key(popover, "key-released", GDK_KEY_Control_L, GDK_CONTROL_MASK);
-  g_assert_cmpstr(gtk_editable_get_text(entry), ==, "Ctrl+:: Open: terminal");
-  g_signal_emit_by_name(entry, "activate");
+  g_assert_cmpstr(gtk_editable_get_text(entry), ==, "Ctrl+:");
+  g_assert_cmpstr(gtk_editable_get_text(label), ==, "Open: terminal");
+  g_signal_emit_by_name(label, "activate");
   g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Ctrl+:: Open: terminal");
+}
+
+//a label alone is no shortcut. Enter goes to what is missing rather than throwing the label away
+static void
+test_a_label_needs_its_keys(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkWidget *entry;
+  GtkWidget *label;
+
+  test_press_key(test, GDK_KEY_y, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  entry = test_find_entry(test);
+  label = test_find_label(test);
+
+  //clicking into it is for typing too
+  gtk_widget_grab_focus(label);
+  g_assert_false(test_is_listening(entry));
+  gtk_editable_set_text(GTK_EDITABLE(label), "Open terminal");
+  g_signal_emit_by_name(label, "activate");
+  g_assert_true(test_find_entry(test) == entry);
+  g_assert_true(test_has_keyboard(test, entry));
+  g_assert_cmpuint(test_n_objects(test), ==, 0);
+
+  gtk_editable_set_text(GTK_EDITABLE(entry), "Super+T");
+  g_signal_emit_by_name(entry, "activate");
+  g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Super+T: Open terminal");
+
+  //the next one starts without it, and a text has none
+  test_wait(test_find_entry(test) == NULL);
+  test_press_key(test, GDK_KEY_Right, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(label)), ==, "");
+  gtk_popover_popdown(GTK_POPOVER(gtk_widget_get_ancestor(entry, GTK_TYPE_POPOVER)));
+  test_press_key(test, GDK_KEY_t, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  g_assert_false(gtk_widget_get_visible(label));
+  gtk_editable_set_text(GTK_EDITABLE(entry), "Super+T: words");
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, "Super+T: words");
 }
 
 //the button takes a click at any time, also while it listens already. one that wasn't sensitive then would miss the next
@@ -1967,6 +2030,7 @@ test_fields_have_names(void)
   test_send_key(GDK_KEY_Return, 0);
   test_wait(test_find_entry(test) != NULL);
   test_assert_named(test_find_entry(test), "Shortcut");
+  test_assert_named(test_find_label(test), "Label");
 
   test_assert_named(test->window->width_scale, "Size");
   test_assert_named(test->window->text_size_spin, "Size");
@@ -2252,29 +2316,32 @@ static void
 test_changes_a_label(void)
 {
   g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
-  GtkWidget *entry;
+  GtkWidget *label;
   int from;
   int to;
 
   test_press_key(test, GDK_KEY_y, 0);
   test_send_key(GDK_KEY_Return, 0);
   test_wait(test_find_entry(test) != NULL);
-  gtk_editable_set_text(GTK_EDITABLE(test_find_entry(test)), "Super+T: Open terminal");
-  g_signal_emit_by_name(test_find_entry(test), "activate");
+  //written in one, as the README and a recording do, it goes where it belongs
+  gtk_editable_set_text(GTK_EDITABLE(test_find_entry(test)), "super+t: Open terminal");
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(test_find_entry(test))), ==, "Super+T");
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(test_find_label(test))), ==, "Open terminal");
+  g_assert_true(test_has_keyboard(test, test_find_label(test)));
+  g_signal_emit_by_name(test_find_label(test), "activate");
   test_wait(test_find_entry(test) == NULL);
   g_assert_true(g_str_has_prefix(test_scope(test), "Open terminal, 1.50 s"));
 
   test_send_key(GDK_KEY_Return, 0);
   test_wait(test_find_entry(test) != NULL);
-  entry = test_find_entry(test);
-  g_assert_true(gtk_editable_get_selection_bounds(GTK_EDITABLE(entry), &from, &to));
-  {
-    g_autofree char *picked = gtk_editable_get_chars(GTK_EDITABLE(entry), from, to);
-
-    g_assert_cmpstr(picked, ==, "Open terminal");
-  }
-  gtk_editable_set_text(GTK_EDITABLE(entry), "Super+T");
-  g_signal_emit_by_name(entry, "activate");
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(test_find_entry(test))), ==, "Super+T");
+  label = test_find_label(test);
+  g_assert_true(test_has_keyboard(test, label));
+  g_assert_true(gtk_editable_get_selection_bounds(GTK_EDITABLE(label), &from, &to));
+  g_assert_cmpint(from, ==, 0);
+  g_assert_cmpint(to, ==, 13);
+  gtk_editable_set_text(GTK_EDITABLE(label), "");
+  g_signal_emit_by_name(label, "activate");
   test_wait(test_find_entry(test) == NULL);
   g_assert_true(g_str_has_prefix(test_scope(test), "Keys, 1.50 s"));
 
@@ -2383,6 +2450,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/writes-a-text", test_writes_a_text);
   g_test_add_func("/video-editor/records-a-shortcut", test_records_a_shortcut);
   g_test_add_func("/video-editor/records-again-with-a-label", test_records_again_with_a_label);
+  g_test_add_func("/video-editor/a-label-needs-its-keys", test_a_label_needs_its_keys);
   g_test_add_func("/video-editor/records-again-and-again", test_records_again_and_again);
   g_test_add_func("/video-editor/a-lost-key-is-let-go", test_a_lost_key_is_let_go);
   g_test_add_func("/video-editor/borrows-the-desktops-shortcuts", test_borrows_the_desktops_shortcuts);
