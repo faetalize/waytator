@@ -1284,6 +1284,58 @@ test_helper_dies(Fixture      *fixture,
   g_assert_nonnull(strstr(said->str, gone));
 }
 
+//the window that has a video, NULL for none
+static WaytatorWindow *
+find_video_window(void)
+{
+  for (GList *link = gtk_application_get_windows(GTK_APPLICATION(test_app)); link != NULL; link = link->next) {
+    if (WAYTATOR_IS_WINDOW(link->data) && WAYTATOR_WINDOW(link->data)->video_editor != NULL
+        && waytator_video_editor_get_edit(WAYTATOR_VIDEO_EDITOR(WAYTATOR_WINDOW(link->data)->video_editor)) != NULL)
+      return link->data;
+  }
+  return NULL;
+}
+
+static gboolean
+has_video_window(void)
+{
+  ended.window = find_video_window();
+  return ended.window != NULL;
+}
+
+//all of it from the button of a window, which opens the recording itself and has it copied once the shortcuts are on it. only
+//when recordings are copied at all
+static void
+test_from_a_window(Fixture      *fixture,
+                   gconstpointer data)
+{
+  const gboolean copy = GPOINTER_TO_INT(data);
+  WaytatorWindow *window;
+
+  write_settings(TRUE, "Super+T: Open terminal;", TRUE);
+  write_copy_setting(copy);
+  window = waytator_window_new(test_app);
+  gtk_window_present(GTK_WINDOW(window));
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.record-area", NULL);
+  wait_until(is_recording);
+  run_for(300);
+  press(fixture);
+  run_for(700);
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.record-area", NULL);
+  wait_until(has_video_window);
+  if (copy) {
+    wait_until(has_window_exported);
+    assert_caps(fixture->copied, TRUE);
+  } else {
+    run_for(1000);
+    g_assert_false(is_copied());
+    g_assert_false(waytator_video_editor_is_exporting(WAYTATOR_VIDEO_EDITOR(ended.window->video_editor)));
+  }
+  g_assert_cmpstr(said->str, ==, "");
+  if (ended.window != window)
+    gtk_window_destroy(GTK_WINDOW(window));
+}
+
 static gboolean
 are_both_over(void)
 {
@@ -1903,6 +1955,9 @@ add_tests(void)
   ADD("next-is-first", test_next_is_first);
   g_test_add("/recording-shortcuts/helper-dies/editor", Fixture, GINT_TO_POINTER(FALSE), set_up, test_helper_dies, tear_down);
   g_test_add("/recording-shortcuts/helper-dies/notify", Fixture, GINT_TO_POINTER(TRUE), set_up, test_helper_dies, tear_down);
+  g_test_add("/recording-shortcuts/from-a-window", Fixture, GINT_TO_POINTER(TRUE), set_up, test_from_a_window, tear_down);
+  g_test_add("/recording-shortcuts/from-a-window-without-copy", Fixture, GINT_TO_POINTER(FALSE), set_up, test_from_a_window,
+             tear_down);
   ADD("export-fails", test_export_fails);
   ADD("overlay", test_overlay);
   ADD("preferences", test_preferences);

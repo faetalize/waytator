@@ -5707,26 +5707,36 @@ waytator_window_capture_action(GtkWidget  *widget,
                                 NULL);
 }
 
+gboolean
+waytator_window_show_recording(WaytatorWindow *self,
+                               GFile          *file,
+                               gboolean        copy,
+                               GError        **error)
+{
+  g_return_val_if_fail(WAYTATOR_IS_WINDOW(self), FALSE);
+
+  if (!waytator_window_open_file(self, file, error)) {
+    if (!gtk_widget_get_visible(GTK_WIDGET(self)))
+      gtk_window_destroy(GTK_WINDOW(self));
+    return FALSE;
+  }
+
+  if (copy)
+    waytator_window_copy_video_once_open(self);
+  gtk_window_present(GTK_WINDOW(self));
+  return TRUE;
+}
+
 //the finished recording opens in a window of its own, the one that asked for it may be busy with something else
 static void
 waytator_window_recording_edit(GFile   *file,
                                gboolean copy,
                                gpointer user_data)
 {
-  WaytatorWindow *window = waytator_window_for_new_image(GTK_APPLICATION(user_data));
   g_autoptr(GError) error = NULL;
 
-  if (!waytator_window_open_file(window, file, &error)) {
+  if (!waytator_window_show_recording(waytator_window_for_new_image(GTK_APPLICATION(user_data)), file, copy, &error))
     g_printerr("Error opening recording: %s\n", error->message);
-    //a window made just for this file has no reason to stay
-    if (!gtk_widget_get_visible(GTK_WIDGET(window)))
-      gtk_window_destroy(GTK_WINDOW(window));
-    return;
-  }
-
-  if (copy)
-    waytator_window_copy_video_once_open(window);
-  gtk_window_present(GTK_WINDOW(window));
 }
 
 //a recording started from a window, for what its end leads to

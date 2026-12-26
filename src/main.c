@@ -412,14 +412,8 @@ app_edit_recording(GFile   *file,
   window = waytator_window_for_new_image(GTK_APPLICATION(overrides->app));
   app_apply_overrides(window, overrides->close_on_copy, (const char *const *) overrides->shortcuts);
 
-  if (!waytator_window_open_file(window, file, &error)) {
+  if (!waytator_window_show_recording(window, file, copy, &error))
     g_printerr("Error loading the recording: %s\n", error->message);
-    return;
-  }
-
-  if (copy)
-    waytator_window_copy_video_once_open(window);
-  gtk_window_present(GTK_WINDOW(window));
 }
 
 //an image or video piped in, read while the main loop goes on. the launch that sent it waits for its exit status

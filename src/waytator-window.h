@@ -32,6 +32,12 @@ void waytator_window_open_capture(WaytatorWindow *self,
                                   gboolean        to_folder);
 //for the video that is on its way in this window: it is copied as soon as it is there, the way Copy does it but staying open
 void waytator_window_copy_video_once_open(WaytatorWindow *self);
+//shows a finished recording in self, which comes from waytator_window_for_new_image, and has it copied once it is open with
+//copy, see WaytatorRecordingEditFunc. a window made just for a file that can't be opened goes again
+gboolean waytator_window_show_recording(WaytatorWindow *self,
+                                        GFile          *file,
+                                        gboolean        copy,
+                                        GError        **error);
 gboolean waytator_window_is_empty(WaytatorWindow *self);
 WaytatorWindow *waytator_window_for_new_image(GtkApplication *app);
 //takes early, which may be NULL, and lets it go if the capture has to wait for something after all
