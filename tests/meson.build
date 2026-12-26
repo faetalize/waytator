@@ -635,6 +635,7 @@ test('shortcut-listener', test_shortcut_listener, depends: shortcut_test_helper)
 test_recording_shortcuts = executable(
   'test-recording-shortcuts',
   'test-recording-shortcuts.c',
+  'window-input.c',
   'window-test.c',
   include_directories: waytator_include,
   c_args: [waytator_c_args, '-DTEST_SHORTCUT_HELPER="@0@"'.format(shortcut_test_helper.full_path())],

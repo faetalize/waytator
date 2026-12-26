@@ -296,6 +296,24 @@ waytator_shortcut_list_replace(WaytatorShortcutList *list,
   waytator_shortcut_list_rebuild(list);
 }
 
+//the row that adds has the keyboard again, further down than it was. the first frame puts it there, and the second scrolls to
+//it
+static gboolean
+waytator_shortcut_list_show_add_row(GtkWidget     *add_row,
+                                    GdkFrameClock *clock,
+                                    gpointer       user_data)
+{
+  const gint64 *begun = user_data;
+  GtkWidget *viewport = gtk_widget_get_ancestor(add_row, GTK_TYPE_VIEWPORT);
+
+  if (gdk_frame_clock_get_frame_counter(clock) <= *begun + 1)
+    return G_SOURCE_CONTINUE;
+
+  if (viewport != NULL)
+    gtk_viewport_scroll_to(GTK_VIEWPORT(viewport), add_row, NULL);
+  return G_SOURCE_REMOVE;
+}
+
 static void
 waytator_shortcut_dialog_accept(WaytatorShortcutDialog *self)
 {
@@ -305,6 +323,12 @@ waytator_shortcut_dialog_accept(WaytatorShortcutDialog *self)
     return;
 
   waytator_shortcut_list_replace(self->list, self->original, text);
+  if (self->original == NULL && gtk_widget_get_frame_clock(self->list->add_row) != NULL) {
+    const gint64 now = gdk_frame_clock_get_frame_counter(gtk_widget_get_frame_clock(self->list->add_row));
+
+    gtk_widget_add_tick_callback(self->list->add_row, waytator_shortcut_list_show_add_row,
+                                 g_memdup2(&now, sizeof now), g_free);
+  }
   adw_dialog_close(self->dialog);
 }
 
@@ -517,22 +541,19 @@ static void
 waytator_shortcut_list_rebuild(WaytatorShortcutList *list)
 {
   char **shortcuts = list->window->settings.recording_shortcuts;
+  //the group itself only adds at the end, and the row that is there would lose the keyboard if it was taken out
+  GtkListBox *box = GTK_LIST_BOX(gtk_widget_get_ancestor(list->add_row, GTK_TYPE_LIST_BOX));
 
   for (guint i = 0; i < list->rows->len; i++)
     adw_preferences_group_remove(list->group, g_ptr_array_index(list->rows, i));
   g_ptr_array_set_size(list->rows, 0);
 
-  g_object_ref(list->add_row);
-  if (gtk_widget_get_parent(list->add_row) != NULL)
-    adw_preferences_group_remove(list->group, list->add_row);
   for (guint i = 0; shortcuts[i] != NULL; i++) {
     GtkWidget *row = waytator_shortcut_list_new_row(list, shortcuts[i]);
 
     g_ptr_array_add(list->rows, row);
-    adw_preferences_group_add(list->group, row);
+    gtk_list_box_insert(box, row, gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(list->add_row)));
   }
-  adw_preferences_group_add(list->group, list->add_row);
-  g_object_unref(list->add_row);
 }
 
 static void
@@ -590,6 +611,7 @@ waytator_window_new_recorded_shortcuts_group(WaytatorWindow *self)
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(list->add_row), "Add shortcut");
   adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(list->add_row), "list-add-symbolic");
   g_signal_connect(list->add_row, "activated", G_CALLBACK(waytator_shortcut_list_add), list);
+  adw_preferences_group_add(group, list->add_row);
   waytator_shortcut_list_rebuild(list);
   return group;
 }

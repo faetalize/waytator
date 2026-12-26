@@ -23,6 +23,7 @@
 #include "waytator-video-editor.h"
 #include "waytator-video-source.h"
 #include "waytator-video-view.h"
+#include "window-input.h"
 #include "window-test.h"
 
 #define WIDTH 640
@@ -56,7 +57,7 @@ run_for(guint milliseconds)
   }
 }
 
-//----- the keyboard, which has the three keys of Super+Shift+T
+//----- the keyboard, which has the few keys that are needed here
 
 GSubprocess *__real_g_subprocess_launcher_spawnv(GSubprocessLauncher *launcher, const char *const *argv, GError **error);
 GSubprocess *__wrap_g_subprocess_launcher_spawnv(GSubprocessLauncher *launcher, const char *const *argv, GError **error);
@@ -83,7 +84,9 @@ __wrap_g_subprocess_launcher_spawnv(GSubprocessLauncher *launcher,
 static const struct {
   guint code;
   guint keyval;
-} keyboard[] = { { 125, GDK_KEY_Super_L }, { 42, GDK_KEY_Shift_L }, { 20, GDK_KEY_t } };
+} keyboard[] = { { 125, GDK_KEY_Super_L }, { 42, GDK_KEY_Shift_L }, { 20, GDK_KEY_t },
+  { 30, GDK_KEY_a }, { 48, GDK_KEY_b }, { 46, GDK_KEY_c }, { 32, GDK_KEY_d }, { 18, GDK_KEY_e }, { 33, GDK_KEY_f },
+  { 34, GDK_KEY_g }, { 35, GDK_KEY_h } };
 
 gboolean
 __wrap_gdk_display_map_keyval(GdkDisplay    *display,
@@ -1590,13 +1593,20 @@ static WaytatorWindow *
 open_add_dialog(const char *shortcuts)
 {
   WaytatorWindow *window;
+  GtkWidget *row;
 
   write_settings(TRUE, shortcuts, TRUE);
   window = waytator_window_new(test_app);
   gtk_window_present(GTK_WINDOW(window));
   gtk_widget_activate_action(GTK_WIDGET(window), "win.preferences", NULL);
+  row = find_in_windows(ADW_TYPE_BUTTON_ROW, "Add shortcut");
+  adw_preferences_dialog_set_visible_page(ADW_PREFERENCES_DIALOG(gtk_widget_get_ancestor(row, ADW_TYPE_PREFERENCES_DIALOG)),
+                                          ADW_PREFERENCES_PAGE(gtk_widget_get_ancestor(row, ADW_TYPE_PREFERENCES_PAGE)));
+  run_for(400);
+  //by the keyboard, which gets to it first
+  gtk_widget_grab_focus(row);
   run_for(100);
-  g_signal_emit_by_name(find_in_windows(ADW_TYPE_BUTTON_ROW, "Add shortcut"), "activated");
+  gtk_widget_activate(row);
   run_for(400);
   return window;
 }
@@ -1758,6 +1768,48 @@ test_spoken(Fixture      *fixture,
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+static gboolean
+is_in_view(GtkWidget *widget)
+{
+  GtkWidget *scroller = gtk_widget_get_ancestor(widget, GTK_TYPE_SCROLLED_WINDOW);
+  graphene_rect_t box;
+
+  g_assert_nonnull(scroller);
+  g_assert_true(gtk_widget_compute_bounds(widget, scroller, &box));
+  g_test_message("from %.0f to %.0f of %d", box.origin.y, box.origin.y + box.size.height, gtk_widget_get_height(scroller));
+  return box.origin.y >= 0 && box.origin.y + box.size.height <= gtk_widget_get_height(scroller);
+}
+
+//every one that is added pushes the row that adds the next one further down, and that stays where it can be clicked and seen
+//to have the keyboard
+static void
+test_adds_on_and_on(Fixture      *fixture,
+                    gconstpointer data)
+{
+  WaytatorWindow *window;
+
+  (void) fixture;
+  (void) data;
+
+  //a window only goes on drawing for somebody who looks
+  test_wire_open();
+  window = open_add_dialog("");
+  for (char key = 'A'; key <= 'H'; key++) {
+    g_autofree char *shortcut = g_strdup_printf("Super+%c", key);
+    GtkWidget *row;
+
+    type(shortcut, "Something");
+    test_click(find_in_windows(GTK_TYPE_BUTTON, "_Add"));
+    run_for(600);
+    row = find_in_windows(ADW_TYPE_BUTTON_ROW, "Add shortcut");
+    g_assert_true(has_focus(row));
+    g_assert_true(is_in_view(row));
+    gtk_widget_activate(row);
+    run_for(400);
+  }
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 static const char pkexec[] =
   "#!/bin/sh\n"
   "echo $$ > \"$WAYTATOR_TEST_PID\"\n"
@@ -1826,6 +1878,7 @@ add_tests(void)
   ADD("full-list", test_full_list);
   ADD("record-stays-calm", test_record_stays_calm);
   ADD("spoken", test_spoken);
+  ADD("adds-on-and-on", test_adds_on_and_on);
 }
 
 int
