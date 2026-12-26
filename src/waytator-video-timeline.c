@@ -288,6 +288,7 @@ enum {
   SIGNAL_SELECTION_CHANGED,
   SIGNAL_OBJECTS_SELECTION_CHANGED,
   SIGNAL_OBJECTS_CLICKED,
+  SIGNAL_OBJECTS_DROPPED,
   SIGNAL_OBJECT_ACTIVATED,
   N_SIGNALS,
 };
@@ -4105,6 +4106,14 @@ waytator_video_timeline_settle_chip(WaytatorVideoTimeline *self,
   waytator_video_timeline_want(self, held);
 }
 
+gboolean
+waytator_video_timeline_is_dragging_objects(WaytatorVideoTimeline *self)
+{
+  g_return_val_if_fail(WAYTATOR_IS_VIDEO_TIMELINE(self), FALSE);
+
+  return waytator_video_timeline_drags_objects(self) && self->drag.objects != NULL;
+}
+
 //lets go of whatever is held, keeping what the drag has done to the edit, or with call_off taking it back
 static void
 waytator_video_timeline_end_drag(WaytatorVideoTimeline *self,
@@ -4115,6 +4124,7 @@ waytator_video_timeline_end_drag(WaytatorVideoTimeline *self,
   const gboolean grouped = self->drag.grouped;
   const gboolean held_lanes = self->drag.lanes != NULL;
   const gboolean carried = waytator_video_timeline_drags_objects(self) && self->drag.landings != NULL;
+  const gboolean dropped = waytator_video_timeline_is_dragging_objects(self);
   const guint object = self->drag.hit.object;
   const double scrolled = self->scrolled;
   int landing = 0;
@@ -4164,6 +4174,8 @@ waytator_video_timeline_end_drag(WaytatorVideoTimeline *self,
     waytator_video_timeline_invalidate(self);
   waytator_video_timeline_set_cursor(self);
   gtk_widget_queue_draw(GTK_WIDGET(self));
+  if (dropped)
+    g_signal_emit(self, waytator_video_timeline_signals[SIGNAL_OBJECTS_DROPPED], 0);
 }
 
 //a click on a block selects it, or with ctrl adds it to the selection or takes it out
@@ -4797,6 +4809,15 @@ waytator_video_timeline_class_init(WaytatorVideoTimelineClass *klass)
                                                                                    G_TYPE_NONE,
                                                                                    0);
   waytator_video_timeline_signals[SIGNAL_OBJECTS_CLICKED] = g_signal_new("objects-clicked",
+                                                                         G_TYPE_FROM_CLASS(klass),
+                                                                         G_SIGNAL_RUN_LAST,
+                                                                         0,
+                                                                         NULL,
+                                                                         NULL,
+                                                                         NULL,
+                                                                         G_TYPE_NONE,
+                                                                         0);
+  waytator_video_timeline_signals[SIGNAL_OBJECTS_DROPPED] = g_signal_new("objects-dropped",
                                                                          G_TYPE_FROM_CLASS(klass),
                                                                          G_SIGNAL_RUN_LAST,
                                                                          0,

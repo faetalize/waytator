@@ -443,8 +443,14 @@ struct _WaytatorVideoEditor {
   double clicked_y;
   //that second click is on its way
   gboolean clicked_again;
+  //where and when a button or finger was last let go of, for a click that the rail tells of
+  double released_x;
+  double released_y;
+  guint32 released_time;
   //set while the rail is told what is selected on the video, so it isn't taken for a choice made on the rail
   gboolean telling_rail;
+  //chips that brought no tools with them yet, since they are being dragged
+  gboolean rail_waits;
 
   GCancellable *export_cancellable;
   //what Copy last made of the open video
@@ -1482,6 +1488,9 @@ waytator_video_editor_pressed(GtkEventControllerLegacy *controller,
 
   (void) controller;
 
+  if ((type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END)
+      && gdk_event_get_position(event, &self->released_x, &self->released_y))
+    self->released_time = gdk_event_get_time(event);
   if ((type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN)
       && self->adjusting == self->options_slot
       && !waytator_video_editor_is_step(waytator_video_editor_get_option_button(self, event)))
@@ -1913,6 +1922,24 @@ waytator_video_editor_take_rail_selection(WaytatorVideoEditor *self)
     waytator_video_annotate_set_selected(self->annotate, ids, n);
 }
 
+//a click on a chip that brings the tools can move the timeline out from under the pointer, and the second click of a double
+//one is still meant for the chip
+static void
+waytator_video_editor_take_rail_click(WaytatorVideoEditor *self)
+{
+  const gboolean annotated = self->annotating;
+  guint n;
+
+  waytator_video_editor_take_rail_selection(self);
+  if (annotated || !self->annotating || waytator_video_timeline_get_selected_objects(self->timeline, &n) == NULL)
+    return;
+
+  self->clicked_object = waytator_video_timeline_get_selected_objects(self->timeline, &n)[0];
+  self->clicked_x = self->released_x;
+  self->clicked_y = self->released_y;
+  self->clicked_time = self->released_time;
+}
+
 static void
 waytator_video_editor_objects_selection_changed(WaytatorVideoTimeline *timeline,
                                                 gpointer               user_data)
@@ -1921,9 +1948,27 @@ waytator_video_editor_objects_selection_changed(WaytatorVideoTimeline *timeline,
 
   (void) timeline;
 
-  if (!self->telling_rail)
-    waytator_video_editor_take_rail_selection(self);
+  //the tools take room from the timeline of a short window, which would move under the pointer that drags on it
+  if (!self->telling_rail && !self->annotating && waytator_video_timeline_is_dragging_objects(timeline))
+    self->rail_waits = TRUE;
+  else if (!self->telling_rail)
+    waytator_video_editor_take_rail_click(self);
   waytator_video_editor_update_controls(self);
+}
+
+static void
+waytator_video_editor_objects_dropped(WaytatorVideoTimeline *timeline,
+                                      gpointer               user_data)
+{
+  WaytatorVideoEditor *self = WAYTATOR_VIDEO_EDITOR(user_data);
+
+  (void) timeline;
+
+  if (!self->rail_waits)
+    return;
+
+  self->rail_waits = FALSE;
+  waytator_video_editor_take_rail_selection(self);
 }
 
 static void
@@ -3695,6 +3740,7 @@ waytator_video_editor_init(WaytatorVideoEditor *self)
   g_signal_connect(self->timeline, "objects-selection-changed",
                    G_CALLBACK(waytator_video_editor_objects_selection_changed), self);
   g_signal_connect(self->timeline, "objects-clicked", G_CALLBACK(waytator_video_editor_objects_clicked), self);
+  g_signal_connect(self->timeline, "objects-dropped", G_CALLBACK(waytator_video_editor_objects_dropped), self);
   g_signal_connect(self->timeline, "object-activated", G_CALLBACK(waytator_video_editor_object_activated), self);
 }
 

@@ -1382,6 +1382,71 @@ test_delete_leaves_the_footage(void)
   g_assert_cmpint(test_duration(test), ==, 10 * WAYTATOR_VIDEO_SECOND);
 }
 
+//in a short window the tools for annotations take room from the timeline. the chip that brings them is let go of first, or
+//it would move out from under the pointer: dragged sideways onto another row, and clicked twice onto the footage
+static void
+test_a_chip_holds_still_in_a_short_window(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 700, 480);
+  GtkWidget *timeline = test_child(test, "timeline");
+  const WaytatorVideoPlacedObject *placed;
+  graphene_rect_t before;
+  double y;
+  gint64 start;
+
+  test_press_key(test, GDK_KEY_t, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  gtk_editable_set_text(GTK_EDITABLE(test_find_entry(test)), "One");
+  g_signal_emit_by_name(test_find_entry(test), "activate");
+  test_wait(test_find_entry(test) == NULL);
+  waytator_video_editor_set_annotating(test->editor, FALSE);
+  test_lay_out(test->window);
+  test_clock += 1000;
+
+  y = gtk_widget_get_height(timeline) - 10 - 64 + 10;
+  start = test_object(test, 0)->start;
+  g_assert_true(gtk_widget_compute_bounds(timeline, GTK_WIDGET(test->window), &before));
+  test_pointer(test, TEST_WIRE_MOVE, timeline, 60, y);
+  test_pointer(test, TEST_WIRE_PRESS, timeline, 60, y);
+  for (int i = 1; i <= 6; i++) {
+    graphene_rect_t now;
+
+    test_pointer(test, TEST_WIRE_MOVE, timeline, 60 + i * 5, y);
+    test_lay_out(test->window);
+    g_assert_true(gtk_widget_compute_bounds(timeline, GTK_WIDGET(test->window), &now));
+    g_assert_true(graphene_rect_equal(&now, &before));
+  }
+  placed = test_object(test, 0);
+  g_assert_cmpint(placed->start, >, start);
+  g_assert_cmpuint(placed->row, ==, 0);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+  test_pointer(test, TEST_WIRE_RELEASE, timeline, 90, y);
+  g_assert_true(waytator_video_editor_get_annotating(test->editor));
+  g_assert_cmpuint(test_n_selected(test), ==, 1);
+  test_lay_out(test->window);
+  g_assert_true(gtk_widget_compute_bounds(timeline, GTK_WIDGET(test->window), &before));
+
+  //the second click lands where the chip was
+  waytator_video_editor_set_annotating(test->editor, FALSE);
+  test_lay_out(test->window);
+  test_clock += 1000;
+  test_pointer(test, TEST_WIRE_MOVE, timeline, 95, y);
+  for (int i = 0; i < 2; i++) {
+    if (i == 1) {
+      test_lay_out(test->window);
+      g_assert_true(waytator_video_editor_get_annotating(test->editor));
+    }
+    test_send(test, (const gint32[]) { TEST_WIRE_PRESS, 0, test_clock += 20, test->surface, test->surface,
+                                       test->x, test->y, test->x, test->y, 0, 1 }, 11);
+    test_send(test, (const gint32[]) { TEST_WIRE_RELEASE, 0, test_clock += 20, test->surface, test->surface,
+                                       test->x, test->y, test->x, test->y, GDK_BUTTON1_MASK, 1 }, 11);
+  }
+  test_wait(test_find_entry(test) != NULL);
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(test_find_entry(test))), ==, "One");
+  g_assert_cmpuint(test_n_selected(test), ==, 1);
+}
+
 static guint
 test_selected(TestEditor *test)
 {
@@ -2175,6 +2240,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/strip-fits", test_strip_fits);
   g_test_add_func("/video-editor/keys-sit-in-their-buttons", test_keys_sit_in_their_buttons);
   g_test_add_func("/video-editor/footage-keys-do-what-their-buttons-do", test_footage_keys_do_what_their_buttons_do);
+  g_test_add_func("/video-editor/a-chip-holds-still-in-a-short-window", test_a_chip_holds_still_in_a_short_window);
   g_test_add_func("/video-editor/short-windows-leave-a-picture", test_short_windows_leave_a_picture);
   g_test_add_func("/video-editor/draws-and-undoes", test_draws_and_undoes);
   g_test_add_func("/video-editor/a-click-takes-up-an-object", test_a_click_takes_up_an_object);

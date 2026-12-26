@@ -38,7 +38,8 @@ G_DECLARE_FINAL_TYPE(WaytatorVideoTimeline, waytator_video_timeline, WAYTATOR, V
 //whose object isn't showing, with scrubbing set while the drag goes on, and "selection-changed" when the selection
 //changes. for the objects "objects-selection-changed" when others are selected, whoever changed that, also when one is
 //gone from the edit, "objects-clicked" for a click anywhere on their rail, on a chip or beside them, once the selection
-//has changed, and "object-activated" (guint id) for a double click on a chip, with the first object it stands for
+//has changed, "object-activated" (guint id) for a double click on a chip, with the first object it stands for, and
+//"objects-dropped" once a drag of chips is over, whether it was let go of or called off
 GtkWidget *waytator_video_timeline_new(void);
 void waytator_video_timeline_set_edit(WaytatorVideoTimeline *self,
                                       WaytatorVideoEdit     *edit);
@@ -104,6 +105,9 @@ void waytator_video_timeline_set_annotating(WaytatorVideoTimeline *self,
                                             gboolean               annotating);
 //calls off a drag of objects, which puts them back. FALSE when there is none, for the key to do something else
 gboolean waytator_video_timeline_escape(WaytatorVideoTimeline *self);
+//whether chips are on their way with the pointer. nothing that moves the timeline may happen until "objects-dropped", or
+//they would go somewhere the pointer didn't
+gboolean waytator_video_timeline_is_dragging_objects(WaytatorVideoTimeline *self);
 
 //zoom in or out a step around the playhead, or fit the whole video
 void waytator_video_timeline_zoom_in(WaytatorVideoTimeline *self);
