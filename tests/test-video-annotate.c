@@ -1427,27 +1427,27 @@ test_restyles(void)
   g_assert_false(waytator_video_annotate_get_selected_style(test->annotate, &style));
   g_assert_false(waytator_video_annotate_restyle(test->annotate, &values, WAYTATOR_VIDEO_ANNOTATE_FIELD_COLOR));
   waytator_video_annotate_set_selected(test->annotate, ids, 3);
-  //the blur is added last and is still beneath the line
+  //from the bottom row up: the blur beneath what was there, and the line above the rectangle
   g_assert_true(waytator_video_annotate_get_selected_style(test->annotate, &style));
   g_assert_cmpint(style.tool, ==, WAYTATOR_TOOL_LINE);
 
   g_assert_true(waytator_video_annotate_restyle(test->annotate, &values, WAYTATOR_VIDEO_ANNOTATE_FIELD_SIZE));
+  g_assert_cmpfloat(test_stroke(test, 1)->width, ==, 20.0);
+  g_assert_cmpfloat(test_stroke(test, 2)->width, ==, 33.0);
+  g_assert_cmpfloat(test_stroke(test, 2)->r, ==, 1.0);
   g_assert_cmpfloat(test_stroke(test, 0)->width, ==, 20.0);
-  g_assert_cmpfloat(test_stroke(test, 1)->width, ==, 33.0);
-  g_assert_cmpfloat(test_stroke(test, 1)->r, ==, 1.0);
-  g_assert_cmpfloat(test_stroke(test, 2)->width, ==, 20.0);
   g_assert_false(waytator_video_annotate_restyle(test->annotate, &values, WAYTATOR_VIDEO_ANNOTATE_FIELD_SIZE));
 
   g_assert_true(waytator_video_annotate_restyle(test->annotate, &values, WAYTATOR_VIDEO_ANNOTATE_FIELD_COLOR));
-  g_assert_cmpfloat(test_stroke(test, 0)->g, ==, 1.0);
-  g_assert_cmpfloat(test_stroke(test, 1)->a, ==, 0.5);
-  g_assert_cmpfloat(test_stroke(test, 2)->g, ==, 0.0);
+  g_assert_cmpfloat(test_stroke(test, 1)->g, ==, 1.0);
+  g_assert_cmpfloat(test_stroke(test, 2)->a, ==, 0.5);
+  g_assert_cmpfloat(test_stroke(test, 0)->g, ==, 0.0);
   g_assert_true(waytator_video_annotate_restyle(test->annotate, &values, WAYTATOR_VIDEO_ANNOTATE_FIELD_FILL_COLOR));
-  g_assert_cmpfloat(test_stroke(test, 0)->fill_a, ==, 0.75);
-  g_assert_cmpfloat(test_stroke(test, 1)->fill_a, ==, 0.0);
+  g_assert_cmpfloat(test_stroke(test, 1)->fill_a, ==, 0.75);
+  g_assert_cmpfloat(test_stroke(test, 2)->fill_a, ==, 0.0);
   g_assert_true(waytator_video_annotate_restyle(test->annotate, &values, WAYTATOR_VIDEO_ANNOTATE_FIELD_BLUR_TYPE));
-  g_assert_cmpint(test_stroke(test, 2)->blur_type, ==, 1);
-  g_assert_cmpint(test_stroke(test, 0)->blur_type, ==, 0);
+  g_assert_cmpint(test_stroke(test, 0)->blur_type, ==, 1);
+  g_assert_cmpint(test_stroke(test, 1)->blur_type, ==, 0);
 
   waytator_video_annotate_set_selected(test->annotate, &ids[1], 1);
   g_assert_true(waytator_video_annotate_get_selected_style(test->annotate, &style));

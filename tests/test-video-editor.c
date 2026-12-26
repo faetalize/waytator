@@ -1409,6 +1409,7 @@ test_many_at_once(void)
   g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
   GtkWidget *timeline = test_child(test, "timeline");
   GtkWidget *view = test_child(test, "view");
+  //by the lane each is on, the last one drawn on the first
   guint ids[6];
   double chips_y;
   double x;
@@ -1418,36 +1419,34 @@ test_many_at_once(void)
   for (guint i = 0; i < 6; i++) {
     test_drag(test, 0.05 + 0.15 * i, 0.3, 0.15 + 0.15 * i, 0.5);
     g_assert_cmpuint(test_n_objects(test), ==, i + 1);
-    ids[i] = test_object(test, i)->id;
+    ids[5 - i] = test_object(test, i)->id;
   }
   test_lay_out(test->window);
   chips_y = gtk_widget_get_height(timeline) - 10 - 32;
 
-  //the last one drawn is on the last lane, in view
-  test_click_lane(test, 2);
-  g_assert_cmpuint(test_selected(test), ==, ids[5]);
-  test_click_lane(test, 0);
-  g_assert_cmpuint(test_selected(test), ==, ids[3]);
-  test_turn_wheel(test, timeline, 100, chips_y, -2);
-  test_click_lane(test, 0);
-  g_assert_cmpuint(test_selected(test), ==, ids[1]);
-  test_turn_wheel(test, timeline, 100, chips_y, -5);
   test_click_lane(test, 0);
   g_assert_cmpuint(test_selected(test), ==, ids[0]);
+  test_click_lane(test, 2);
+  g_assert_cmpuint(test_selected(test), ==, ids[2]);
+  test_turn_wheel(test, timeline, 100, chips_y, 2);
+  test_click_lane(test, 2);
+  g_assert_cmpuint(test_selected(test), ==, ids[4]);
+  test_turn_wheel(test, timeline, 100, chips_y, 5);
+  test_click_lane(test, 2);
+  g_assert_cmpuint(test_selected(test), ==, ids[5]);
 
   //pressed on the video, another one and one that is selected already but was scrolled away from
   test_get_point(test, 0.05 + 0.15 * 4, 0.4, &x, &y);
   test_click_at(test, view, x, y);
-  g_assert_cmpuint(test_selected(test), ==, ids[4]);
-  test_click_lane(test, 1);
-  g_assert_cmpuint(test_selected(test), ==, ids[3]);
-  test_turn_wheel(test, timeline, 100, chips_y, -5);
-  test_get_point(test, 0.05 + 0.15 * 3, 0.4, &x, &y);
-  test_click_at(test, view, x, y);
-  g_assert_cmpuint(test_selected(test), ==, ids[3]);
+  g_assert_cmpuint(test_selected(test), ==, ids[1]);
   test_click_lane(test, 1);
   g_assert_cmpuint(test_selected(test), ==, ids[2]);
-
+  test_turn_wheel(test, timeline, 100, chips_y, 5);
+  test_get_point(test, 0.05 + 0.15 * 3, 0.4, &x, &y);
+  test_click_at(test, view, x, y);
+  g_assert_cmpuint(test_selected(test), ==, ids[2]);
+  test_click_lane(test, 1);
+  g_assert_cmpuint(test_selected(test), ==, ids[3]);
   //and a finger takes them along, up by two lanes
   test_turn_wheel(test, timeline, 100, chips_y, -5);
   test_touch(test, timeline, 0, 300, chips_y + 20);
