@@ -3925,6 +3925,20 @@ waytator_video_timeline_drag_apply(WaytatorVideoTimeline *self)
   }
 }
 
+//whether an end of a chip has been dragged to the other one, or past it, so there is nothing left of it to shorten
+static gboolean
+waytator_video_timeline_passed_other_end(WaytatorVideoTimeline *self)
+{
+  const WaytatorVideoChip *chip = waytator_video_lanes_find(self->lanes, self->drag.hit.object);
+  const gint64 time = waytator_video_timeline_time(self, self->drag.x);
+
+  if (chip == NULL)
+    return FALSE;
+  if (self->drag.mode == WAYTATOR_TIMELINE_DRAG_OBJECT_START)
+    return time >= chip->end;
+  return self->drag.mode == WAYTATOR_TIMELINE_DRAG_OBJECT_END && time <= chip->start;
+}
+
 //how fast a drag held near either end scrolls, in pixels a frame
 static double
 waytator_video_timeline_autoscroll_speed(WaytatorVideoTimeline *self)
@@ -3946,6 +3960,10 @@ waytator_video_timeline_autoscroll_speed(WaytatorVideoTimeline *self)
   default:
     return 0;
   }
+
+  //it would only carry the end that holds still away
+  if (waytator_video_timeline_passed_other_end(self))
+    return 0;
 
   if (self->drag.x < left)
     return -WAYTATOR_TIMELINE_AUTOSCROLL_SPEED * MIN(1.0, (left - self->drag.x) / WAYTATOR_TIMELINE_AUTOSCROLL_ZONE);

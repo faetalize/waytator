@@ -1121,6 +1121,37 @@ demo_check_other_end(Demo *demo)
     waytator_video_edit_undo(edit);
     waytator_video_edit_undo(edit);
   }
+
+  //zoomed in, a drag at either end of the timeline scrolls it. with nothing left to shorten that would only carry the chip
+  //off, while an end that is still on its way needs it
+  for (int i = 0; i < 4; i++) {
+    const gboolean at_start = i % 2 == 0;
+    const gboolean longer = i >= 2;
+    const guint id = demo_add_object(edit, WAYTATOR_TOOL_LINE, 30, 42, 0xe00000ff, NULL);
+    const int sideways = at_start == longer ? -1 : 1;
+    graphene_rect_t chip;
+    double from;
+    double y;
+    double offset;
+
+    demo_rail_height(demo);
+    waytator_video_timeline_zoom_around(timeline, timeline->scale / 3, 0);
+    waytator_video_timeline_set_view(timeline, S(36) - timeline->track_width / 2 * timeline->scale, timeline->scale);
+    chip = demo_chip(demo, id);
+    y = chip.origin.y + chip.size.height / 2;
+    from = at_start ? chip.origin.x + 2 : chip.origin.x + chip.size.width - 2;
+    waytator_video_timeline_press(timeline, from, y, 0, FALSE);
+    waytator_video_timeline_motion(timeline, sideways < 0 ? timeline->gutter + 2 : gtk_widget_get_width(GTK_WIDGET(timeline)) - 2, y);
+    offset = timeline->offset;
+    for (int j = 0; j < 20; j++)
+      waytator_video_timeline_autoscroll(GTK_WIDGET(timeline), NULL, NULL);
+    demo_expect(demo, longer ? (timeline->offset - offset) * sideways > 0 : timeline->offset == offset,
+                longer ? "an end pulled out over the edge of the view scrolls it"
+                       : "one that has passed the other doesn't, however far it is dragged");
+    waytator_video_timeline_escape(timeline);
+    waytator_video_edit_undo(edit);
+    waytator_video_timeline_zoom_fit(timeline);
+  }
   waytator_video_edit_undo(edit);
   waytator_video_timeline_zoom_fit(timeline);
 
