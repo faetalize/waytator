@@ -272,8 +272,33 @@ waytator_shortcut_append_order(GString                     *lines,
   waytator_shortcut_append_codes(lines, order->codes, order->n_codes);
 }
 
+//whether a key types on any of the layouts, by itself or by being held down for the third or fifth character on the others.
+//Neo does that with Caps Lock, Canadian Multix with the right Ctrl key, and a layout of Sri Lanka with the left Alt key
+static gboolean
+waytator_shortcut_key_types(guint keycode)
+{
+  g_autofree GdkKeymapKey *places = NULL;
+  g_autofree guint *keyvals = NULL;
+  int n_entries = 0;
+
+  if (!gdk_display_map_keycode(gdk_display_get_default(), keycode, &places, &keyvals, &n_entries))
+    return FALSE;
+
+  for (int i = 0; i < n_entries; i++) {
+    if (places[i].level == 0
+        && ((keyvals[i] >= GDK_KEY_ISO_Lock && keyvals[i] <= GDK_KEY_ISO_Level5_Lock)
+            || keyvals[i] == GDK_KEY_Mode_switch
+            || gdk_keyval_to_unicode(keyvals[i]) != 0))
+      return TRUE;
+  }
+
+  return FALSE;
+}
+
 //the keys that are Ctrl, Alt, Shift and Super on this keyboard, by what they do and not by where they are, for the many who
-//have Ctrl on Caps Lock. a key is asked about by itself, so one that isn't allowed doesn't take the others along
+//have Ctrl on Caps Lock. a key is asked about by itself, so one that isn't allowed doesn't take the others along. the helper
+//goes by keys and not by the layout in use, so one that types on any layout is left out, or letters typed on that one would be
+//heard. the right Alt key does on many, and never counts for a letter anyway, see waytator-shortcut-rules.h
 static void
 waytator_shortcut_add_modifiers(WaytatorShortcutOrders *orders,
                                 GString                *lines)
@@ -307,6 +332,8 @@ waytator_shortcut_add_modifiers(WaytatorShortcutOrders *orders,
             || places[k].keycode > G_MAXUINT16)
           continue;
         code = (uint16_t) (places[k].keycode - WAYTATOR_KEYCODE_OFFSET);
+        if (code != KEY_RIGHTALT && waytator_shortcut_key_types(places[k].keycode))
+          continue;
         for (size_t l = 0; l < n_codes; l++)
           known |= codes[l] == code;
         if (!known

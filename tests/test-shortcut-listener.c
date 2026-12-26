@@ -72,6 +72,28 @@ static const Key keyboard[] = {
   { 196, 0, 0, GDK_KEY_Alt_L },
 };
 
+//what three of the modifiers are on a second layout that types with them, as Canadian Multix, one from Sri Lanka and Neo do
+static const Key typing_modifiers[] = {
+  { KEY_RIGHTCTRL, 1, 0, GDK_KEY_ISO_Level5_Shift },
+  { KEY_LEFTALT, 1, 0, GDK_KEY_ISO_Level3_Shift },
+  { KEY_CAPSLOCK, 1, 0, GDK_KEY_ISO_Level3_Shift },
+  //a Brazilian ThinkPad has a slash there
+  { KEY_RIGHTMETA, 1, 0, GDK_KEY_slash },
+};
+static gboolean types_with_modifiers;
+
+static guint
+count_keys(void)
+{
+  return G_N_ELEMENTS(keyboard) + (types_with_modifiers ? G_N_ELEMENTS(typing_modifiers) : 0);
+}
+
+static const Key *
+get_key(guint index)
+{
+  return index < G_N_ELEMENTS(keyboard) ? &keyboard[index] : &typing_modifiers[index - G_N_ELEMENTS(keyboard)];
+}
+
 gboolean __wrap_gdk_display_map_keyval(GdkDisplay *display, guint keyval, GdkKeymapKey **keys, int *n_keys);
 gboolean __wrap_gdk_display_map_keycode(GdkDisplay *display, guint keycode, GdkKeymapKey **keys, guint **keyvals, int *n_entries);
 
@@ -91,10 +113,10 @@ __wrap_gdk_display_map_keyval(GdkDisplay    *display,
 
   (void) display;
 
-  for (guint i = 0; i < G_N_ELEMENTS(keyboard); i++) {
-    const GdkKeymapKey place = place_of(&keyboard[i]);
+  for (guint i = 0; i < count_keys(); i++) {
+    const GdkKeymapKey place = place_of(get_key(i));
 
-    if (keyboard[i].keyval == keyval)
+    if (get_key(i)->keyval == keyval)
       g_array_append_val(found, place);
   }
   *n_keys = (int) found->len;
@@ -114,13 +136,13 @@ __wrap_gdk_display_map_keycode(GdkDisplay    *display,
 
   (void) display;
 
-  for (guint i = 0; i < G_N_ELEMENTS(keyboard); i++) {
-    const GdkKeymapKey place = place_of(&keyboard[i]);
+  for (guint i = 0; i < count_keys(); i++) {
+    const GdkKeymapKey place = place_of(get_key(i));
 
     if (place.keycode != keycode)
       continue;
     g_array_append_val(places, place);
-    g_array_append_val(symbols, keyboard[i].keyval);
+    g_array_append_val(symbols, get_key(i)->keyval);
   }
   *n_entries = (int) places->len;
   *keys = (GdkKeymapKey *) g_array_free(places, places->len == 0);
@@ -320,6 +342,22 @@ test_layouts(void)
 {
   check_heard("Super+Q\nSuper+A", SUPER "+" K(A) " " SUPER "+" K(Q), "Super+A\nSuper+Q");
   check_heard("Super+Q", SUPER "+" K(A) " " SUPER "+" K(Q), "Super+Q\nSuper+Q");
+}
+
+//a key that types on any of the layouts is no modifier on the others: the helper goes by the key and doesn't know which layout
+//is in use, and would tell what is typed with it on that one
+static void
+test_typing_modifiers(void)
+{
+  static const char presses[] = K(RIGHTCTRL) "+" K(T) " " K(LEFTALT) "+" K(T) " " K(CAPSLOCK) "+" K(T) " " K(RIGHTMETA) "+" K(T)
+                                " " K(LEFTCTRL) "+" K(T) " " K(LEFTMETA) "+" K(T);
+
+  check_heard("Ctrl+T\nAlt+T\nSuper+T", presses, "Ctrl+T\nAlt+T\nCtrl+T\nSuper+T\nCtrl+T\nSuper+T");
+  types_with_modifiers = TRUE;
+  g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*Alt+T*doesn't have every key*");
+  check_heard("Ctrl+T\nAlt+T\nSuper+T", presses, "Ctrl+T\nSuper+T");
+  g_test_assert_expected_messages();
+  types_with_modifiers = FALSE;
 }
 
 static void
@@ -700,6 +738,7 @@ main(int    argc,
   g_test_add_func("/shortcut-listener/heard", test_heard);
   g_test_add_func("/shortcut-listener/places", test_places);
   g_test_add_func("/shortcut-listener/layouts", test_layouts);
+  g_test_add_func("/shortcut-listener/typing-modifiers", test_typing_modifiers);
   g_test_add_func("/shortcut-listener/check", test_check);
   g_test_add_func("/shortcut-listener/same", test_same);
   g_test_add_func("/shortcut-listener/left-out", test_left_out);

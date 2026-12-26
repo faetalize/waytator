@@ -11,7 +11,8 @@
 //Shift isn't enough, and neither is the right Alt key, which types characters on many layouts. Caps Lock is, for the many
 //who have Ctrl there. what a key is goes by the kernel, which knows nothing of layouts: asking can get at a letter pressed
 //while Caps Lock itself is still held down, and at the characters of a layout that puts them on the left Alt, on Ctrl, on
-//Super, or on a key that types nothing on others
+//Super, or on a key that types nothing on others. waytator itself never asks for a modifier that types on any of the user's
+//layouts, but whatever else starts the helper can
 
 #include <linux/input-event-codes.h>
 #include <stdbool.h>
