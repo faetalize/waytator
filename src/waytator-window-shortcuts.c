@@ -77,11 +77,19 @@ waytator_shortcut_dialog_get_text(WaytatorShortcutDialog *self,
   return g_steal_pointer(&text);
 }
 
+//the part of the field for the keys that has the keyboard, which is what a screen reader is told about
+static GtkAccessible *
+waytator_shortcut_dialog_get_field(WaytatorShortcutDialog *self)
+{
+  return GTK_ACCESSIBLE(gtk_editable_get_delegate(GTK_EDITABLE(self->keys_row)));
+}
+
 static void
 waytator_shortcut_dialog_show_hint(WaytatorShortcutDialog *self,
                                    const char             *complaint)
 {
   const gboolean listening = waytator_key_catcher_is_listening(self->catcher);
+  GtkAccessible *field = waytator_shortcut_dialog_get_field(self);
 
   gtk_label_set_text(self->hint, complaint != NULL ? complaint
                                  : listening       ? "Press the shortcut. If your desktop reacts to it, type it instead"
@@ -90,10 +98,16 @@ waytator_shortcut_dialog_show_hint(WaytatorShortcutDialog *self,
     gtk_widget_add_css_class(GTK_WIDGET(self->hint), "error");
     gtk_widget_remove_css_class(GTK_WIDGET(self->hint), "dim-label");
     gtk_widget_add_css_class(GTK_WIDGET(self->keys_row), "error");
+    gtk_accessible_update_state(field, GTK_ACCESSIBLE_STATE_INVALID, GTK_ACCESSIBLE_INVALID_TRUE, -1);
+    gtk_accessible_update_relation(field, GTK_ACCESSIBLE_RELATION_ERROR_MESSAGE, self->hint, NULL, -1);
+    //it comes while the keyboard stays where it is, and nothing else would have it read
+    gtk_accessible_announce(field, complaint, GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
   } else {
     gtk_widget_remove_css_class(GTK_WIDGET(self->hint), "error");
     gtk_widget_add_css_class(GTK_WIDGET(self->hint), "dim-label");
     gtk_widget_remove_css_class(GTK_WIDGET(self->keys_row), "error");
+    gtk_accessible_update_state(field, GTK_ACCESSIBLE_STATE_INVALID, GTK_ACCESSIBLE_INVALID_FALSE, -1);
+    gtk_accessible_reset_relation(field, GTK_ACCESSIBLE_RELATION_ERROR_MESSAGE);
   }
 }
 
@@ -359,6 +373,9 @@ waytator_shortcut_dialog_open(WaytatorShortcutList *list,
   gtk_label_set_xalign(self->hint, 0.0f);
   gtk_label_set_yalign(self->hint, 0.0f);
   gtk_widget_add_css_class(GTK_WIDGET(self->hint), "caption");
+  gtk_accessible_update_relation(waytator_shortcut_dialog_get_field(self),
+                                 GTK_ACCESSIBLE_RELATION_DESCRIBED_BY, self->hint, NULL,
+                                 -1);
   gtk_widget_set_size_request(GTK_WIDGET(self->hint), -1, 34);
   gtk_widget_set_margin_start(GTK_WIDGET(self->hint), 12);
   gtk_widget_set_margin_end(GTK_WIDGET(self->hint), 12);
@@ -451,6 +468,16 @@ waytator_shortcut_list_add_button(WaytatorShortcutList *list,
   return button;
 }
 
+//there is one of these in every row, which a screen reader reads without the rest of it
+static void
+waytator_shortcut_list_name_button(GtkWidget  *button,
+                                   const char *title)
+{
+  g_autofree char *name = g_strdup_printf("%s %s", gtk_widget_get_tooltip_text(button), title);
+
+  gtk_accessible_update_property(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
+}
+
 //what it does with its keys under it, or only the keys
 static void
 waytator_shortcut_list_fill_row(GtkWidget  *row,
@@ -459,10 +486,13 @@ waytator_shortcut_list_fill_row(GtkWidget  *row,
   g_autofree char *label = NULL;
   g_autoptr(GArray) keys = waytator_keys_parse_with_label(shortcut, &label);
   g_autofree char *text = waytator_keys_print(keys);
+  const char *title = label != NULL ? label : text != NULL ? text : shortcut;
 
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), label != NULL ? label : text != NULL ? text : shortcut);
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
   adw_action_row_set_subtitle(ADW_ACTION_ROW(row), label != NULL && text != NULL ? text : "");
   g_object_set_data_full(G_OBJECT(row), "shortcut", g_strdup(shortcut), g_free);
+  waytator_shortcut_list_name_button(g_object_get_data(G_OBJECT(row), "change-button"), title);
+  waytator_shortcut_list_name_button(g_object_get_data(G_OBJECT(row), "remove-button"), title);
 }
 
 static GtkWidget *
@@ -470,16 +500,16 @@ waytator_shortcut_list_new_row(WaytatorShortcutList *list,
                                const char           *shortcut)
 {
   GtkWidget *row = adw_action_row_new();
-  GtkWidget *remove_button;
 
   //a label is anybody's text, and an & in it is no markup
   adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
+  g_object_set_data(G_OBJECT(row), "change-button",
+                    waytator_shortcut_list_add_button(list, row, "waytator-pencil-symbolic", "Change",
+                                                      G_CALLBACK(waytator_shortcut_list_edit)));
+  g_object_set_data(G_OBJECT(row), "remove-button",
+                    waytator_shortcut_list_add_button(list, row, "user-trash-symbolic", "Remove",
+                                                      G_CALLBACK(waytator_shortcut_list_remove)));
   waytator_shortcut_list_fill_row(row, shortcut);
-  waytator_shortcut_list_add_button(list, row, "waytator-pencil-symbolic", "Change",
-                                    G_CALLBACK(waytator_shortcut_list_edit));
-  remove_button = waytator_shortcut_list_add_button(list, row, "user-trash-symbolic", "Remove",
-                                                    G_CALLBACK(waytator_shortcut_list_remove));
-  g_object_set_data(G_OBJECT(row), "remove-button", remove_button);
   return row;
 }
 

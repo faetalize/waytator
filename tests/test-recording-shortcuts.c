@@ -1713,6 +1713,51 @@ test_record_stays_calm(Fixture      *fixture,
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//what a screen reader has to go by: the reason belongs to the field that has the keyboard, and every button says which
+//shortcut it is for
+static void
+test_spoken(Fixture      *fixture,
+            gconstpointer data)
+{
+  WaytatorWindow *window = open_add_dialog("Super+T: Open terminal;Super+Shift+T;");
+  GtkAccessible *field = GTK_ACCESSIBLE(gtk_editable_get_delegate(GTK_EDITABLE(find_in_windows(ADW_TYPE_ENTRY_ROW, "Shortcut"))));
+  GtkWidget *row;
+
+  (void) fixture;
+  (void) data;
+
+  g_assert_true(gtk_test_accessible_has_relation(field, GTK_ACCESSIBLE_RELATION_DESCRIBED_BY));
+  g_assert_false(gtk_test_accessible_has_relation(field, GTK_ACCESSIBLE_RELATION_ERROR_MESSAGE));
+  assert_turned_down("t", "_Add", "Add Ctrl, Alt or Super");
+  gtk_test_accessible_assert_state(field, GTK_ACCESSIBLE_STATE_INVALID, GTK_ACCESSIBLE_INVALID_TRUE);
+  g_assert_true(gtk_test_accessible_has_relation(field, GTK_ACCESSIBLE_RELATION_ERROR_MESSAGE));
+  gtk_editable_set_text(GTK_EDITABLE(find_in_windows(ADW_TYPE_ENTRY_ROW, "Shortcut")), "");
+  run_for(800);
+  gtk_test_accessible_assert_state(field, GTK_ACCESSIBLE_STATE_INVALID, GTK_ACCESSIBLE_INVALID_FALSE);
+  g_assert_false(gtk_test_accessible_has_relation(field, GTK_ACCESSIBLE_RELATION_ERROR_MESSAGE));
+  test_click(find_in_windows(GTK_TYPE_BUTTON, "_Cancel"));
+  run_for(400);
+
+  row = find_in_windows(ADW_TYPE_ACTION_ROW, "Open terminal");
+  gtk_test_accessible_assert_property(GTK_ACCESSIBLE(find_widget(row, GTK_TYPE_BUTTON, "Change")),
+                                      GTK_ACCESSIBLE_PROPERTY_LABEL, "Change Open terminal");
+  gtk_test_accessible_assert_property(GTK_ACCESSIBLE(find_widget(row, GTK_TYPE_BUTTON, "Remove")),
+                                      GTK_ACCESSIBLE_PROPERTY_LABEL, "Remove Open terminal");
+  row = find_in_windows(ADW_TYPE_ACTION_ROW, "Super+Shift+T");
+  gtk_test_accessible_assert_property(GTK_ACCESSIBLE(find_widget(row, GTK_TYPE_BUTTON, "Remove")),
+                                      GTK_ACCESSIBLE_PROPERTY_LABEL, "Remove Super+Shift+T");
+
+  //a changed one is called what it is now
+  test_click(find_widget(row, GTK_TYPE_BUTTON, "Change"));
+  run_for(400);
+  type("Super+Shift+T", "Tile");
+  test_click(find_in_windows(GTK_TYPE_BUTTON, "_Save"));
+  run_for(400);
+  gtk_test_accessible_assert_property(GTK_ACCESSIBLE(find_widget(row, GTK_TYPE_BUTTON, "Change")),
+                                      GTK_ACCESSIBLE_PROPERTY_LABEL, "Change Tile");
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 static const char pkexec[] =
   "#!/bin/sh\n"
   "echo $$ > \"$WAYTATOR_TEST_PID\"\n"
@@ -1780,6 +1825,7 @@ add_tests(void)
   ADD("label-in-the-keys", test_label_in_the_keys);
   ADD("full-list", test_full_list);
   ADD("record-stays-calm", test_record_stays_calm);
+  ADD("spoken", test_spoken);
 }
 
 int
