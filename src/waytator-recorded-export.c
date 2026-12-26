@@ -9,7 +9,6 @@
 typedef struct {
   GFile *file;
   WaytatorVideoSource *source;
-  int rate;
   WaytatorVideoExportProgress progress;
   gpointer progress_data;
 } WaytatorRecordedExport;
@@ -62,8 +61,6 @@ waytator_recorded_export_measured(GObject      *source_object,
     .quality = WAYTATOR_RECORDER_QUALITY,
     .sound = WAYTATOR_VIDEO_SOUND_AAC,
     .sound_bitrate = 192,
-    //what the file says about it is a guess
-    .max_rate = export->rate,
   };
 
   (void) source_object;
@@ -124,7 +121,6 @@ waytator_recorded_export_opened(GObject      *source_object,
 
 void
 waytator_recorded_export_async(GFile                      *file,
-                               int                         rate,
                                GCancellable               *cancellable,
                                WaytatorVideoExportProgress progress,
                                gpointer                    progress_data,
@@ -136,7 +132,6 @@ waytator_recorded_export_async(GFile                      *file,
   WaytatorRecordedExport *export = g_new0(WaytatorRecordedExport, 1);
 
   export->file = g_object_ref(file);
-  export->rate = rate;
   export->progress = progress;
   export->progress_data = progress_data;
   g_task_set_source_tag(task, waytator_recorded_export_async);

@@ -467,7 +467,6 @@ waytator_recording_stopped(GObject      *source_object,
                                "The shortcuts you pressed are being put on it.",
                                TRUE);
   waytator_recorded_export_async(rec->file,
-                                 rec->settings.recording_rate,
                                  NULL,
                                  waytator_recording_export_progress,
                                  rec,

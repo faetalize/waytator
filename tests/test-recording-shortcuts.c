@@ -319,7 +319,6 @@ __wrap_waytator_recorder_stop_finish(WaytatorRecorder *recorder,
 
 typedef struct {
   GFile *file;
-  int rate;
   GCancellable *cancellable;
   WaytatorVideoExportProgress progress;
   gpointer progress_data;
@@ -332,24 +331,23 @@ static struct {
   Held *held;
 } exports;
 
-void __real_waytator_recorded_export_async(GFile *file, int rate, GCancellable *cancellable, WaytatorVideoExportProgress progress,
+void __real_waytator_recorded_export_async(GFile *file, GCancellable *cancellable, WaytatorVideoExportProgress progress,
                                            gpointer progress_data, GAsyncReadyCallback callback, gpointer user_data);
-void __wrap_waytator_recorded_export_async(GFile *file, int rate, GCancellable *cancellable, WaytatorVideoExportProgress progress,
+void __wrap_waytator_recorded_export_async(GFile *file, GCancellable *cancellable, WaytatorVideoExportProgress progress,
                                            gpointer progress_data, GAsyncReadyCallback callback, gpointer user_data);
 
 void
 __wrap_waytator_recorded_export_async(GFile                      *file,
-                                      int                         rate,
                                       GCancellable               *cancellable,
                                       WaytatorVideoExportProgress progress,
                                       gpointer                    progress_data,
                                       GAsyncReadyCallback         callback,
                                       gpointer                    user_data)
 {
-  const Held held = { file, rate, cancellable, progress, progress_data, callback, user_data };
+  const Held held = { file, cancellable, progress, progress_data, callback, user_data };
 
   if (!exports.hold) {
-    __real_waytator_recorded_export_async(file, rate, cancellable, progress, progress_data, callback, user_data);
+    __real_waytator_recorded_export_async(file, cancellable, progress, progress_data, callback, user_data);
     return;
   }
 
@@ -370,7 +368,7 @@ let_go(void)
   g_autofree Held *held = g_steal_pointer(&exports.held);
 
   exports.hold = FALSE;
-  __real_waytator_recorded_export_async(held->file, held->rate, held->cancellable, held->progress, held->progress_data,
+  __real_waytator_recorded_export_async(held->file, held->cancellable, held->progress, held->progress_data,
                                         held->callback, held->user_data);
   g_object_unref(held->file);
 }
