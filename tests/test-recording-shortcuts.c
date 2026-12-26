@@ -193,9 +193,9 @@ __wrap_waytator_recorder_open_finish(GAsyncResult *result,
   return g_task_propagate_pointer(G_TASK(result), error);
 }
 
-//how long the password prompt takes to fade off the screen once pkexec has let the helper start, as long as a compositor's
-//animation of a window closing. a polkit agent is told that it is over at the same moment as pkexec
-#define PROMPT_FADES (150 * G_TIME_SPAN_MILLISECOND)
+//how long the password prompt takes to fade off the screen once pkexec has let the helper start: its own animation of 300 ms
+//and then the compositor's of a window closing. a polkit agent is told that it is over at the same moment as pkexec
+#define PROMPT_FADES (400 * G_TIME_SPAN_MILLISECOND)
 
 static gboolean
 is_prompt_on_screen(void)

@@ -19,6 +19,10 @@
 #include <gtk4-layer-shell.h>
 #include <string.h>
 
+//how long the password prompt gets to leave the screen, in milliseconds. it can have an animation of its own before the
+//compositor's, so it takes longer than waytator's windows, and nobody who just typed a password minds
+#define WAYTATOR_RECORDING_PROMPT_SETTLE_MS 600
+
 typedef enum {
   //the overlay is up, or about to be
   WAYTATOR_RECORDING_PICKING,
@@ -628,9 +632,9 @@ waytator_recording_listening(GObject      *source_object,
 
   rec->listener = waytator_shortcut_listener_start_finish(result, &error);
   if (rec->listener != NULL) {
-    //the prompt gets the same moment to leave the screen as waytator's own windows do, or it is in the first pictures
+    //or the prompt is in the first pictures
     if (waytator_shortcut_listener_was_prompted(rec->listener))
-      rec->settle_id = g_timeout_add(WAYTATOR_CAPTURE_SETTLE_MS, waytator_recording_prompt_settled, rec);
+      rec->settle_id = g_timeout_add(WAYTATOR_RECORDING_PROMPT_SETTLE_MS, waytator_recording_prompt_settled, rec);
     else
       waytator_recording_count(rec);
     return;
