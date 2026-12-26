@@ -241,8 +241,8 @@ waytator_video_writer_build(WaytatorVideoWriter *self)
   //as wide as the wider of them all along: GTK closes an open popover that wants another size on Wayland
   self->hints = GTK_STACK(gtk_stack_new());
   waytator_video_writer_add_hint(self, "listening", "Or click above to type one, such as Ctrl+Click");
-  waytator_video_writer_add_hint(self, "typing", "A space goes between two pressed one after the other\n"
-                                                  "A colon adds a label, as in Super+T: Open terminal");
+  waytator_video_writer_add_hint(self, "typing", "Add a label with a colon, like Super+T: Terminal\n"
+                                                  "Chain shortcuts with a space, like Ctrl+K Ctrl+S");
 
   gtk_box_append(GTK_BOX(row), GTK_WIDGET(self->entry));
   gtk_box_append(GTK_BOX(row), self->listen_button);
