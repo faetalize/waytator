@@ -124,12 +124,10 @@ waytator_sources = files(
   'waytator-record-stream.h',
   'waytator-record-writer.c',
   'waytator-record-writer.h',
-  'waytator-recorded-export.c',
   'waytator-recorded-export.h',
   'waytator-recorded-keys.h',
   'waytator-recorded-objects.c',
   'waytator-recorded-objects.h',
-  'waytator-recorder.c',
   'waytator-recorder.h',
   'waytator-recording-bar.c',
   'waytator-recording-bar.h',
@@ -249,6 +247,16 @@ endif
 #the layer shell has to be linked ahead of libwayland-client to hook into it
 waytator_deps = [layer_shell_dep, gtk_dep, adw_dep, wayland_client_dep, m_dep, video_deps]
 
+#what the tests of a recording put stand-ins in the place of. the linker can't do that to a call it has already put together
+#with what it calls, as it does with link-time optimization, which Fedora and Ubuntu build packages with
+waytator_stood_in_for = static_library(
+  'waytator-stood-in-for',
+  'waytator-recorded-export.c',
+  'waytator-recorder.c',
+  c_args: [waytator_c_args, '-fno-lto'],
+  dependencies: waytator_deps,
+)
+
 #linked whole, so every object goes in, the one that registers the resources included
 waytator_app = static_library(
   'waytator-app',
@@ -264,6 +272,7 @@ waytator_app = static_library(
   waytator_recorded_keys_sources,
   wayland_protocol_sources,
   c_args: waytator_c_args,
+  link_whole: waytator_stood_in_for,
   dependencies: waytator_deps,
 )
 
