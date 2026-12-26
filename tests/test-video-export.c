@@ -966,7 +966,12 @@ check_annotated(const AVFrame      *frame,
       }
       n_pixels[part]++;
       n_wrong[part] += wrong;
-      if (wrong)
+      //on stderr, since of a long log meson only shows the end, which has nothing of stdout. on the gpu some are expected
+      if (wrong && !on_gpu)
+        g_printerr("%s, %.3f s: %d, %d, from %.0f, %.0f in the source, is %d, %d, %d and not %.0f, %.0f, %.0f\n",
+                   g_test_get_path(), time / 1e6, column, row, x, y, pixel[0], pixel[1], pixel[2],
+                   expected[0], expected[1], expected[2]);
+      else if (wrong)
         g_test_message("%.3f s: %d, %d, from %.0f, %.0f in the source, is %d, %d, %d and not %.0f, %.0f, %.0f",
                        time / 1e6, column, row, x, y, pixel[0], pixel[1], pixel[2],
                        expected[0], expected[1], expected[2]);
