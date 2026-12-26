@@ -317,6 +317,8 @@ Showing off your setup? waytator puts the shortcuts you press on the recording a
 
 List them in Preferences → Recordings, such as `Super+T` with the label `Open terminal`, and turn on Show shortcuts. The names from your compositor's settings work too: `Mod+Page_Down` or `XF86AudioRaiseVolume`. The bar that starts a recording has a button for it too.
 
+Or press **Record** and then the shortcut, as with the Keys tool in the editor. That also catches the shortcuts your compositor has for itself, on niri, sway and GNOME at least. GNOME may ask you to allow it. Type the ones that don't get through, such as binds with `allow-inhibiting=false` on niri.
+
 In the editor each one is an annotation like any other: move it, change its words or delete it. The recording keeps the ones you pressed, so they are back whenever you open it. What you change about them is in what you save or copy from the editor, like any other edit. Without the editor, or with `--notify`, they are put on the video before it is saved and copied.
 
 **Recording asks for your password.** Wayland lets no app see keys meant for another one, so a small helper reads the keyboard with root's rights:

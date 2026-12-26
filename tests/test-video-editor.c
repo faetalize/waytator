@@ -1,5 +1,6 @@
 //a video open in a window on a Broadway display of the test's own, annotated the way someone would: with the tools the
 //image editor lends it, the pointer and the keyboard. both send real events, see window-input.h
+#include "key-catcher-test.h"
 #include "window-input.h"
 #include "window-test.h"
 
@@ -1696,33 +1697,6 @@ test_writes_a_text(void)
   g_assert_cmpstr(test_stroke(test, 0)->text, ==, "Three");
 }
 
-//a key as the popover's controller that listens hears it. on Broadway a key's code is what it types
-static void
-test_listen_key(GtkWidget      *popover,
-                const char     *signal,
-                guint           keyval,
-                GdkModifierType state)
-{
-  g_autoptr(GListModel) controllers = gtk_widget_observe_controllers(popover);
-
-  for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
-    g_autoptr(GtkEventController) controller = g_list_model_get_item(controllers, i);
-    gboolean handled = FALSE;
-
-    if (!GTK_IS_EVENT_CONTROLLER_KEY(controller)
-        || gtk_event_controller_get_propagation_phase(controller) != GTK_PHASE_CAPTURE)
-      continue;
-    if (g_str_equal(signal, "key-pressed")) {
-      g_signal_emit_by_name(controller, signal, keyval, keyval, state, &handled);
-      g_assert_true(handled);
-    } else {
-      g_signal_emit_by_name(controller, signal, keyval, keyval, state);
-    }
-    return;
-  }
-  g_assert_not_reached();
-}
-
 static gboolean
 test_is_listening(GtkWidget *entry)
 {
@@ -1886,6 +1860,87 @@ test_a_lost_key_is_let_go(void)
     if (!whole)
       test_click(gtk_widget_get_next_sibling(entry));
   }
+}
+
+//while it listens the desktop's own shortcuts come here, and it has them back however that ends
+static void
+test_borrows_the_desktops_shortcuts(void)
+{
+  g_autoptr(TestEditor) test = NULL;
+  GtkWindow *window;
+  GtkWidget *entry;
+  GtkWidget *popover;
+  GtkWidget *again;
+
+  g_setenv("XDG_CURRENT_DESKTOP", "niri", TRUE);
+  test = test_editor_new(NULL, 1120, 760);
+  window = GTK_WINDOW(test->window);
+  test_press_key(test, GDK_KEY_y, 0);
+  g_assert_false(test_has_system_shortcuts(window));
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  entry = test_find_entry(test);
+  popover = gtk_widget_get_ancestor(entry, GTK_TYPE_POPOVER);
+  again = gtk_widget_get_next_sibling(entry);
+  g_assert_true(test_is_listening(entry));
+  g_assert_true(test_has_system_shortcuts(window));
+
+  //until all of it is let go of, or the desktop would hear the rest
+  test_listen_key(popover, "key-pressed", GDK_KEY_Super_L, 0);
+  test_listen_key(popover, "key-pressed", GDK_KEY_t, GDK_SUPER_MASK);
+  test_listen_key(popover, "key-released", GDK_KEY_t, GDK_SUPER_MASK);
+  g_assert_true(test_has_system_shortcuts(window));
+  test_listen_key(popover, "key-released", GDK_KEY_Super_L, GDK_SUPER_MASK);
+  g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(entry)), ==, "Super+T");
+  g_assert_false(test_has_system_shortcuts(window));
+
+  //starting over keeps them, since a desktop may ask whoever sits there every time
+  test_click(again);
+  g_assert_true(test_has_system_shortcuts(window));
+  {
+    const guint n_asked = test_n_system_shortcuts_asked();
+
+    test_click(again);
+    g_assert_true(test_has_system_shortcuts(window));
+    g_assert_cmpuint(test_n_system_shortcuts_asked(), ==, n_asked);
+  }
+
+  //typing instead
+  gtk_widget_grab_focus(entry);
+  g_assert_false(test_is_listening(entry));
+  g_assert_false(test_has_system_shortcuts(window));
+
+  //a click beside it
+  test_click(again);
+  g_assert_true(test_has_system_shortcuts(window));
+  gtk_popover_popdown(GTK_POPOVER(popover));
+  g_assert_false(test_has_system_shortcuts(window));
+
+  //the next one listens again, and the window goes meanwhile
+  test_press_key(test, GDK_KEY_Right, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  g_assert_true(test_has_system_shortcuts(window));
+  g_clear_pointer(&test, test_editor_free);
+  g_assert_false(test_has_system_shortcuts(NULL));
+  g_unsetenv("XDG_CURRENT_DESKTOP");
+}
+
+//GNOME asks whoever sits there, and that takes the keyboard from the popover, which gets everything on GNOME as it is
+static void
+test_leaves_gnome_alone(void)
+{
+  g_autoptr(TestEditor) test = NULL;
+  const guint n_asked = test_n_system_shortcuts_asked();
+
+  g_setenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME", TRUE);
+  test = test_editor_new(NULL, 1120, 760);
+  test_press_key(test, GDK_KEY_y, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  g_assert_true(test_is_listening(test_find_entry(test)));
+  g_assert_cmpuint(test_n_system_shortcuts_asked(), ==, n_asked);
+  g_unsetenv("XDG_CURRENT_DESKTOP");
 }
 
 //--- names
@@ -2330,6 +2385,8 @@ test_add_all(void)
   g_test_add_func("/video-editor/records-again-with-a-label", test_records_again_with_a_label);
   g_test_add_func("/video-editor/records-again-and-again", test_records_again_and_again);
   g_test_add_func("/video-editor/a-lost-key-is-let-go", test_a_lost_key_is_let_go);
+  g_test_add_func("/video-editor/borrows-the-desktops-shortcuts", test_borrows_the_desktops_shortcuts);
+  g_test_add_func("/video-editor/leaves-gnome-alone", test_leaves_gnome_alone);
   g_test_add_func("/video-editor/fields-have-names", test_fields_have_names);
   g_test_add_func("/video-editor/badges-go-by-the-video", test_badges_go_by_the_video);
   g_test_add_func("/video-editor/recording-with-shortcuts", test_recording_with_shortcuts);

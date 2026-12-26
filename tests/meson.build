@@ -472,13 +472,18 @@ test('video-annotate', test_video_annotate, timeout: 120)
 test_video_editor = executable(
   'test-video-editor',
   'test-video-editor.c',
+  'key-catcher-test.c',
   'window-input.c',
   'window-test.c',
   include_directories: waytator_include,
   c_args: waytator_c_args,
   link_whole: waytator_app,
   dependencies: waytator_deps,
-  link_args: ['-Wl,--wrap=waytator_keycaps_get_bounds'],
+  link_args: [
+    '-Wl,--wrap=gdk_toplevel_inhibit_system_shortcuts',
+    '-Wl,--wrap=gdk_toplevel_restore_system_shortcuts',
+    '-Wl,--wrap=waytator_keycaps_get_bounds',
+  ],
 )
 test('video-editor', test_video_editor, timeout: 120)
 
@@ -649,6 +654,7 @@ test('shortcut-listener', test_shortcut_listener, depends: shortcut_test_helper)
 test_recording_shortcuts = executable(
   'test-recording-shortcuts',
   'test-recording-shortcuts.c',
+  'key-catcher-test.c',
   'window-input.c',
   'window-test.c',
   include_directories: waytator_include,
@@ -659,6 +665,8 @@ test_recording_shortcuts = executable(
     '-Wl,--wrap=g_subprocess_launcher_spawnv',
     '-Wl,--wrap=gdk_display_map_keycode',
     '-Wl,--wrap=gdk_display_map_keyval',
+    '-Wl,--wrap=gdk_toplevel_inhibit_system_shortcuts',
+    '-Wl,--wrap=gdk_toplevel_restore_system_shortcuts',
     '-Wl,--wrap=waytator_recorded_export_async',
     '-Wl,--wrap=waytator_recorder_begin',
     '-Wl,--wrap=waytator_recorder_free',

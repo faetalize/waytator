@@ -24,6 +24,7 @@
 #include "waytator-video-source.h"
 #include "waytator-video-view.h"
 #include "window-input.h"
+#include "key-catcher-test.h"
 #include "window-test.h"
 
 #define WIDTH 640
@@ -1818,6 +1819,60 @@ test_record_stays_calm(Fixture      *fixture,
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//what Record listens for may be a shortcut of the desktop, which leaves them to the window until it stops, however it does
+static void
+test_record_borrows(Fixture      *fixture,
+                    gconstpointer data)
+{
+  GtkWindow *window = GTK_WINDOW(open_add_dialog(""));
+  GtkWidget *row = find_in_windows(ADW_TYPE_ENTRY_ROW, "Shortcut");
+  GtkWidget *dialog = gtk_widget_get_ancestor(row, ADW_TYPE_DIALOG);
+  GtkWidget *record = find_widget(row, GTK_TYPE_TOGGLE_BUTTON, "Record");
+
+  (void) fixture;
+
+  //GNOME has to be asked as well here, unlike in the popover of the Keys tool
+  g_setenv("XDG_CURRENT_DESKTOP", data, TRUE);
+  g_assert_false(test_has_system_shortcuts(window));
+
+  //a whole one, until all of it is let go of
+  test_click(record);
+  g_assert_true(test_has_system_shortcuts(window));
+  test_listen_key(dialog, "key-pressed", GDK_KEY_F5, 0);
+  g_assert_true(test_has_system_shortcuts(window));
+  test_listen_key(dialog, "key-released", GDK_KEY_F5, 0);
+  g_assert_false(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(record)));
+  g_assert_false(test_has_system_shortcuts(window));
+
+  //Record again
+  test_click(record);
+  g_assert_true(test_has_system_shortcuts(window));
+  test_click(record);
+  g_assert_false(test_has_system_shortcuts(window));
+
+  //typing instead
+  test_click(record);
+  g_assert_true(test_has_system_shortcuts(window));
+  gtk_widget_grab_focus(row);
+  g_assert_false(test_has_system_shortcuts(window));
+
+  //Cancel
+  test_click(record);
+  g_assert_true(test_has_system_shortcuts(window));
+  test_click(find_in_windows(GTK_TYPE_BUTTON, "_Cancel"));
+  wait_until(is_dialog_gone);
+  g_assert_false(test_has_system_shortcuts(window));
+
+  //the whole window
+  g_signal_emit_by_name(find_in_windows(ADW_TYPE_BUTTON_ROW, "Add shortcut"), "activated");
+  wait_until(is_dialog_open);
+  test_click(find_widget(find_in_windows(ADW_TYPE_ENTRY_ROW, "Shortcut"), GTK_TYPE_TOGGLE_BUTTON, "Record"));
+  g_assert_true(test_has_system_shortcuts(window));
+  gtk_window_destroy(window);
+  g_assert_false(test_has_system_shortcuts(NULL));
+  g_unsetenv("XDG_CURRENT_DESKTOP");
+}
+
 //what a screen reader has to go by: the reason belongs to the field that has the keyboard, and every button says which
 //shortcut it is for
 static void
@@ -1991,6 +2046,8 @@ add_tests(void)
   ADD("label-in-the-keys", test_label_in_the_keys);
   ADD("full-list", test_full_list);
   ADD("record-stays-calm", test_record_stays_calm);
+  g_test_add("/recording-shortcuts/record-borrows/niri", Fixture, "niri", set_up, test_record_borrows, tear_down);
+  g_test_add("/recording-shortcuts/record-borrows/gnome", Fixture, "GNOME", set_up, test_record_borrows, tear_down);
   ADD("spoken", test_spoken);
   ADD("adds-on-and-on", test_adds_on_and_on);
 }

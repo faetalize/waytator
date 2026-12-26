@@ -1,5 +1,6 @@
 #include "waytator-key-catcher.h"
 
+#include "waytator-capture.h"
 #include "waytator-keys.h"
 
 struct _WaytatorKeyCatcher {
@@ -8,11 +9,40 @@ struct _WaytatorKeyCatcher {
   WaytatorKeyCatcherFunc func;
   gpointer user_data;
   gboolean listening;
+  //the window the desktop leaves its own shortcuts to meanwhile, NULL when it has them itself
+  GdkToplevel *borrower;
   //the whole one, NULL until there is one
   char *caught;
   //the keys that went down while listening, by their keycodes
   GArray *held;
 };
+
+//the desktop would act on a shortcut of its own, and it would never get here. a popover has the keyboard to itself, but it is
+//the window that niri and sway go by, and on neither does it help to ask for the popover's own surface
+static void
+waytator_key_catcher_borrow_shortcuts(WaytatorKeyCatcher *catcher)
+{
+  GtkRoot *window = gtk_widget_get_root(catcher->root);
+  GdkSurface *surface = window != NULL ? gtk_native_get_surface(GTK_NATIVE(window)) : NULL;
+
+  //GTK can't be asked twice in a row, and a desktop might ask whoever sits there each time
+  if (catcher->borrower != NULL || surface == NULL || !GDK_IS_TOPLEVEL(surface))
+    return;
+  //GNOME asks in a dialog, which takes the keyboard away. an open popover gets every shortcut there without that
+  if (GTK_IS_POPOVER(catcher->root) && waytator_capture_is_on_gnome())
+    return;
+
+  catcher->borrower = g_object_ref(GDK_TOPLEVEL(surface));
+  gdk_toplevel_inhibit_system_shortcuts(catcher->borrower, NULL);
+}
+
+static void
+waytator_key_catcher_return_shortcuts(WaytatorKeyCatcher *catcher)
+{
+  if (catcher->borrower != NULL)
+    gdk_toplevel_restore_system_shortcuts(catcher->borrower);
+  g_clear_object(&catcher->borrower);
+}
 
 static gboolean
 waytator_key_catcher_find_held(WaytatorKeyCatcher *catcher,
@@ -177,6 +207,7 @@ waytator_key_catcher_free(gpointer data)
 {
   WaytatorKeyCatcher *catcher = data;
 
+  waytator_key_catcher_return_shortcuts(catcher);
   g_free(catcher->caught);
   g_array_unref(catcher->held);
   g_free(catcher);
@@ -206,23 +237,33 @@ waytator_key_catcher_new(GtkWidget             *root,
   g_signal_connect(keyboard, "leave", G_CALLBACK(waytator_key_catcher_keyboard_left), catcher);
   g_signal_connect(keyboard, "enter", G_CALLBACK(waytator_key_catcher_keyboard_came), catcher);
   gtk_widget_add_controller(focus, keyboard);
+  //a dialog that is cancelled or goes with its window doesn't stop it first
+  g_signal_connect_swapped(root, "unmap", G_CALLBACK(waytator_key_catcher_return_shortcuts), catcher);
   return catcher;
+}
+
+static void
+waytator_key_catcher_forget(WaytatorKeyCatcher *catcher)
+{
+  catcher->listening = FALSE;
+  g_clear_pointer(&catcher->caught, g_free);
+  g_array_set_size(catcher->held, 0);
 }
 
 void
 waytator_key_catcher_listen(WaytatorKeyCatcher *catcher)
 {
-  waytator_key_catcher_stop(catcher);
+  waytator_key_catcher_forget(catcher);
   gtk_widget_grab_focus(catcher->focus);
   catcher->listening = TRUE;
+  waytator_key_catcher_borrow_shortcuts(catcher);
 }
 
 void
 waytator_key_catcher_stop(WaytatorKeyCatcher *catcher)
 {
-  catcher->listening = FALSE;
-  g_clear_pointer(&catcher->caught, g_free);
-  g_array_set_size(catcher->held, 0);
+  waytator_key_catcher_forget(catcher);
+  waytator_key_catcher_return_shortcuts(catcher);
 }
 
 gboolean

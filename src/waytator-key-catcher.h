@@ -1,8 +1,8 @@
 #pragma once
 
 //a shortcut that is pressed rather than typed: while it listens every key goes into the shortcut, whatever it would do
-//otherwise, until a whole one was pressed and all of it let go of. only what reaches waytator at all, a desktop keeps some
-//for itself
+//otherwise, until a whole one was pressed and all of it let go of. the desktop is asked for its own shortcuts meanwhile, but
+//may keep some of them for itself
 
 #include <gtk/gtk.h>
 
