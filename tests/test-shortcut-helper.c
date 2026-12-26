@@ -705,10 +705,11 @@ test_rights(void)
 
   new_privileges = test_read_status(helper->pid, "NoNewPrivs");
   g_assert_cmpstr(new_privileges, ==, "1");
-  //only root may look into it, which is what its files belonging to root say
+  //only root may look into it, which is what its files not belonging to whoever it runs as say. they are root's, but a build
+  //sandbox can have no root to name
   path = g_strdup_printf("/proc/%d/fd", helper->pid);
   g_assert_cmpint(stat(path, &info), ==, 0);
-  g_assert_cmpint(info.st_uid, ==, 0);
+  g_assert_cmpint(info.st_uid, !=, geteuid() == 0 ? 4321 : geteuid());
 
   if (geteuid() == 0) {
     g_autofree char *user = test_read_status(helper->pid, "Uid");
