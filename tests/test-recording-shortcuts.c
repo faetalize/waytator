@@ -56,7 +56,7 @@ run_for(guint milliseconds)
   }
 }
 
-//----- the keyboard, which has the two keys of Super+T
+//----- the keyboard, which has the three keys of Super+Shift+T
 
 GSubprocess *__real_g_subprocess_launcher_spawnv(GSubprocessLauncher *launcher, const char *const *argv, GError **error);
 GSubprocess *__wrap_g_subprocess_launcher_spawnv(GSubprocessLauncher *launcher, const char *const *argv, GError **error);
@@ -83,7 +83,7 @@ __wrap_g_subprocess_launcher_spawnv(GSubprocessLauncher *launcher,
 static const struct {
   guint code;
   guint keyval;
-} keyboard[] = { { 125, GDK_KEY_Super_L }, { 20, GDK_KEY_t } };
+} keyboard[] = { { 125, GDK_KEY_Super_L }, { 42, GDK_KEY_Shift_L }, { 20, GDK_KEY_t } };
 
 gboolean
 __wrap_gdk_display_map_keyval(GdkDisplay    *display,
@@ -1654,6 +1654,32 @@ test_label_in_the_keys(Fixture      *fixture,
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//as many as the helper takes, the next one is turned down rather than left out of every recording. one of them can still be
+//changed
+static void
+test_full_list(Fixture      *fixture,
+               gconstpointer data)
+{
+  g_autoptr(GString) shortcuts = g_string_new(NULL);
+  WaytatorWindow *window;
+
+  (void) fixture;
+  (void) data;
+
+  for (guint i = 0; i < 256; i++)
+    g_string_append_printf(shortcuts, "Super+T: %u;", i);
+  window = open_add_dialog(shortcuts->str);
+  assert_turned_down("Super+Shift+T", "_Add", "There are 256 shortcuts in the list, and no more can be listened for");
+  test_click(find_in_windows(GTK_TYPE_BUTTON, "_Cancel"));
+  run_for(400);
+
+  test_click(find_in_windows(GTK_TYPE_BUTTON, "Change"));
+  run_for(50);
+  type("Super+Shift+T", "");
+  g_assert_true(gtk_widget_get_sensitive(find_in_windows(GTK_TYPE_BUTTON, "_Save")));
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 static const char pkexec[] =
   "#!/bin/sh\n"
   "echo $$ > \"$WAYTATOR_TEST_PID\"\n"
@@ -1719,6 +1745,7 @@ add_tests(void)
   ADD("overlay", test_overlay);
   ADD("preferences", test_preferences);
   ADD("label-in-the-keys", test_label_in_the_keys);
+  ADD("full-list", test_full_list);
 }
 
 int

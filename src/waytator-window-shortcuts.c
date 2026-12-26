@@ -6,6 +6,7 @@
 #include "waytator-key-catcher.h"
 #include "waytator-keys.h"
 #include "waytator-shortcut-listener.h"
+#include "waytator-shortcut-rules.h"
 
 //how long the typing has to rest before the dialog says what is wrong with it. half a shortcut always has something wrong
 #define WAYTATOR_SHORTCUT_COMPLAIN_MS 600
@@ -54,6 +55,14 @@ waytator_shortcut_dialog_get_text(WaytatorShortcutDialog *self,
 
   if (!waytator_shortcut_listener_check(text != NULL ? text : "", error))
     return NULL;
+  if (self->original == NULL && g_strv_length(shortcuts) >= WAYTATOR_SHORTCUT_MAX_SHORTCUTS) {
+    g_set_error(error,
+                WAYTATOR_SHORTCUT_LISTENER_ERROR,
+                WAYTATOR_SHORTCUT_LISTENER_ERROR_UNUSABLE,
+                "There are %d shortcuts in the list, and no more can be listened for",
+                WAYTATOR_SHORTCUT_MAX_SHORTCUTS);
+    return NULL;
+  }
 
   for (guint i = 0; shortcuts[i] != NULL; i++) {
     if (g_strcmp0(shortcuts[i], self->original) != 0 && waytator_shortcut_listener_is_same(shortcuts[i], text)) {
