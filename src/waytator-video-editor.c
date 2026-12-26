@@ -666,7 +666,6 @@ waytator_video_editor_describe_objects(WaytatorVideoEditor *self,
   place = waytator_video_place_new_output(state, NULL, 0, 0, width, height);
   for (guint i = 0; i < n; i++) {
     const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(waytator_video_state_get_objects(state), ids[i]);
-    WaytatorTool tool;
 
     if (placed == NULL)
       continue;
@@ -676,10 +675,7 @@ waytator_video_editor_describe_objects(WaytatorVideoEditor *self,
       start = placed->start;
       end = placed->end;
     }
-    tool = waytator_video_object_get_stroke(placed->object)->tool;
-    //what shares a chip on the rail, see waytator_video_lanes_new
-    one_word &= (tool == WAYTATOR_TOOL_BRUSH || tool == WAYTATOR_TOOL_MARKER)
-             && placed->start == first->start && placed->end == first->end;
+    one_word &= placed == first || waytator_video_objects_share_chip(first, placed);
     start = MIN(start, placed->start);
     end = MAX(end, placed->end);
     //a drag on the video brings them in, though the edit only hears of it once it ends
@@ -1322,7 +1318,6 @@ waytator_video_editor_video_selection_changed(WaytatorVideoAnnotate *annotate,
   g_signal_emit(self, waytator_video_editor_signals[SIGNAL_OPTIONS_CHANGED], 0);
 }
 
-//the rail can have been scrolled away from it since it was selected
 static void
 waytator_video_editor_busy_changed(WaytatorVideoAnnotate *annotate,
                                    GParamSpec            *pspec,
@@ -1334,6 +1329,7 @@ waytator_video_editor_busy_changed(WaytatorVideoAnnotate *annotate,
   waytator_video_editor_update_controls(WAYTATOR_VIDEO_EDITOR(user_data));
 }
 
+//the rail can have been scrolled away from it since it was selected
 static void
 waytator_video_editor_object_pressed(WaytatorVideoAnnotate *annotate,
                                      gpointer               user_data)
