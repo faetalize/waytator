@@ -56,9 +56,11 @@ gboolean waytator_shortcut_listener_was_prompted(const WaytatorShortcutListener 
 
 //stops listening and gives what was pressed since it began, as a list of waytator-recorded-keys.h of the caller's own, never
 //NULL: each with the time of its press in g_get_monotonic_time()'s microseconds and the text of its shortcut. it doesn't wait
-//for anything, and what was pressed up to this moment is in it. so is what came before the helper ended by itself, if it did,
-//which only leaves a warning: the recording is worth more than the rest of them. empty when called again
+//for anything, and what was pressed up to this moment is in it. so is what came before the helper ended by itself, if it did:
+//the recording is worth more than the rest of them. empty when called again
 GArray *waytator_shortcut_listener_stop(WaytatorShortcutListener *listener);
+//whether the helper ended by itself before it was stopped, so there may have been more
+gboolean waytator_shortcut_listener_broke_off(const WaytatorShortcutListener *listener);
 //lets go of it, stopping it first. takes NULL too
 void waytator_shortcut_listener_free(WaytatorShortcutListener *listener);
 

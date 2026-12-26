@@ -1254,6 +1254,38 @@ find_widget(GtkWidget *widget,
   return NULL;
 }
 
+//a helper that goes away in the middle doesn't take the recording along, nor what was pressed until then. that the rest is
+//missing is said, since nothing on the video tells
+static void
+test_helper_dies(Fixture      *fixture,
+                 gconstpointer data)
+{
+  static const char gone[] = "What listens for your shortcuts stopped before the recording did, so the last ones may be missing.";
+  const gboolean notify = GPOINTER_TO_INT(data);
+  g_autofree char *text = NULL;
+
+  write_settings(TRUE, "Super+T: Open terminal;", TRUE);
+  start_with(fixture, edit, 0, notify);
+  wait_until(is_recording);
+  run_for(300);
+  press(fixture);
+  run_for(100);
+  g_assert_true(g_file_get_contents(fixture->pid, &text, NULL, NULL));
+  g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*helper stopped*");
+  g_assert_cmpint(kill((GPid) atoi(text), SIGKILL), ==, 0);
+  run_for(600);
+  g_test_assert_expected_messages();
+  waytator_recording_end();
+  wait_until(is_over);
+  g_assert_cmpuint(ended.edits, ==, notify ? 0 : 1);
+  if (notify)
+    assert_caps(fixture->path, TRUE);
+  else
+    g_assert_cmpuint(look_at(fixture->path, 0).n_keys, ==, 1);
+  g_test_message("%s", said->str);
+  g_assert_nonnull(strstr(said->str, gone));
+}
+
 static gboolean
 are_both_over(void)
 {
@@ -1871,6 +1903,8 @@ add_tests(void)
   ADD("prompt-stays-out", test_prompt_stays_out);
   ADD("next-meanwhile", test_next_meanwhile);
   ADD("next-is-first", test_next_is_first);
+  g_test_add("/recording-shortcuts/helper-dies/editor", Fixture, GINT_TO_POINTER(FALSE), set_up, test_helper_dies, tear_down);
+  g_test_add("/recording-shortcuts/helper-dies/notify", Fixture, GINT_TO_POINTER(TRUE), set_up, test_helper_dies, tear_down);
   ADD("export-fails", test_export_fails);
   ADD("overlay", test_overlay);
   ADD("preferences", test_preferences);

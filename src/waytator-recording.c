@@ -55,6 +55,8 @@ typedef struct {
   //one of them was pressed while it ran, and why it isn't on the picture when it should be
   gboolean has_shortcuts;
   char *shortcuts_reason;
+  //the helper that hears them was gone before the end
+  gboolean shortcuts_missing;
   //why it stopped before anyone asked it to, NULL when it did not
   char *ended_reason;
   GFile *file;
@@ -224,13 +226,20 @@ waytator_recording_append_reason(GString    *text,
   g_string_append_printf(text, "%s: %s.", before, trimmed);
 }
 
-//that the shortcuts aren't on the picture, and where they are
+//what is wrong with the shortcuts, which nothing on the video tells: that they aren't on the picture, and where they are, and
+//that there may have been more. adds nothing when all is well
 static void
 waytator_recording_append_shortcuts(GString           *text,
                                     WaytatorRecording *rec)
 {
-  waytator_recording_append_reason(text, "The shortcuts you pressed could not be put on it", rec->shortcuts_reason);
-  g_string_append(text, " They show when you open it in waytator.");
+  if (rec->shortcuts_reason != NULL) {
+    waytator_recording_append_reason(text, "The shortcuts you pressed could not be put on it", rec->shortcuts_reason);
+    g_string_append(text, " They show when you open it in waytator.");
+  }
+  if (rec->shortcuts_missing)
+    g_string_append_printf(text,
+                           "%sWhat listens for your shortcuts stopped before the recording did, so the last ones may be missing.",
+                           rec->shortcuts_reason != NULL ? " " : "");
 }
 
 static char *
@@ -244,7 +253,7 @@ waytator_recording_notification_body(WaytatorRecording *rec)
     g_string_append_c(body, ' ');
   }
   g_string_append_printf(body, rec->copied ? "Saved to %s and copied to the clipboard." : "Saved to %s.", folder);
-  if (rec->shortcuts_reason != NULL) {
+  if (rec->shortcuts_reason != NULL || rec->shortcuts_missing) {
     g_string_append_c(body, ' ');
     waytator_recording_append_shortcuts(body, rec);
   }
@@ -317,13 +326,17 @@ waytator_recording_saved(WaytatorRecording *rec)
     if (rec->ended_reason != NULL)
       g_printerr("The recording stopped on its own: %s\n", rec->ended_reason);
     //nothing else says so here, whoever opens the file sees a video without them
-    if (rec->shortcuts_reason != NULL) {
+    if (rec->shortcuts_reason != NULL || rec->shortcuts_missing) {
       g_autoptr(GString) body = g_string_new(NULL);
 
       waytator_recording_append_shortcuts(body, rec);
       g_printerr("%s\n", body->str);
       if (rec->notification != NULL)
-        waytator_notification_post(rec->notification, "The recording has no shortcuts on it", body->str, FALSE);
+        waytator_notification_post(rec->notification,
+                                   rec->shortcuts_reason != NULL ? "The recording has no shortcuts on it"
+                                                                 : "Shortcuts may be missing on the recording",
+                                   body->str,
+                                   FALSE);
     }
     //without an editor to open it is only saved and copied. with one the shortcuts are its to put on the picture, and so
     //is the copy that has them
@@ -474,6 +487,7 @@ waytator_recording_take_shortcuts(WaytatorRecording *rec)
     return;
 
   pressed = waytator_shortcut_listener_stop(rec->listener);
+  rec->shortcuts_missing = waytator_shortcut_listener_broke_off(rec->listener);
   g_clear_pointer(&rec->listener, waytator_shortcut_listener_free);
   while (before < pressed->len
          && waytator_recorded_keys_get(pressed, before)->time < waytator_recorder_get_start_time(rec->recorder))

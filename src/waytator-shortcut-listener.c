@@ -51,6 +51,8 @@ struct _WaytatorShortcutListener {
   //said once, however many lines of it there are
   gboolean garbled;
   gboolean ready;
+  //it ended while it was listening
+  gboolean broke_off;
 
   //until it listens or can't
   GTask *start_task;
@@ -664,6 +666,7 @@ waytator_shortcut_listener_read(WaytatorShortcutListener *listener)
     waytator_shortcut_listener_take(listener, data, (gsize) length);
   }
 
+  listener->broke_off |= listener->ready && listener->output >= 0;
   return FALSE;
 }
 
@@ -881,6 +884,12 @@ waytator_shortcut_listener_start_finish(GAsyncResult *result,
   g_return_val_if_fail(g_task_is_valid(result, NULL), NULL);
 
   return g_task_propagate_pointer(G_TASK(result), error);
+}
+
+gboolean
+waytator_shortcut_listener_broke_off(const WaytatorShortcutListener *listener)
+{
+  return listener->broke_off;
 }
 
 gboolean

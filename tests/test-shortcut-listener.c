@@ -554,6 +554,7 @@ test_stop(void)
       g_autoptr(GArray) pressed = waytator_shortcut_listener_stop(listener);
 
       g_assert_cmpuint(pressed->len, ==, 0);
+      g_assert_false(waytator_shortcut_listener_broke_off(listener));
       wait_for_end(pid);
     }
     waytator_shortcut_listener_free(listener);
@@ -607,6 +608,7 @@ test_dying(void)
   g_test_assert_expected_messages();
   pressed = waytator_shortcut_listener_stop(listener);
   g_assert_cmpuint(pressed->len, ==, 2);
+  g_assert_true(waytator_shortcut_listener_broke_off(listener));
 }
 
 //nothing but what the helper is meant to say is taken from it
