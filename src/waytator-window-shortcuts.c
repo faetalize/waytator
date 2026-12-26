@@ -141,6 +141,30 @@ waytator_shortcut_dialog_fill(WaytatorShortcutDialog *self,
   self->filling = FALSE;
 }
 
+//"Super+T: Open terminal" typed or pasted into the field for the keys fills both, and the typing goes on in the one for the
+//label
+static void
+waytator_shortcut_dialog_keys_changed(GtkEditable            *editable,
+                                      WaytatorShortcutDialog *self)
+{
+  g_autofree char *label = NULL;
+  g_autoptr(GArray) keys = NULL;
+
+  if (!self->filling)
+    keys = waytator_keys_parse_with_label(gtk_editable_get_text(editable), &label);
+  if (label != NULL) {
+    g_autofree char *text = waytator_keys_print(keys);
+
+    waytator_shortcut_dialog_fill(self, text);
+    gtk_editable_set_text(GTK_EDITABLE(self->label_row), label);
+    gtk_widget_grab_focus(GTK_WIDGET(self->label_row));
+    //not all of it selected, for the next letter to replace
+    gtk_editable_set_position(GTK_EDITABLE(self->label_row), -1);
+  }
+
+  waytator_shortcut_dialog_changed(editable, self);
+}
+
 //the field shows what it is listening for, and is what it was again afterwards
 static void
 waytator_shortcut_dialog_show_listening(WaytatorShortcutDialog *self)
@@ -363,7 +387,7 @@ waytator_shortcut_dialog_open(WaytatorShortcutList *list,
   g_signal_connect_swapped(cancel_button, "clicked", G_CALLBACK(adw_dialog_close), self->dialog);
   g_signal_connect_swapped(self->accept_button, "clicked", G_CALLBACK(waytator_shortcut_dialog_accept), self);
   g_signal_connect(self->catch_button, "toggled", G_CALLBACK(waytator_shortcut_dialog_catch_toggled), self);
-  g_signal_connect(self->keys_row, "changed", G_CALLBACK(waytator_shortcut_dialog_changed), self);
+  g_signal_connect(self->keys_row, "changed", G_CALLBACK(waytator_shortcut_dialog_keys_changed), self);
   g_signal_connect(self->label_row, "changed", G_CALLBACK(waytator_shortcut_dialog_changed), self);
   gtk_widget_add_controller(GTK_WIDGET(gtk_editable_get_delegate(GTK_EDITABLE(self->keys_row))),
                             waytator_shortcut_dialog_watch_field(self));

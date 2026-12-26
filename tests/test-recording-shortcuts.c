@@ -1585,6 +1585,75 @@ test_preferences(Fixture      *fixture,
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//the preferences of a window of their own, at the dialog that adds a shortcut
+static WaytatorWindow *
+open_add_dialog(const char *shortcuts)
+{
+  WaytatorWindow *window;
+
+  write_settings(TRUE, shortcuts, TRUE);
+  window = waytator_window_new(test_app);
+  gtk_window_present(GTK_WINDOW(window));
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.preferences", NULL);
+  run_for(100);
+  g_signal_emit_by_name(find_in_windows(ADW_TYPE_BUTTON_ROW, "Add shortcut"), "activated");
+  run_for(400);
+  return window;
+}
+
+static gboolean
+has_focus(GtkWidget *widget)
+{
+  GtkWidget *focus = gtk_root_get_focus(gtk_widget_get_root(widget));
+
+  return focus != NULL && (focus == widget || gtk_widget_is_ancestor(focus, widget));
+}
+
+//the way the Keys tool and the README write one, all in the field for the keys
+static void
+test_label_in_the_keys(Fixture      *fixture,
+                       gconstpointer data)
+{
+  static const char typed[] = "Super+T: Term & more: x";
+  WaytatorWindow *window = open_add_dialog("");
+  GtkEditable *keys = GTK_EDITABLE(find_in_windows(ADW_TYPE_ENTRY_ROW, "Shortcut"));
+  GtkEditable *label = GTK_EDITABLE(find_in_windows(ADW_TYPE_ENTRY_ROW, "Label (optional)"));
+
+  (void) fixture;
+  (void) data;
+
+  //pasted
+  gtk_editable_set_text(keys, "Mod4+Shift+q: Close window");
+  g_assert_cmpstr(gtk_editable_get_text(keys), ==, "Super+Shift+Q");
+  g_assert_cmpstr(gtk_editable_get_text(label), ==, "Close window");
+  g_assert_false(says(gtk_widget_get_ancestor(GTK_WIDGET(keys), ADW_TYPE_DIALOG), "can't"));
+
+  //the colon is a key here
+  gtk_editable_set_text(label, "");
+  gtk_editable_set_text(keys, "Ctrl+: ");
+  g_assert_cmpstr(gtk_editable_get_text(keys), ==, "Ctrl+: ");
+
+  //letter by letter, each where the cursor is
+  gtk_editable_set_text(keys, "");
+  gtk_widget_grab_focus(GTK_WIDGET(keys));
+  for (guint i = 0; typed[i] != '\0'; i++) {
+    GtkEditable *into = has_focus(GTK_WIDGET(label)) ? label : keys;
+    int position = gtk_editable_get_position(into);
+
+    gtk_editable_delete_selection(into);
+    gtk_editable_insert_text(into, &typed[i], 1, &position);
+    //as GTK does with what is typed, unless the text was changed meanwhile
+    if (has_focus(GTK_WIDGET(into)))
+      gtk_editable_set_position(into, position);
+    run_for(5);
+  }
+  g_assert_cmpstr(gtk_editable_get_text(keys), ==, "Super+T");
+  g_assert_cmpstr(gtk_editable_get_text(label), ==, "Term & more: x");
+  test_click(find_in_windows(GTK_TYPE_BUTTON, "_Add"));
+  assert_list("Super+T: Term & more: x");
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 static const char pkexec[] =
   "#!/bin/sh\n"
   "echo $$ > \"$WAYTATOR_TEST_PID\"\n"
@@ -1649,6 +1718,7 @@ add_tests(void)
   ADD("export-fails", test_export_fails);
   ADD("overlay", test_overlay);
   ADD("preferences", test_preferences);
+  ADD("label-in-the-keys", test_label_in_the_keys);
 }
 
 int
