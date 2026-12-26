@@ -2046,6 +2046,8 @@ waytator_video_editor_close(WaytatorVideoEditor *self)
     waytator_video_annotate_set_edit(self->annotate, NULL);
   waytator_video_timeline_set_selection(self->timeline, 0, 0, WAYTATOR_VIDEO_RAIL_VIDEO);
   waytator_video_timeline_set_sources(self->timeline, NULL, NULL, NULL);
+  //a chip that is still held brings no tools to a video that is gone
+  self->rail_waits = FALSE;
   waytator_video_timeline_set_edit(self->timeline, NULL);
   waytator_video_view_set_texture(self->view, NULL, 0);
   waytator_video_view_set_edit(self->view, NULL);

@@ -1447,6 +1447,34 @@ test_a_chip_holds_still_in_a_short_window(void)
   g_assert_cmpuint(test_n_selected(test), ==, 1);
 }
 
+//a video can close while one of its chips is on its way, and the next one opens without the tools
+static void
+test_closes_with_a_chip_held(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 700, 480);
+  GtkWidget *timeline = test_child(test, "timeline");
+  double y;
+
+  test_press_key(test, GDK_KEY_t, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  gtk_editable_set_text(GTK_EDITABLE(test_find_entry(test)), "One");
+  g_signal_emit_by_name(test_find_entry(test), "activate");
+  test_wait(test_find_entry(test) == NULL);
+  waytator_video_editor_set_annotating(test->editor, FALSE);
+  test_lay_out(test->window);
+  test_clock += 1000;
+
+  y = gtk_widget_get_height(timeline) - 10 - 64 + 10;
+  test_pointer(test, TEST_WIRE_MOVE, timeline, 60, y);
+  test_pointer(test, TEST_WIRE_PRESS, timeline, 60, y);
+  for (int i = 1; i <= 6; i++)
+    test_pointer(test, TEST_WIRE_MOVE, timeline, 60 + i * 5, y);
+  g_assert_true(waytator_video_timeline_is_dragging_objects(WAYTATOR_VIDEO_TIMELINE(timeline)));
+  waytator_video_editor_close(test->editor);
+  g_assert_false(waytator_video_editor_get_annotating(test->editor));
+}
+
 static guint
 test_selected(TestEditor *test)
 {
@@ -2164,8 +2192,6 @@ test_low_brightness(WaytatorVideoSource *source,
   return brightest;
 }
 
-//what was pressed is on the video when it opens, as if it had always been: nothing to undo and nothing to lose. but the file
-//itself doesn't show it, so a copy of it has to be made, which does and doesn't bring it along a second time
 //a shortcut is known by what it does, and that can be changed without typing the keys again
 static void
 test_changes_a_label(void)
@@ -2205,6 +2231,8 @@ test_changes_a_label(void)
   g_assert_cmpint(to, ==, 7);
 }
 
+//what was pressed is on the video when it opens, as if it had always been: nothing to undo and nothing to lose. but the file
+//itself doesn't show it, so a copy of it has to be made, which does and doesn't bring it along a second time
 static void
 test_recording_with_shortcuts(void)
 {
@@ -2281,6 +2309,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/footage-keys-do-what-their-buttons-do", test_footage_keys_do_what_their_buttons_do);
   g_test_add_func("/video-editor/changes-a-label", test_changes_a_label);
   g_test_add_func("/video-editor/a-chip-holds-still-in-a-short-window", test_a_chip_holds_still_in_a_short_window);
+  g_test_add_func("/video-editor/closes-with-a-chip-held", test_closes_with_a_chip_held);
   g_test_add_func("/video-editor/short-windows-leave-a-picture", test_short_windows_leave_a_picture);
   g_test_add_func("/video-editor/draws-and-undoes", test_draws_and_undoes);
   g_test_add_func("/video-editor/a-click-takes-up-an-object", test_a_click_takes_up_an_object);
