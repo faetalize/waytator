@@ -322,6 +322,7 @@ In the editor each one is an annotation like any other: move it, change its word
 * it only tells waytator when a shortcut from your list is pressed, never what you type. A letter or a digit has to have `Ctrl`, `Alt` or `Super` with it, and the right `Alt` key alone doesn't count, since it types characters on many layouts
 * it gives root's rights up before it reads the first key, and ends with the recording
 * it is two files, written to be read: [`waytator-shortcut-helper.c`](src/waytator-shortcut-helper.c) and [`waytator-shortcut-rules.c`](src/waytator-shortcut-rules.c)
+* installed in your home folder, as with the steps under [From source](#from-source), it lies where your own programs can change it. An install for the whole system avoids that
 
 What it needs and can't do:
 
