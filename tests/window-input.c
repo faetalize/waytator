@@ -152,3 +152,68 @@ test_wire_open(void)
   g_source_attach(source, NULL);
   test_wire_take();
 }
+
+//the time of the event a window is yet to hear, 0 once it has, which is what tells them apart
+static guint32 test_awaited;
+//how far the times of the events are from the ones they are sent with
+static gboolean test_clock_known;
+static guint32 test_clock_off;
+
+static gboolean
+test_wire_heard(GtkEventControllerLegacy *controller,
+                GdkEvent                 *event,
+                gpointer                  user_data)
+{
+  (void) controller;
+  (void) user_data;
+
+  //broadwayd sets the browser's clock right by the first event it gets, which here is always the pointer moving
+  if (!test_clock_known && test_awaited != 0 && gdk_event_get_event_type(event) == GDK_MOTION_NOTIFY) {
+    test_clock_known = TRUE;
+    test_clock_off = gdk_event_get_time(event) - test_awaited;
+  }
+  if (test_clock_known && gdk_event_get_time(event) == test_awaited + test_clock_off) {
+    test_awaited = 0;
+    return FALSE;
+  }
+
+  //GTK makes up a motion where the pointer rests when something moved under it. on Broadway it says that no button is
+  //down, which looks like a release that got lost and ends a drag
+  return gdk_event_get_event_type(event) == GDK_MOTION_NOTIFY;
+}
+
+void
+test_wire_watch(GtkWidget *window)
+{
+  GtkEventController *controller = gtk_event_controller_legacy_new();
+
+  gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
+  g_signal_connect(controller, "event", G_CALLBACK(test_wire_heard), NULL);
+  gtk_widget_add_controller(window, controller);
+}
+
+static gboolean
+test_wire_give_up(gpointer user_data)
+{
+  *(gboolean *) user_data = TRUE;
+  return G_SOURCE_REMOVE;
+}
+
+void
+test_wire_send_and_wait(const gint32 *values,
+                        guint         n_values)
+{
+  gboolean late = FALSE;
+  const guint id = g_timeout_add_seconds(10, test_wire_give_up, &late);
+
+  test_awaited = (guint32) values[2];
+  test_wire_send(values, n_values);
+  while (test_awaited != 0 && !late)
+    g_main_context_iteration(NULL, TRUE);
+  if (late)
+    g_error("the window never heard event %d of %d ms", values[0], values[2]);
+  g_source_remove(id);
+  //whatever it led to that comes later
+  while (g_main_context_iteration(NULL, FALSE))
+    continue;
+}

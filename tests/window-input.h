@@ -2,7 +2,7 @@
 //window would, so they go through GTK's own gestures and key controllers. needs what window-test.h brings up
 #pragma once
 
-#include <glib.h>
+#include <gtk/gtk.h>
 
 //the first bytes of a message from a browser, as gdk/broadway/broadway-protocol.h has them
 enum {
@@ -28,3 +28,9 @@ void test_wire_open(void);
 //one message: its first byte from above, a serial that is filled in, the time, and what that message has after those
 void test_wire_send(const gint32 *values,
                     guint         n_values);
+//listens for what window hears, for the one below. for as long as the window lasts
+void test_wire_watch(GtkWidget *window);
+//the same as test_wire_send, and goes round the main loop until a window that is watched has heard that very event. a window
+//gets others too, like becoming the active one, whenever broadwayd has them, and those don't count. fails when it doesn't come
+void test_wire_send_and_wait(const gint32 *values,
+                             guint         n_values);

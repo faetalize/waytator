@@ -22,8 +22,6 @@ typedef struct {
   WaytatorVideoAnnotate *annotate;
   //what broadwayd calls the window's surface
   gint32 surface;
-  //events the window has seen
-  guint n_events;
   GdkModifierType state;
   int view_x;
   int view_y;
@@ -84,31 +82,6 @@ gdk_event_get_axis(GdkEvent  *event,
 
 //--- the pointer and the fingers
 
-static gboolean
-test_give_up(gpointer user_data)
-{
-  *(gboolean *) user_data = TRUE;
-  return G_SOURCE_REMOVE;
-}
-
-//goes round the main loop until the window has seen so many events, FALSE when they don't come
-static gboolean
-test_wait_events(TestVideo *test,
-                 guint      n_events)
-{
-  gboolean late = FALSE;
-  const guint id = g_timeout_add_seconds(5, test_give_up, &late);
-
-  while (test->n_events < n_events && !late)
-    g_main_context_iteration(NULL, TRUE);
-  if (!late)
-    g_source_remove(id);
-  //whatever it led to that comes later
-  while (g_main_context_iteration(NULL, FALSE))
-    continue;
-  return !late;
-}
-
 //where the view starts on the window's surface, which it keeps while it is hidden
 static void
 test_find_view(TestVideo *test)
@@ -128,14 +101,12 @@ test_pointer(TestVideo *test,
              gint32     type,
              gint32     button)
 {
-  const guint n_events = test->n_events;
   const int x = test->view_x + test->x;
   const int y = test->view_y + test->y;
 
-  test_wire_send((const gint32[]) { type, 0, test_clock += 10, test->surface, test->surface, x, y, x, y,
-                                    (gint32) test->state, button },
-                 type == TEST_WIRE_MOVE ? 10 : 11);
-  g_assert_true(test_wait_events(test, n_events + 1));
+  test_wire_send_and_wait((const gint32[]) { type, 0, test_clock += 10, test->surface, test->surface, x, y, x, y,
+                                             (gint32) test->state, button },
+                          type == TEST_WIRE_MOVE ? 10 : 11);
 }
 
 static void
@@ -195,29 +166,14 @@ test_finger(TestVideo *test,
             int        x,
             int        y)
 {
-  const guint n_events = test->n_events;
-
   x += test->view_x;
   y += test->view_y;
-  test_wire_send((const gint32[]) { TEST_WIRE_TOUCH, 0, test_clock += 10, phase, test->surface, finger,
-                                    finger == 1, x, y, x, y, 0 },
-                 12);
-  g_assert_true(test_wait_events(test, n_events + 1));
+  test_wire_send_and_wait((const gint32[]) { TEST_WIRE_TOUCH, 0, test_clock += 10, phase, test->surface, finger,
+                                             finger == 1, x, y, x, y, 0 },
+                          12);
 }
 
 //--- the video
-
-static gboolean
-test_event_seen(GtkEventControllerLegacy *controller,
-                GdkEvent                 *event,
-                TestVideo                *test)
-{
-  (void) controller;
-  (void) event;
-
-  test->n_events++;
-  return FALSE;
-}
 
 //tells the view and the controller where the playhead is, in the order the editor does
 static void
@@ -314,7 +270,6 @@ test_video_new(void)
 {
   g_autoptr(WaytatorVideoFrames) frames = waytator_video_frames_new(100);
   TestVideo *test = g_new0(TestVideo, 1);
-  GtkEventController *seen = gtk_event_controller_legacy_new();
   gint32 last_surface;
 
   test_wire_open();
@@ -335,9 +290,7 @@ test_video_new(void)
   waytator_video_view_set_edit(test->view, test->edit);
   waytator_video_view_set_annotating(test->view, TRUE, 0);
   test->window = gtk_window_new();
-  gtk_event_controller_set_propagation_phase(seen, GTK_PHASE_CAPTURE);
-  g_signal_connect(seen, "event", G_CALLBACK(test_event_seen), test);
-  gtk_widget_add_controller(test->window, seen);
+  test_wire_watch(test->window);
   gtk_window_set_default_size(GTK_WINDOW(test->window), 640, 480);
   gtk_window_set_child(GTK_WINDOW(test->window), GTK_WIDGET(test->view));
   gtk_window_present(GTK_WINDOW(test->window));

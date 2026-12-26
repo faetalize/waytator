@@ -27,18 +27,11 @@ typedef struct {
   WaytatorVideoEditor *editor;
   //what broadwayd calls the window's surface
   gint32 surface;
-  //the time of the event the window is yet to see, 0 once it has. they are told apart by it: a window gets others too,
-  //like the pointer coming in, whenever broadwayd has them
-  guint32 awaited;
   GdkModifierType state;
   //the pointer, on that surface
   int x;
   int y;
 } TestEditor;
-
-//how far the times of the events are from the ones they are sent with
-static gboolean test_clock_known;
-static guint32 test_clock_off;
 
 //what the video says was pressed while it was recorded, NULL for one that wasn't
 static const char *test_recorded;
@@ -198,30 +191,6 @@ test_lay_out(WaytatorWindow *window)
   gtk_widget_remove_tick_callback(widget, id);
 }
 
-static gboolean
-test_event_seen(GtkEventControllerLegacy *controller,
-                GdkEvent                 *event,
-                TestEditor               *test)
-{
-  (void) controller;
-
-  //broadwayd sets the browser's clock right by the first event it gets, which here is always the pointer moving
-  if (!test_clock_known && test->awaited != 0 && gdk_event_get_event_type(event) == GDK_MOTION_NOTIFY) {
-    test_clock_known = TRUE;
-    test_clock_off = gdk_event_get_time(event) - test->awaited;
-  }
-  if (test_clock_known && gdk_event_get_time(event) == test->awaited + test_clock_off) {
-    test->awaited = 0;
-    return FALSE;
-  }
-
-  //GTK makes up a motion where the pointer rests when something moved under it. on Broadway it says that no button is
-  //down, which looks like a release that got lost and ends a drag
-  if (gdk_event_get_event_type(event) == GDK_MOTION_NOTIFY)
-    return TRUE;
-  return FALSE;
-}
-
 static void
 test_open_video(TestEditor *test)
 {
@@ -239,16 +208,13 @@ test_editor_new(WaytatorWindow *window,
                 int             height)
 {
   TestEditor *test = g_new0(TestEditor, 1);
-  GtkEventController *seen = gtk_event_controller_legacy_new();
   gint32 last_surface;
 
   test_wire_open();
   last_surface = test_surface;
   test->window = window != NULL ? window : waytator_window_new(test_app);
   test->editor = WAYTATOR_VIDEO_EDITOR(test->window->video_editor);
-  gtk_event_controller_set_propagation_phase(seen, GTK_PHASE_CAPTURE);
-  g_signal_connect(seen, "event", G_CALLBACK(test_event_seen), test);
-  gtk_widget_add_controller(GTK_WIDGET(test->window), seen);
+  test_wire_watch(GTK_WIDGET(test->window));
   test_open_video(test);
   gtk_window_set_default_size(GTK_WINDOW(test->window), width, height);
   gtk_window_present(GTK_WINDOW(test->window));
@@ -284,17 +250,6 @@ test_child(TestEditor *test,
 }
 
 static void
-test_send(TestEditor   *test,
-          const gint32 *values,
-          guint         n_values)
-{
-  test->awaited = (guint32) values[2];
-  test_wire_send(values, n_values);
-  test_wait(test->awaited == 0);
-  test_settle();
-}
-
-static void
 test_pointer(TestEditor *test,
              gint32      type,
              GtkWidget  *widget,
@@ -309,10 +264,9 @@ test_pointer(TestEditor *test,
   gtk_native_get_surface_transform(GTK_NATIVE(test->window), &shift_x, &shift_y);
   test->x = (int) lround(bounds.origin.x + shift_x + across);
   test->y = (int) lround(bounds.origin.y + shift_y + down);
-  test_send(test,
-            (const gint32[]) { type, 0, test_clock += 20, test->surface, test->surface,
-                               test->x, test->y, test->x, test->y, (gint32) test->state, 1 },
-            type == TEST_WIRE_MOVE ? 10 : 11);
+  test_wire_send_and_wait((const gint32[]) { type, 0, test_clock += 20, test->surface, test->surface,
+                                             test->x, test->y, test->x, test->y, (gint32) test->state, 1 },
+                          type == TEST_WIRE_MOVE ? 10 : 11);
   if (type == TEST_WIRE_PRESS)
     test->state |= GDK_BUTTON1_MASK;
   else if (type == TEST_WIRE_RELEASE)
@@ -359,10 +313,9 @@ test_press_key(TestEditor     *test,
 {
   test_send_key(keyval, state);
   //broadwayd passes them on in order, so the key has come once the pointer has moved
-  test_send(test,
-            (const gint32[]) { TEST_WIRE_MOVE, 0, test_clock += 20, test->surface, test->surface,
-                               test->x, test->y, test->x, test->y, (gint32) test->state },
-            10);
+  test_wire_send_and_wait((const gint32[]) { TEST_WIRE_MOVE, 0, test_clock += 20, test->surface, test->surface,
+                                             test->x, test->y, test->x, test->y, (gint32) test->state },
+                          10);
 }
 
 //a point on the picture, as parts of it
@@ -1454,10 +1407,10 @@ test_a_chip_holds_still_in_a_short_window(void)
       test_lay_out(test->window);
       g_assert_true(waytator_video_editor_get_annotating(test->editor));
     }
-    test_send(test, (const gint32[]) { TEST_WIRE_PRESS, 0, test_clock += 20, test->surface, test->surface,
-                                       test->x, test->y, test->x, test->y, 0, 1 }, 11);
-    test_send(test, (const gint32[]) { TEST_WIRE_RELEASE, 0, test_clock += 20, test->surface, test->surface,
-                                       test->x, test->y, test->x, test->y, GDK_BUTTON1_MASK, 1 }, 11);
+    test_wire_send_and_wait((const gint32[]) { TEST_WIRE_PRESS, 0, test_clock += 20, test->surface, test->surface,
+                                               test->x, test->y, test->x, test->y, 0, 1 }, 11);
+    test_wire_send_and_wait((const gint32[]) { TEST_WIRE_RELEASE, 0, test_clock += 20, test->surface, test->surface,
+                                               test->x, test->y, test->x, test->y, GDK_BUTTON1_MASK, 1 }, 11);
   }
   test_wait(test_find_entry(test) != NULL);
   g_assert_cmpstr(gtk_editable_get_text(GTK_EDITABLE(test_find_entry(test))), ==, "One");
@@ -1509,9 +1462,8 @@ test_turn_wheel(TestEditor *test,
 {
   test_pointer(test, TEST_WIRE_MOVE, widget, across, down);
   for (int i = 0; i < ABS(turns); i++)
-    test_send(test,
-              (const gint32[]) { TEST_WIRE_SCROLL, 0, test_clock += 20, test->surface, test->surface,
-                                 test->x, test->y, test->x, test->y, 0, turns > 0 ? 1 : 0 }, 11);
+    test_wire_send_and_wait((const gint32[]) { TEST_WIRE_SCROLL, 0, test_clock += 20, test->surface, test->surface,
+                                               test->x, test->y, test->x, test->y, 0, turns > 0 ? 1 : 0 }, 11);
 }
 
 //phase is 0 for down, 1 for along and 2 for up
@@ -1532,9 +1484,8 @@ test_touch(TestEditor *test,
   gtk_native_get_surface_transform(GTK_NATIVE(test->window), &shift_x, &shift_y);
   x = (int) lround(bounds.origin.x + shift_x + across);
   y = (int) lround(bounds.origin.y + shift_y + down);
-  test_send(test,
-            (const gint32[]) { TEST_WIRE_TOUCH, 0, test_clock += 20, phase, test->surface, 1, TRUE, x, y, x, y, 0 },
-            12);
+  test_wire_send_and_wait((const gint32[]) { TEST_WIRE_TOUCH, 0, test_clock += 20, phase, test->surface, 1, TRUE, x, y, x, y, 0 },
+                          12);
 }
 
 //more at the same time than the rail shows: the wheel gets to the others, and so does whatever selects one
