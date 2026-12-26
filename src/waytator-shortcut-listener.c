@@ -9,6 +9,7 @@
 #include <glib-unix.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "waytator-keys.h"
@@ -748,8 +749,10 @@ waytator_shortcut_listener_make_pipes(WaytatorShortcutListener *listener,
 {
   int input[2];
   int output[2];
+  ssize_t written;
 
-  if (pipe2(input, O_CLOEXEC | O_NONBLOCK) != 0)
+  //a socket has room for the longest orders there can be. a pipe has it too, but not for somebody with many of them open
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, input) != 0)
     return FALSE;
   *child_input = input[0];
   listener->input = input[1];
@@ -759,9 +762,14 @@ waytator_shortcut_listener_make_pipes(WaytatorShortcutListener *listener,
   listener->output = output[0];
 
   //only this side of each doesn't wait
-  return g_unix_set_fd_nonblocking(input[0], FALSE, NULL)
-      && g_unix_set_fd_nonblocking(output[0], TRUE, NULL)
-      && write(listener->input, listener->lines->str, listener->lines->len) == (ssize_t) listener->lines->len;
+  if (!g_unix_set_fd_nonblocking(input[0], FALSE, NULL) || !g_unix_set_fd_nonblocking(output[0], TRUE, NULL))
+    return FALSE;
+
+  written = write(listener->input, listener->lines->str, listener->lines->len);
+  //some of it doesn't count as a failure there
+  if (written >= 0 && (gsize) written < listener->lines->len)
+    errno = ENOBUFS;
+  return written == (ssize_t) listener->lines->len;
 }
 
 //starts the helper, directly or through pkexec, which asks for the password

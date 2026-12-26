@@ -35,7 +35,7 @@
 //how many lines for shortcuts there can be, and codes on any line
 #define WAYTATOR_SHORTCUT_MAX_SHORTCUTS 256
 #define WAYTATOR_SHORTCUT_MAX_CODES 16
-//the longest line in bytes, with its newline. the longest orders there can be fit in a pipe, so sending them never waits
+//the longest line in bytes, with its newline
 #define WAYTATOR_SHORTCUT_MAX_LINE 128
 //how many keyboards are followed at once
 #define WAYTATOR_SHORTCUT_MAX_KEYBOARDS 64

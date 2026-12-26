@@ -626,7 +626,8 @@ test_shortcut_listener = executable(
   c_args: ['-DWAYTATOR_SHORTCUT_HELPER="@0@"'.format(shortcut_test_helper.full_path())],
   dependencies: [gio_unix_dep, gtk_dep],
   #lets the test have keyboards of its own, with no display to ask for them
-  link_args: ['-Wl,--wrap=gdk_display_map_keycode', '-Wl,--wrap=gdk_display_map_keyval'],
+  #and pipes as small as the kernel makes them
+  link_args: ['-Wl,--wrap=gdk_display_map_keycode', '-Wl,--wrap=gdk_display_map_keyval', '-Wl,--wrap=pipe2'],
 )
 test('shortcut-listener', test_shortcut_listener, depends: shortcut_test_helper)
 

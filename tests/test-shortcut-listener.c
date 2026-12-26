@@ -3,12 +3,13 @@
 //first on the PATH, so no password is ever asked for. the keyboard is a table: it stands in for what GDK says of the real one,
 //which is taken to have every key on every layout it is on, with the codes of X, 8 more than the kernel's
 
-//kill
-#define _DEFAULT_SOURCE
+//kill and F_SETPIPE_SZ
+#define _GNU_SOURCE
 
 //the names of the codes
 #include <linux/input-event-codes.h>
 
+#include <fcntl.h>
 #include <gdk/gdk.h>
 #include <glib/gstdio.h>
 #include <signal.h>
@@ -125,6 +126,23 @@ __wrap_gdk_display_map_keycode(GdkDisplay    *display,
   *keys = (GdkKeymapKey *) g_array_free(places, places->len == 0);
   *keyvals = (guint *) g_array_free(symbols, symbols->len == 0);
   return *n_entries > 0;
+}
+
+//whoever has many pipes open already gets small ones, which don't hold the orders for a long list
+static gboolean small_pipes;
+
+int __real_pipe2(int fds[2], int flags);
+int __wrap_pipe2(int fds[2], int flags);
+
+int
+__wrap_pipe2(int fds[2],
+             int flags)
+{
+  const int result = __real_pipe2(fds, flags);
+
+  if (result == 0 && small_pipes)
+    g_assert_cmpint(fcntl(fds[1], F_SETPIPE_SZ, 4096), ==, 4096);
+  return result;
 }
 
 //the folder with the stand-in for pkexec and the notes the programs leave
@@ -406,6 +424,12 @@ test_many(void)
   g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*One more*too many*");
   check_heard(list->str, SUPER "+" K(T) " " K(VOLUMEUP), "Super+T: 0\nVolumeUp");
   g_test_assert_expected_messages();
+
+  small_pipes = TRUE;
+  g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*One more*too many*");
+  check_heard(list->str, SUPER "+" K(T) " " K(VOLUMEUP), "Super+T: 0\nVolumeUp");
+  g_test_assert_expected_messages();
+  small_pipes = FALSE;
 }
 
 static const char *const super_t[] = { "Super+T", NULL };
