@@ -1855,7 +1855,8 @@ demo_shown_landing(Demo *demo)
 
     if (demo_is_accent(demo, pixels, stride, x, y))
       return round(row) - 0.5;
-    if (found < -1 && pixel[0] > pixel[2] + 15)
+    //the rail is gray, and the light has the hue of the accent: blue, or orange on Ubuntu
+    if (found < -1 && MAX(pixel[0], MAX(pixel[1], pixel[2])) > MIN(pixel[0], MIN(pixel[1], pixel[2])) + 15)
       found = floor(row + 0.05);
   }
   return found;
@@ -3099,6 +3100,8 @@ demo_run_check(int    argc,
   if (broadway == NULL) {
     g_print("%s didn't bring up a display with its sockets in %s\n", program, folder);
   } else {
+    //libadwaita looks for the desktop's settings as it starts, and complains where nothing has any, as in a build sandbox
+    adw_init();
     g_log_set_always_fatal(G_LOG_LEVEL_CRITICAL | G_LOG_FATAL_MASK);
     result = demo_run(argc, argv);
     g_subprocess_force_exit(broadway);
