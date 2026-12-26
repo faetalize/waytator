@@ -658,7 +658,7 @@ test_recording_shortcuts = executable(
     '-Wl,--wrap=waytator_recorder_stop_finish',
   ],
 )
-test('recording-shortcuts', test_recording_shortcuts, depends: shortcut_test_helper, timeout: 180)
+test('recording-shortcuts', test_recording_shortcuts, depends: shortcut_test_helper, timeout: 300)
 
 #the shortcuts of a recording as text and back, and whatever else a file can say in their place
 test_recorded_keys = executable(

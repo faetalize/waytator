@@ -1567,6 +1567,19 @@ assert_list(const char *expected)
   waytator_settings_clear(&settings);
 }
 
+//the dialog with a field for the keys, which takes a moment to come and to go
+static gboolean
+is_dialog_open(void)
+{
+  return find_in_windows(ADW_TYPE_ENTRY_ROW, "Shortcut") != NULL;
+}
+
+static gboolean
+is_dialog_gone(void)
+{
+  return !is_dialog_open();
+}
+
 //what is being typed, in the only dialog there is with a field for it
 static void
 type(const char *keys,
@@ -1633,29 +1646,29 @@ test_preferences(Fixture      *fixture,
   adw_switch_row_set_active(ADW_SWITCH_ROW(row), TRUE);
 
   g_signal_emit_by_name(find_in_windows(ADW_TYPE_BUTTON_ROW, "Add shortcut"), "activated");
-  run_for(50);
+  wait_until(is_dialog_open);
   assert_turned_down("t", "_Add", "Add Ctrl, Alt or Super. waytator never listens to plain typing");
   type("super + t", "Terminal & <more>; and: more");
   test_click(find_in_windows(GTK_TYPE_BUTTON, "_Add"));
   assert_list("Super+T: Terminal & <more>; and: more");
-  run_for(400);
+  wait_until(is_dialog_gone);
 
   //one of the same keys can't be added, whatever it says it does
   g_signal_emit_by_name(find_in_windows(ADW_TYPE_BUTTON_ROW, "Add shortcut"), "activated");
-  run_for(50);
+  wait_until(is_dialog_open);
   assert_turned_down("Super+T", "_Add", "in the list already");
   test_click(find_in_windows(GTK_TYPE_BUTTON, "_Cancel"));
-  run_for(400);
+  wait_until(is_dialog_gone);
   assert_list("Super+T: Terminal & <more>; and: more");
 
   //but the one that is there can have another label, or none
   test_click(find_in_windows(GTK_TYPE_BUTTON, "Change"));
-  run_for(50);
+  wait_until(is_dialog_open);
   type("Super+T", "");
   test_click(find_in_windows(GTK_TYPE_BUTTON, "_Save"));
   assert_list("Super+T");
   g_assert_nonnull(find_in_windows(ADW_TYPE_ACTION_ROW, "Super+T"));
-  run_for(400);
+  wait_until(is_dialog_gone);
 
   test_click(find_widget(find_in_windows(ADW_TYPE_ACTION_ROW, "Super+T"), GTK_TYPE_BUTTON, "Remove"));
   assert_list("");
@@ -1689,7 +1702,7 @@ open_add_dialog(const char *shortcuts)
   gtk_widget_grab_focus(row);
   run_for(100);
   gtk_widget_activate(row);
-  run_for(400);
+  wait_until(is_dialog_open);
   return window;
 }
 
@@ -1763,10 +1776,10 @@ test_full_list(Fixture      *fixture,
   window = open_add_dialog(shortcuts->str);
   assert_turned_down("Super+Shift+T", "_Add", "There are 256 shortcuts in the list, and no more can be listened for");
   test_click(find_in_windows(GTK_TYPE_BUTTON, "_Cancel"));
-  run_for(400);
+  wait_until(is_dialog_gone);
 
   test_click(find_in_windows(GTK_TYPE_BUTTON, "Change"));
-  run_for(50);
+  wait_until(is_dialog_open);
   type("Super+Shift+T", "");
   g_assert_true(gtk_widget_get_sensitive(find_in_windows(GTK_TYPE_BUTTON, "_Save")));
   gtk_window_destroy(GTK_WINDOW(window));
@@ -1828,7 +1841,7 @@ test_spoken(Fixture      *fixture,
   gtk_test_accessible_assert_state(field, GTK_ACCESSIBLE_STATE_INVALID, GTK_ACCESSIBLE_INVALID_FALSE);
   g_assert_false(gtk_test_accessible_has_relation(field, GTK_ACCESSIBLE_RELATION_ERROR_MESSAGE));
   test_click(find_in_windows(GTK_TYPE_BUTTON, "_Cancel"));
-  run_for(400);
+  wait_until(is_dialog_gone);
 
   row = find_in_windows(ADW_TYPE_ACTION_ROW, "Open terminal");
   gtk_test_accessible_assert_property(GTK_ACCESSIBLE(find_widget(row, GTK_TYPE_BUTTON, "Change")),
@@ -1841,10 +1854,10 @@ test_spoken(Fixture      *fixture,
 
   //a changed one is called what it is now
   test_click(find_widget(row, GTK_TYPE_BUTTON, "Change"));
-  run_for(400);
+  wait_until(is_dialog_open);
   type("Super+Shift+T", "Tile");
   test_click(find_in_windows(GTK_TYPE_BUTTON, "_Save"));
-  run_for(400);
+  wait_until(is_dialog_gone);
   gtk_test_accessible_assert_property(GTK_ACCESSIBLE(find_widget(row, GTK_TYPE_BUTTON, "Change")),
                                       GTK_ACCESSIBLE_PROPERTY_LABEL, "Change Tile");
   gtk_window_destroy(GTK_WINDOW(window));
@@ -1882,12 +1895,13 @@ test_adds_on_and_on(Fixture      *fixture,
 
     type(shortcut, "Something");
     test_click(find_in_windows(GTK_TYPE_BUTTON, "_Add"));
-    run_for(600);
+    wait_until(is_dialog_gone);
+    run_for(300);
     row = find_in_windows(ADW_TYPE_BUTTON_ROW, "Add shortcut");
     g_assert_true(has_focus(row));
     g_assert_true(is_in_view(row));
     gtk_widget_activate(row);
-    run_for(400);
+    wait_until(is_dialog_open);
   }
   gtk_window_destroy(GTK_WINDOW(window));
 }
