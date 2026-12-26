@@ -954,9 +954,11 @@ check_annotated(const AVFrame      *frame,
           expected[c] *= 0.5;
         if (in[2] == 1 && shown[2])
           expected[c] = (quarter_colours[BOTTOM_LEFT][c] + quarter_colours[BOTTOM_RIGHT][c]) / 2.0;
-        //the levels that count are 8 apart
-        wrong |= fabs(expected[c] - pixel[c]) > (in_count == 1 ? 4.5 : tolerance);
+        wrong |= fabs(expected[c] - pixel[c]) > tolerance;
       }
+      //the levels that count are 8 apart. they are grays, and go by how bright they are: OpenH264 gives them a tint on ARM
+      if (in_count == 1)
+        wrong |= fabs(expected[0] - (0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2])) > 4.5;
       if (in_count == 1)
         part = 3;
       for (int box = 0; box < 3; box++) {
