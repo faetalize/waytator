@@ -3,6 +3,9 @@
 #include "waytator-key-catcher.h"
 #include "waytator-keys.h"
 
+//as wide as the view has to be for the popover to have room for a whole label
+#define WAYTATOR_VIDEO_WRITER_ROOMY 560
+
 struct _WaytatorVideoWriter {
   WaytatorVideoAnnotate *annotate;
   GtkWidget *view;
@@ -261,6 +264,20 @@ waytator_video_writer_build(WaytatorVideoWriter *self)
   g_signal_connect(self->popover, "closed", G_CALLBACK(waytator_video_writer_closed), self);
 }
 
+//where the label of a shortcut begins, for typing another one without losing the keys. without a label that is the start,
+//since the keys are all there is to change
+static int
+waytator_video_writer_find_label(WaytatorVideoWriter *self)
+{
+  const char *text = gtk_editable_get_text(self->entry);
+  g_autofree char *label = NULL;
+  g_autoptr(GArray) keys = waytator_keys_parse_with_label(text, &label);
+
+  if (label == NULL || keys->len == 0 || !g_str_has_suffix(text, label))
+    return 0;
+  return (int) (g_utf8_strlen(text, -1) - g_utf8_strlen(label, -1));
+}
+
 static void
 waytator_video_writer_open(WaytatorVideoWriter *self)
 {
@@ -278,8 +295,8 @@ waytator_video_writer_open(WaytatorVideoWriter *self)
   gtk_accessible_update_property(GTK_ACCESSIBLE(self->entry),
                                  GTK_ACCESSIBLE_PROPERTY_LABEL, keys ? "Shortcut" : "Text",
                                  -1);
-  //with the button beside it, still no wider than the narrowest window
-  gtk_editable_set_width_chars(self->entry, keys ? 21 : 24);
+  //with the button beside it no wider than the narrowest window, and otherwise with room for a label
+  gtk_editable_set_width_chars(self->entry, gtk_widget_get_width(self->view) >= WAYTATOR_VIDEO_WRITER_ROOMY ? 36 : keys ? 21 : 24);
   gtk_widget_set_visible(self->listen_button, keys);
   gtk_widget_set_visible(GTK_WIDGET(self->hints), keys);
   waytator_video_writer_point(self);
@@ -292,7 +309,7 @@ waytator_video_writer_open(WaytatorVideoWriter *self)
     waytator_video_writer_listen(self);
   } else {
     gtk_widget_grab_focus(GTK_WIDGET(self->entry));
-    gtk_editable_select_region(self->entry, 0, -1);
+    gtk_editable_select_region(self->entry, keys ? waytator_video_writer_find_label(self) : 0, -1);
   }
 }
 

@@ -2166,6 +2166,45 @@ test_low_brightness(WaytatorVideoSource *source,
 
 //what was pressed is on the video when it opens, as if it had always been: nothing to undo and nothing to lose. but the file
 //itself doesn't show it, so a copy of it has to be made, which does and doesn't bring it along a second time
+//a shortcut is known by what it does, and that can be changed without typing the keys again
+static void
+test_changes_a_label(void)
+{
+  g_autoptr(TestEditor) test = test_editor_new(NULL, 1120, 760);
+  GtkWidget *entry;
+  int from;
+  int to;
+
+  test_press_key(test, GDK_KEY_y, 0);
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  gtk_editable_set_text(GTK_EDITABLE(test_find_entry(test)), "Super+T: Open terminal");
+  g_signal_emit_by_name(test_find_entry(test), "activate");
+  test_wait(test_find_entry(test) == NULL);
+  g_assert_true(g_str_has_prefix(test_scope(test), "Open terminal, 1.50 s"));
+
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  entry = test_find_entry(test);
+  g_assert_true(gtk_editable_get_selection_bounds(GTK_EDITABLE(entry), &from, &to));
+  {
+    g_autofree char *picked = gtk_editable_get_chars(GTK_EDITABLE(entry), from, to);
+
+    g_assert_cmpstr(picked, ==, "Open terminal");
+  }
+  gtk_editable_set_text(GTK_EDITABLE(entry), "Super+T");
+  g_signal_emit_by_name(entry, "activate");
+  test_wait(test_find_entry(test) == NULL);
+  g_assert_true(g_str_has_prefix(test_scope(test), "Keys, 1.50 s"));
+
+  //without one the keys are what there is to change
+  test_send_key(GDK_KEY_Return, 0);
+  test_wait(test_find_entry(test) != NULL);
+  g_assert_true(gtk_editable_get_selection_bounds(GTK_EDITABLE(test_find_entry(test)), &from, &to));
+  g_assert_cmpint(from, ==, 0);
+  g_assert_cmpint(to, ==, 7);
+}
+
 static void
 test_recording_with_shortcuts(void)
 {
@@ -2240,6 +2279,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/strip-fits", test_strip_fits);
   g_test_add_func("/video-editor/keys-sit-in-their-buttons", test_keys_sit_in_their_buttons);
   g_test_add_func("/video-editor/footage-keys-do-what-their-buttons-do", test_footage_keys_do_what_their_buttons_do);
+  g_test_add_func("/video-editor/changes-a-label", test_changes_a_label);
   g_test_add_func("/video-editor/a-chip-holds-still-in-a-short-window", test_a_chip_holds_still_in_a_short_window);
   g_test_add_func("/video-editor/short-windows-leave-a-picture", test_short_windows_leave_a_picture);
   g_test_add_func("/video-editor/draws-and-undoes", test_draws_and_undoes);

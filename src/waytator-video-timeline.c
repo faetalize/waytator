@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "waytator-annotate.h"
+#include "waytator-keys.h"
 #include "waytator-video-lanes.h"
 
 #define WAYTATOR_TIMELINE_RULER_HEIGHT 24
@@ -1948,8 +1949,9 @@ waytator_video_timeline_chip_words(const WaytatorVideoChip *chip)
   return g_strstrip(g_strdelimit(g_strdup(stroke->text), "\n\r\t", ' '));
 }
 
-//a word written by hand says how many strokes it has, and a text or a shortcut what is written. the icon says
-//everything there is to say about the rest, which leaves this empty
+//a word written by hand says how many strokes it has, a text what is written, and a shortcut what it does before what it is:
+//those of a desktop all begin with the same key, which is as far as a short chip gets. the icon says everything there is to
+//say about the rest, which leaves this empty
 static void
 waytator_video_timeline_set_label(PangoLayout             *layout,
                                   const WaytatorVideoChip *chip)
@@ -1965,6 +1967,17 @@ waytator_video_timeline_set_label(PangoLayout             *layout,
       text = g_strdup_printf("%u strokes", chip->n_ids);
   } else {
     text = waytator_video_timeline_chip_words(chip);
+    if (text != NULL && waytator_video_object_get_stroke(chip->object)->tool == WAYTATOR_TOOL_KEYS) {
+      g_autofree char *label = NULL;
+      g_autoptr(GArray) keys = waytator_keys_parse_with_label(text, &label);
+
+      if (label != NULL) {
+        g_autofree char *shortcut = waytator_keys_print(keys);
+
+        g_free(text);
+        text = g_strdup_printf("%s, %s", label, shortcut);
+      }
+    }
   }
   pango_layout_set_text(layout, text != NULL ? text : "", -1);
 }

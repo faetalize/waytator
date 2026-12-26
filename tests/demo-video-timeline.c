@@ -2077,6 +2077,19 @@ demo_check_objects(Demo *demo)
   guint word[3];
   guint count;
 
+  {
+    const guint id = demo_add_object(demo->edit, WAYTATOR_TOOL_KEYS, 10, 12, 0xffffffff, "Super+T: Open terminal");
+    const guint plain = demo_add_object(demo->edit, WAYTATOR_TOOL_KEYS, 13, 15, 0xffffffff, "Super+Q");
+    g_autoptr(PangoLayout) layout = gtk_widget_create_pango_layout(GTK_WIDGET(demo->timeline), NULL);
+
+    waytator_video_timeline_set_label(layout, waytator_video_lanes_find(demo->timeline->lanes, id));
+    demo_expect(demo, g_strcmp0(pango_layout_get_text(layout), "Open terminal, Super+T") == 0,
+                "a shortcut says what it does first, since many begin with the same key");
+    waytator_video_timeline_set_label(layout, waytator_video_lanes_find(demo->timeline->lanes, plain));
+    demo_expect(demo, g_strcmp0(pango_layout_get_text(layout), "Super+Q") == 0, "and one without a label what it is");
+    demo_undo_all(demo);
+  }
+
   waytator_video_timeline_zoom_fit(timeline);
   waytator_video_timeline_set_playhead(timeline, S(60));
   waytator_video_timeline_set_selection(timeline, 0, 0, WAYTATOR_VIDEO_RAIL_VIDEO);

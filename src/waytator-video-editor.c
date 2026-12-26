@@ -10,6 +10,7 @@
 
 #include "waytator-annotate.h"
 #include "waytator-key-hint.h"
+#include "waytator-keys.h"
 #include "waytator-recorded-objects.h"
 #include "waytator-video-audio.h"
 #include "waytator-video-cache.h"
@@ -694,8 +695,15 @@ waytator_video_editor_describe_objects(WaytatorVideoEditor *self,
   if (found == 0)
     return NULL;
 
-  if (found == 1)
-    what = g_strdup(waytator_annotate_get_tool_name(waytator_video_object_get_stroke(first->object)->tool));
+  if (found == 1) {
+    const WaytatorStroke *stroke = waytator_video_object_get_stroke(first->object);
+
+    //what a shortcut does tells it from the others, which the name of the tool doesn't
+    if (stroke->tool == WAYTATOR_TOOL_KEYS)
+      g_array_unref(waytator_keys_parse_with_label(stroke->text, &what));
+    if (what == NULL)
+      what = g_strdup(waytator_annotate_get_tool_name(stroke->tool));
+  }
   else
     what = g_strdup_printf("%u %s", found, one_word ? "strokes" : "annotations");
   if (n_outside > 0) {
