@@ -190,7 +190,7 @@ waytator_window_show_tools_for(WaytatorWindow *self,
   }
 }
 
-//how a video's tools start out: like an image's, with words big enough to read on a video that is scaled down
+//how a video's tools start out: like an image's, with bigger words
 static void
 waytator_window_first_video_tools(WaytatorWindow   *self,
                                   WaytatorLastTool *tools)
@@ -199,8 +199,8 @@ waytator_window_first_video_tools(WaytatorWindow   *self,
   tools->blur_type = 0;
   for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++)
     tools->widths[tool] = waytator_tool_width(tool);
-  tools->widths[WAYTATOR_TOOL_TEXT] = 48.0;
-  tools->widths[WAYTATOR_TOOL_KEYS] = 48.0;
+  tools->widths[WAYTATOR_TOOL_TEXT] = WAYTATOR_ANNOTATE_VIDEO_WORDS_SIZE;
+  tools->widths[WAYTATOR_TOOL_KEYS] = WAYTATOR_ANNOTATE_VIDEO_WORDS_SIZE;
   waytator_window_default_tool_colors(self, TRUE, tools->colors, tools->fill_colors);
   if (self->remember_last_tool)
     waytator_last_tool_load(tools, WAYTATOR_LAST_VIDEO_TOOL_GROUP);

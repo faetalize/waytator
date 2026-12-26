@@ -28,6 +28,13 @@ jobs:
         run: |
           nix path-info -r ./result | grep -q -- '-wl-clipboard-'
           nix path-info -r ./result | grep -q -- '-tesseract-'
+      # it runs as root, so it has to be the program itself and not a wrapper that starts it
+      - name: Check the shortcut helper isn't wrapped and polkit's policy names it
+        run: |
+          helper=$(readlink -f ./result)/libexec/waytator-shortcut-helper
+          [ -x "$helper" ] && [ "$(ls -A ./result/libexec)" = waytator-shortcut-helper ]
+          grep -qF ">$helper<" ./result/share/polkit-1/actions/dev.faetalize.waytator.shortcuts.policy
+          [ -x ./result/bin/.waytator-wrapped ]
       # waytator-minimal and the withOcr alias are checked from their derivations, without a second build.
       # tesseract is a direct input of the default package, so its absence from waytator-minimal's inputs
       # means OCR is off, and withOcr = false has to give that same derivation

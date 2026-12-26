@@ -19,8 +19,6 @@
 #ifndef WAYTATOR_RECORDER_FIRST_PICTURE_MS
 #define WAYTATOR_RECORDER_FIRST_PICTURE_MS 5000
 #endif
-//from 0 to 100 as in a profile, high because a recording is mostly text that has to stay readable
-#define WAYTATOR_RECORDER_QUALITY 88
 //how many names are tried for a recording before giving up, when the time and every counter after it is taken
 #define WAYTATOR_RECORDER_MAX_NAMES 1000
 
@@ -602,6 +600,16 @@ waytator_recorder_set_ended_func(WaytatorRecorder         *recorder,
 {
   recorder->ended_func = func;
   recorder->ended_data = user_data;
+}
+
+void
+waytator_recorder_set_keys(WaytatorRecorder *recorder,
+                           const GArray     *keys)
+{
+  g_return_if_fail(!recorder->stopped);
+
+  if (recorder->writer != NULL)
+    waytator_record_writer_set_keys(recorder->writer, keys);
 }
 
 static void

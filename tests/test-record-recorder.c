@@ -14,6 +14,7 @@
 
 #include "record-test-pipewire.h"
 #include "record-test-portal.h"
+#include "waytator-recorded-keys.h"
 #include "waytator-recorder.h"
 
 #define WIDTH 640
@@ -594,6 +595,39 @@ test_window(void)
   rig_free(rig);
 }
 
+//what was pressed while it ran is in the saved file, at its place in the video, and what was pressed before isn't
+static void
+test_shortcuts(void)
+{
+  TestProducerConfig config = { .format = &test_formats[0], .rate = RATE, .width = WIDTH, .height = HEIGHT };
+  Rig *rig = rig_new(&config);
+  const WaytatorRecorderOptions options = screen_options(rig);
+  WaytatorRecorder *recorder = rig_open(rig, &options);
+  g_autoptr(GArray) keys = waytator_recorded_keys_new();
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GFile) file = NULL;
+  g_autofree char *path = NULL;
+  AVFormatContext *format = NULL;
+  const AVDictionaryEntry *tag;
+
+  begin(recorder);
+  run_for(1000);
+  waytator_recorded_keys_add(keys, waytator_recorder_get_start_time(recorder) - 1, "Super+Q");
+  waytator_recorded_keys_add(keys, waytator_recorder_get_start_time(recorder) + 400000, "Super+T: Open terminal");
+  waytator_recorder_set_keys(recorder, keys);
+  file = stop(recorder, &error);
+  g_assert_no_error(error);
+  path = check_saved(rig, file);
+
+  g_assert_cmpint(avformat_open_input(&format, path, NULL, NULL), >=, 0);
+  tag = av_dict_get(format->metadata, WAYTATOR_RECORDED_KEYS_TAG, NULL, AV_DICT_MATCH_CASE);
+  g_assert_nonnull(tag);
+  g_assert_cmpstr(tag->value, ==, "1\n400000 Super+T: Open terminal");
+  avformat_close_input(&format);
+  waytator_recorder_free(recorder);
+  rig_free(rig);
+}
+
 //an area of a screen with a scale of two is cut from the picture's own pixels, and rounded to even sides.
 //the producer's square starts 4 pixels inside the area, so where it starts in the video says where it was cut
 static void
@@ -1138,6 +1172,7 @@ main(int    argc,
     g_test_add_func("/record-recorder/screen-memory", test_screen_memory);
     g_test_add_func("/record-recorder/screen-dmabuf", test_screen_dmabuf);
     g_test_add_func("/record-recorder/window", test_window);
+    g_test_add_func("/record-recorder/shortcuts", test_shortcuts);
     g_test_add_func("/record-recorder/area", test_area);
     g_test_add_func("/record-recorder/still", test_still);
     g_test_add_func("/record-recorder/ended-by-desktop", test_ended_by_desktop);

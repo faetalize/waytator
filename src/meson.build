@@ -1,5 +1,9 @@
 waytator_conf = configuration_data()
 waytator_conf.set_quoted('WAYTATOR_VERSION', meson.project_version())
+#where the helper that hears the user's shortcuts is installed. pkexec only takes a whole path, and polkit only gives
+#waytator's own prompt for the one in its policy
+waytator_shortcut_helper_path = get_option('prefix') / get_option('libexecdir') / 'waytator-shortcut-helper'
+waytator_conf.set_quoted('WAYTATOR_SHORTCUT_HELPER', waytator_shortcut_helper_path)
 
 #the lists below never name the same file twice between them, so a test can take any of them together
 waytator_stroke_types_sources = files('waytator-stroke-types.c')
@@ -30,6 +34,10 @@ waytator_video_overlay_sources = files(
   'waytator-video-place.c',
 )
 waytator_video_compose_sources = files('waytator-video-compose.c')
+#which shortcuts are listened for, for waytator and the helper alike. nothing but the C library in it
+waytator_shortcut_rules_sources = files('waytator-shortcut-rules.c')
+#the shortcuts pressed during a recording as they are kept in its file, which takes waytator-keys.c too
+waytator_recorded_keys_sources = files('waytator-recorded-keys.c')
 waytator_include = include_directories('.')
 
 #everything but main.c, so the tests can open a real window
@@ -70,6 +78,8 @@ waytator_sources = files(
   'waytator-file-name.c',
   'waytator-file-name.h',
   'waytator-incoming.c',
+  'waytator-key-catcher.c',
+  'waytator-key-catcher.h',
   'waytator-key-hint.c',
   'waytator-key-hint.h',
   'waytator-keycaps.h',
@@ -93,6 +103,9 @@ waytator_sources = files(
   'waytator-passthrough.h',
   'waytator-paste-key.c',
   'waytator-shortcut-defaults.c',
+  'waytator-shortcut-listener.c',
+  'waytator-shortcut-listener.h',
+  'waytator-shortcut-rules.h',
   'waytator-stream-read.c',
   'waytator-paste-key.h',
   'waytator-pen-eraser.c',
@@ -111,6 +124,11 @@ waytator_sources = files(
   'waytator-record-stream.h',
   'waytator-record-writer.c',
   'waytator-record-writer.h',
+  'waytator-recorded-export.c',
+  'waytator-recorded-export.h',
+  'waytator-recorded-keys.h',
+  'waytator-recorded-objects.c',
+  'waytator-recorded-objects.h',
   'waytator-recorder.c',
   'waytator-recorder.h',
   'waytator-recording-bar.c',
@@ -182,6 +200,7 @@ waytator_sources = files(
   'waytator-window-private.h',
   'waytator-window-color.c',
   'waytator-window-palette.c',
+  'waytator-window-shortcuts.c',
   'waytator-window-trash.c',
   'waytator-window-video.c',
   'waytator-window-video-tools.c',
@@ -241,6 +260,8 @@ waytator_app = static_library(
   waytator_video_edit_sources,
   waytator_video_overlay_sources,
   waytator_video_compose_sources,
+  waytator_shortcut_rules_sources,
+  waytator_recorded_keys_sources,
   wayland_protocol_sources,
   c_args: waytator_c_args,
   dependencies: waytator_deps,
@@ -254,6 +275,40 @@ executable(
   link_whole: waytator_app,
   dependencies: waytator_deps,
   install: true,
+)
+
+#what runs as root to hear the user's shortcuts while a recording shows them. it links nothing, on purpose, and is built to
+#stop at the first sign of its memory being tampered with, whatever the rest of waytator is built with. _FORTIFY_SOURCE needs
+#optimization, and a distribution's own flags can have it already, which has to go first
+waytator_hardening_args = cc.get_supported_arguments(
+  '-U_FORTIFY_SOURCE',
+  '-D_FORTIFY_SOURCE=3',
+  '-fstack-protector-strong',
+  '-fstack-clash-protection',
+  '-ftrivial-auto-var-init=zero',
+  '-fcf-protection',
+  '-mbranch-protection=standard',
+)
+waytator_shortcut_helper = executable(
+  'waytator-shortcut-helper',
+  'waytator-shortcut-helper.c',
+  waytator_shortcut_rules_sources,
+  c_args: waytator_hardening_args,
+  link_args: cc.get_supported_link_arguments('-Wl,-z,relro', '-Wl,-z,now', '-Wl,-z,noexecstack'),
+  pie: true,
+  override_options: ['optimization=2'],
+  install: true,
+  install_dir: get_option('libexecdir'),
+)
+
+#what polkit asks before it starts that. it only looks in /usr/share or wherever it was built for, so an install anywhere else
+#gets polkit's own words for running a program, which works the same
+configure_file(
+  input: 'dev.faetalize.waytator.shortcuts.policy.in',
+  output: 'dev.faetalize.waytator.shortcuts.policy',
+  configuration: {'WAYTATOR_SHORTCUT_HELPER': waytator_shortcut_helper_path},
+  install: true,
+  install_dir: get_option('datadir') / 'polkit-1' / 'actions',
 )
 
 install_data(

@@ -905,6 +905,8 @@ check_annotated(const AVFrame      *frame,
   guint n_wrong[5] = { 0 };
   WaytatorVideoPlace place;
   AVFrame *rgb = to_rgb(frame);
+  //OpenH264, which Fedora has instead of x264, is off by up to 24 along the bottom of a cropped picture
+  const double tolerance = avcodec_find_encoder_by_name("libx264") != NULL ? 14 : 25;
   guint segment;
   guint source_frame;
 
@@ -953,7 +955,7 @@ check_annotated(const AVFrame      *frame,
         if (in[2] == 1 && shown[2])
           expected[c] = (quarter_colours[BOTTOM_LEFT][c] + quarter_colours[BOTTOM_RIGHT][c]) / 2.0;
         //the levels that count are 8 apart
-        wrong |= fabs(expected[c] - pixel[c]) > (in_count == 1 ? 4.5 : 14);
+        wrong |= fabs(expected[c] - pixel[c]) > (in_count == 1 ? 4.5 : tolerance);
       }
       if (in_count == 1)
         part = 3;
@@ -1093,18 +1095,34 @@ static const AnnotatedCase annotated_cases[] = {
   { "automatic-from-memory", AUTOMATIC, { .counted = TRUE, .lossless = TRUE }, 0, WHOLE, 0, 0, 0 },
 };
 
+//Fedora's ffmpeg decodes H.264 with OpenH264, which doesn't say what range its pictures have
+static gboolean
+skip_without_range(void)
+{
+  if (!g_str_equal(avcodec_find_decoder(AV_CODEC_ID_H264)->name, "libopenh264"))
+    return FALSE;
+
+  g_test_skip("OpenH264 decodes the pictures and doesn't tell their range");
+  return TRUE;
+}
+
 static void
 test_annotated(gconstpointer data)
 {
   const AnnotatedCase *test = data;
-  g_autofree char *input = make_video_with(&test->video);
+  g_autofree char *input = NULL;
   g_autoptr(GError) error = NULL;
-  g_autoptr(WaytatorVideoSource) source = waytator_video_source_open(input, NULL, &error);
+  g_autoptr(WaytatorVideoSource) source = NULL;
   g_autoptr(WaytatorVideoEdit) edit = NULL;
   g_autoptr(WaytatorVideoState) state = NULL;
   g_autoptr(WaytatorVideoProfile) profile = test_profile();
   g_autofree char *output = NULL;
 
+  if (test->video.range == AVCOL_RANGE_JPEG && skip_without_range())
+    return;
+
+  input = make_video_with(&test->video);
+  source = waytator_video_source_open(input, NULL, &error);
   g_assert_no_error(error);
   edit = make_annotated_edit(source, test->rotation);
   waytator_video_edit_set_crop(edit, &test->crop);
@@ -1189,6 +1207,9 @@ test_annotated_colours(gconstpointer data)
     { { .lossless = TRUE, .rgb = TRUE, .range = AVCOL_RANGE_JPEG },
       AVCOL_SPC_SMPTE170M, AVCOL_RANGE_MPEG, { 235, 128, 128 }, { 81, 90, 240 } },
   };
+
+  if (skip_without_range())
+    return;
 
   for (guint i = 0; i < G_N_ELEMENTS(tests); i++) {
     g_autofree char *input = make_video_with(&tests[i].video);

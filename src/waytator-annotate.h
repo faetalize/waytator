@@ -14,6 +14,14 @@ G_BEGIN_DECLS
 //between the box of a selected stroke and the buttons that go with it, on screen
 #define WAYTATOR_ANNOTATE_ACTIONS_GAP 10.0
 
+//how big the words of a text or keys on a video start out, before waytator_annotate_get_size_scale: big enough to read on a
+//video that is scaled down
+#define WAYTATOR_ANNOTATE_VIDEO_WORDS_SIZE 48.0
+//how far down the picture of a video the middle of a text or keys goes that nothing says a place for, and what stays free
+//below
+#define WAYTATOR_ANNOTATE_VIDEO_LOW 0.86
+#define WAYTATOR_ANNOTATE_VIDEO_LOW_MARGIN 0.04
+
 //the icon on a tool's button
 const char *waytator_annotate_get_icon_name(WaytatorTool tool);
 //what the button of a tool that makes an object of a video calls it

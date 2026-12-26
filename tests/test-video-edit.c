@@ -2861,6 +2861,82 @@ test_blur_cells(void)
   g_assert_cmpint(rows, ==, 1);
 }
 
+//a video that comes with objects has them from the start: nothing to undo, nothing unsaved, and one more undo than there
+//were changes doesn't take them away
+static void
+test_starts_with_objects(void)
+{
+  g_autoptr(WaytatorVideoFrames) frames = make_frames();
+  g_autoptr(GArray) objects = waytator_video_objects_new();
+  g_autoptr(WaytatorVideoObject) line = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_LINE, 5.0));
+  g_autoptr(WaytatorVideoObject) arrow = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_ARROW, 5.0));
+  g_autoptr(WaytatorVideoEdit) edit = NULL;
+  g_autoptr(WaytatorVideoEdit) added = make_edit();
+  g_autoptr(WaytatorVideoState) first = NULL;
+  g_autoptr(WaytatorVideoState) now = NULL;
+  const GArray *placed;
+
+  //ids of somebody else's, that aren't kept, and one object twice
+  waytator_video_objects_add(objects, 7, MS(130), MS(480), line);
+  waytator_video_objects_add(objects, 7, MS(480), MS(1700), arrow);
+  waytator_video_objects_add(objects, 1, MS(600), MS(610), line);
+  edit = waytator_video_edit_new_with_objects(frames, 1921, 1080, TRUE, objects);
+
+  g_assert_false(waytator_video_edit_can_undo(edit));
+  g_assert_false(waytator_video_edit_can_redo(edit));
+  g_assert_false(waytator_video_edit_undo(edit));
+  g_assert_false(waytator_video_edit_has_unsaved_changes(edit));
+  first = waytator_video_edit_get_state(edit);
+  g_assert_cmpint(waytator_video_state_get_source_width(first), ==, 1921);
+  g_assert_true(waytator_video_state_has_audio(first));
+  placed = waytator_video_state_get_objects(first);
+  g_assert_cmpuint(placed->len, ==, 3);
+
+  //where adding them one by one would put them
+  for (guint i = 0; i < objects->len; i++) {
+    const WaytatorVideoPlacedObject *asked = waytator_video_objects_get(objects, i);
+    const WaytatorVideoPlacedObject *object = waytator_video_objects_get(placed, i);
+    const guint id = waytator_video_edit_add_object(added, asked->object, asked->start, asked->end);
+
+    assert_object(added, id, object->start, object->end);
+    g_assert_true(object->object == asked->object);
+    g_assert_cmpuint(object->id, !=, 0);
+    g_assert_cmpint(waytator_video_state_find_segment(first, object->id), ==, -1);
+    for (guint j = 0; j < i; j++)
+      g_assert_cmpuint(object->id, !=, waytator_video_objects_get(placed, j)->id);
+  }
+  g_assert_cmpint(waytator_video_objects_get(placed, 0)->start, ==, MS(100));
+  g_assert_cmpint(waytator_video_objects_get(placed, 1)->end, ==, MS(1000));
+  g_assert_cmpint(waytator_video_objects_get(placed, 2)->end, ==, MS(700));
+
+  //one deleted is a change like any other, and comes back
+  {
+    const guint id = waytator_video_objects_get(placed, 0)->id;
+
+    g_assert_true(waytator_video_edit_remove_objects(edit, &id, 1));
+  }
+  g_assert_true(waytator_video_edit_has_unsaved_changes(edit));
+  g_assert_cmpuint(n_objects(edit), ==, 2);
+  g_assert_true(waytator_video_edit_undo(edit));
+  g_assert_false(waytator_video_edit_undo(edit));
+  now = waytator_video_edit_get_state(edit);
+  g_assert_true(waytator_video_state_equal(now, first));
+  g_assert_false(waytator_video_edit_has_unsaved_changes(edit));
+  //one added gets an id of its own
+  g_assert_cmpuint(add_object(edit, WAYTATOR_TOOL_LINE, 0, MS(100)), >, waytator_video_objects_get(placed, 2)->id);
+
+  //without any it is the edit of any video
+  {
+    g_autoptr(GArray) none = waytator_video_objects_new();
+    g_autoptr(WaytatorVideoEdit) empty = waytator_video_edit_new_with_objects(frames, 1921, 1080, TRUE, none);
+    g_autoptr(WaytatorVideoEdit) without = waytator_video_edit_new_with_objects(frames, 1921, 1080, TRUE, NULL);
+
+    g_assert_cmpuint(n_objects(empty), ==, 0);
+    g_assert_cmpuint(n_objects(without), ==, 0);
+    g_assert_cmpuint(n_segments(without), ==, 1);
+  }
+}
+
 int
 main(int   argc,
      char *argv[])
@@ -2924,6 +3000,7 @@ main(int   argc,
   g_test_add_func("/video-edit/objects-grow", test_objects_grow);
   g_test_add_func("/video-edit/objects-grown-then-cut", test_objects_grown_then_cut);
   g_test_add_func("/video-edit/blur-comes-apart", test_blur_comes_apart);
+  g_test_add_func("/video-edit/starts-with-objects", test_starts_with_objects);
   g_test_add_func("/video-edit/object-over-moved-edge", test_object_over_moved_edge);
   g_test_add_func("/video-edit/objects-cover-their-footage", test_objects_cover_their_footage);
 

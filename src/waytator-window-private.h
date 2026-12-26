@@ -120,6 +120,8 @@ struct _WaytatorWindow {
   GtkLabel *zoom_osd;
   GMenu *app_menu;
   char *app_menu_key;
+  //how many times the row with the zoom controls went into that menu
+  guint zoom_menu_rows;
   GtkWidget *start_window_controls_pill;
   GtkWindowControls *start_window_controls;
   GListModel *start_window_controls_children;
@@ -423,6 +425,8 @@ struct _WaytatorWindow {
 
   //takes the canvas' place while a video is open, see waytator-window-video.c
   GtkWidget *video_editor;
+  //the video on its way is to be copied as soon as it is open
+  gboolean copy_once_open;
   //the tools and their options are with the video editor, see waytator-window-video-tools.c. which tool is active and how
   //each draws is a video's then, and other_tools has an image's. it is the other way round once they are back
   gboolean tools_lent;
@@ -463,6 +467,8 @@ void waytator_window_update_video_save_controls(WaytatorWindow *self);
 void waytator_window_video_save(WaytatorWindow          *self,
                                 WaytatorVideoSaveRequest request);
 AdwPreferencesPage *waytator_window_new_videos_page(WaytatorWindow *self);
+//the shortcuts that go on recordings and whether they do, for the page about recordings
+AdwPreferencesGroup *waytator_window_new_recorded_shortcuts_group(WaytatorWindow *self);
 
 //the tools on a video, see waytator-window-video-tools.c
 void waytator_window_setup_video_tools(WaytatorWindow *self);

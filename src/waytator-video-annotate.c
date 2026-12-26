@@ -21,9 +21,6 @@
 //how long after a nudge the next one still undoes together with it, in milliseconds. longer than it takes a held key to
 //begin repeating
 #define WAYTATOR_VIDEO_ANNOTATE_NUDGE_PAUSE 1000
-//how far down the picture the middle of a text or keys goes that nothing says a place for, and what stays free below
-#define WAYTATOR_VIDEO_ANNOTATE_LOW 0.86
-#define WAYTATOR_VIDEO_ANNOTATE_LOW_MARGIN 0.04
 //how finely a resize is stopped where it would take the object out of reach: this often half of what is left
 #define WAYTATOR_VIDEO_ANNOTATE_HALVINGS 24
 
@@ -51,6 +48,7 @@ struct _WaytatorVideoAnnotate {
 
   WaytatorVideoView *view;
   gulong place_changed_id;
+  gulong unmap_id;
   GtkGesture *gesture;
   GtkEventController *touches;
   GtkEventController *motion;
@@ -1679,6 +1677,16 @@ waytator_video_annotate_drag_cancelled(GtkGesture            *gesture,
     waytator_video_annotate_call_off_press(self);
 }
 
+//a view that is gone from the window gets no more of a drag. newer versions of GTK end it by themselves, 4.18 doesn't
+static void
+waytator_video_annotate_unmapped(GtkWidget             *view,
+                                 WaytatorVideoAnnotate *self)
+{
+  (void) view;
+
+  gtk_event_controller_reset(GTK_EVENT_CONTROLLER(self->gesture));
+}
+
 //gives up the touches the gesture has. dropped rather than turned away: a gesture holding a point of one device ignores
 //every other until that point ends, and a resting palm would keep the pen from drawing
 static void
@@ -1844,6 +1852,7 @@ waytator_video_annotate_dispose(GObject *object)
     waytator_video_annotate_set_active(self, FALSE);
     waytator_video_annotate_set_edit(self, NULL);
     g_clear_signal_handler(&self->place_changed_id, self->view);
+    g_clear_signal_handler(&self->unmap_id, self->view);
     gtk_widget_remove_controller(GTK_WIDGET(self->view), GTK_EVENT_CONTROLLER(g_steal_pointer(&self->gesture)));
     gtk_widget_remove_controller(GTK_WIDGET(self->view), g_steal_pointer(&self->touches));
     gtk_widget_remove_controller(GTK_WIDGET(self->view), g_steal_pointer(&self->motion));
@@ -1961,6 +1970,7 @@ waytator_video_annotate_new(WaytatorVideoView *view)
                                             "place-changed",
                                             G_CALLBACK(waytator_video_annotate_place_changed),
                                             self);
+  self->unmap_id = g_signal_connect(view, "unmap", G_CALLBACK(waytator_video_annotate_unmapped), self);
 
   self->gesture = gtk_gesture_drag_new();
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(self->gesture), GDK_BUTTON_PRIMARY);
@@ -2638,16 +2648,16 @@ waytator_video_annotate_anchor_writing(WaytatorVideoAnnotate    *self,
   }
 
   x = place->x + place->width / 2.0;
-  y = place->y + place->height * WAYTATOR_VIDEO_ANNOTATE_LOW;
+  y = place->y + place->height * WAYTATOR_ANNOTATE_VIDEO_LOW;
   waytator_video_place_set_anchor(place, self->writing, x, y);
   waytator_video_annotate_get_words_area(self->writing, place, &area);
   //big ones move up, so they stay in the picture
   y = MIN(y,
-          place->y + place->height * (1.0 - WAYTATOR_VIDEO_ANNOTATE_LOW_MARGIN) - (area.bottom - area.top) / 2.0);
+          place->y + place->height * (1.0 - WAYTATOR_ANNOTATE_VIDEO_LOW_MARGIN) - (area.bottom - area.top) / 2.0);
   waytator_video_place_set_anchor(place,
                                   self->writing,
                                   2.0 * x - (area.left + area.right) / 2.0,
-                                  y + place->y + place->height * WAYTATOR_VIDEO_ANNOTATE_LOW
+                                  y + place->y + place->height * WAYTATOR_ANNOTATE_VIDEO_LOW
                                     - (area.top + area.bottom) / 2.0);
 }
 
@@ -2763,7 +2773,7 @@ waytator_video_annotate_write_new(WaytatorVideoAnnotate *self)
   spot = waytator_video_annotate_get_spot(self, self->style.tool);
   //low in the middle until there is one, which is where waytator_video_annotate_anchor_writing centers it
   x = place.x + place.width * (spot->known ? spot->across : 0.5);
-  y = place.y + place.height * (spot->known ? spot->down : WAYTATOR_VIDEO_ANNOTATE_LOW);
+  y = place.y + place.height * (spot->known ? spot->down : WAYTATOR_ANNOTATE_VIDEO_LOW);
   waytator_video_place_point_to_source(&place, &x, &y);
 
   //another one at the same place and moment would only hide it. one from a little earlier is let be, though it still shows:
@@ -2871,9 +2881,10 @@ waytator_video_annotate_get_kept_text(const WaytatorStroke *stroke)
   g_autofree char *stripped = NULL;
 
   if (stroke->tool == WAYTATOR_TOOL_KEYS) {
-    g_autoptr(GArray) keys = waytator_keys_parse(stroke->text != NULL ? stroke->text : "");
+    g_autofree char *label = NULL;
+    g_autoptr(GArray) keys = waytator_keys_parse_with_label(stroke->text, &label);
 
-    return waytator_keys_print(keys);
+    return waytator_keys_print_with_label(keys, label);
   }
 
   stripped = g_strstrip(g_strdup(stroke->text != NULL ? stroke->text : ""));

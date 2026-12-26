@@ -84,11 +84,13 @@ test_video_source = executable(
   'test-video-source',
   'test-video-source.c',
   files(
+    '../src/waytator-keys.c',
     '../src/waytator-video-encoder.c',
     '../src/waytator-video-frames.c',
     '../src/waytator-video-source.c',
     '../src/waytator-video-thumbnails.c',
   ),
+  waytator_recorded_keys_sources,
   include_directories: waytator_include,
   dependencies: [gtk_dep, m_dep, video_deps],
 )
@@ -191,6 +193,7 @@ test_video_export = executable(
     '../src/waytator-video-profile.c',
     '../src/waytator-video-source.c',
   ),
+  waytator_recorded_keys_sources,
   waytator_stroke_sources,
   waytator_video_edit_sources,
   waytator_video_overlay_sources,
@@ -272,13 +275,15 @@ test_record_writer = executable(
   'test-record-writer',
   'test-record-writer.c',
   files(
+    '../src/waytator-keys.c',
     '../src/waytator-record-draw.c',
     '../src/waytator-record-writer.c',
     '../src/waytator-video-cache.c',
     '../src/waytator-video-encoder.c',
   ),
+  waytator_recorded_keys_sources,
   include_directories: waytator_include,
-  dependencies: [gio_unix_dep, m_dep, video_deps],
+  dependencies: [gio_unix_dep, gtk_dep, m_dep, video_deps],
 )
 test('record-writer', test_record_writer, timeout: 300)
 #pictures in dma-bufs for the encoder on the cpu where va-api can't read them, with no more OpenGL than the
@@ -473,6 +478,7 @@ test_video_editor = executable(
   c_args: waytator_c_args,
   link_whole: waytator_app,
   dependencies: waytator_deps,
+  link_args: ['-Wl,--wrap=waytator_keycaps_get_bounds'],
 )
 test('video-editor', test_video_editor, timeout: 120)
 
@@ -593,6 +599,105 @@ test_keycaps = executable(
 )
 test('keycaps', test_keycaps)
 
+#which shortcuts can be listened for and which one a key press is, with made up keyboards
+test_shortcut_rules = executable(
+  'test-shortcut-rules',
+  'test-shortcut-rules.c',
+  waytator_shortcut_rules_sources,
+  include_directories: waytator_include,
+  dependencies: [gobject_dep],
+)
+test('shortcut-rules', test_shortcut_rules)
+
+#the helper itself, with pipes for keyboards. the one that gets installed only ever sees orders it refuses: with any others
+#it would open the keyboards of whoever runs the tests
+test_shortcut_helper = executable(
+  'test-shortcut-helper',
+  'test-shortcut-helper.c',
+  waytator_shortcut_rules_sources,
+  include_directories: waytator_include,
+  c_args: ['-DWAYTATOR_SHORTCUT_HELPER="@0@"'.format(waytator_shortcut_helper.full_path())],
+  dependencies: [gio_unix_dep],
+)
+test('shortcut-helper', test_shortcut_helper, depends: waytator_shortcut_helper, timeout: 130)
+
+#a helper that reads no keyboard and presses what the test tells it to
+shortcut_test_helper = executable(
+  'shortcut-test-helper',
+  'shortcut-test-helper.c',
+  waytator_shortcut_rules_sources,
+  include_directories: waytator_include,
+)
+#starting that one directly and through a stand-in for pkexec, first on the PATH, and what comes back
+test_shortcut_listener = executable(
+  'test-shortcut-listener',
+  'test-shortcut-listener.c',
+  files('../src/waytator-keys.c', '../src/waytator-shortcut-listener.c'),
+  waytator_shortcut_rules_sources,
+  waytator_recorded_keys_sources,
+  include_directories: waytator_include,
+  c_args: ['-DWAYTATOR_SHORTCUT_HELPER="@0@"'.format(shortcut_test_helper.full_path())],
+  dependencies: [gio_unix_dep, gtk_dep],
+  #lets the test have keyboards of its own, with no display to ask for them
+  #and pipes as small as the kernel makes them
+  link_args: ['-Wl,--wrap=gdk_display_map_keycode', '-Wl,--wrap=gdk_display_map_keyval', '-Wl,--wrap=pipe2'],
+)
+test('shortcut-listener', test_shortcut_listener, depends: shortcut_test_helper)
+
+#a recording with those shortcuts on it, from the prompt to the clipboard, and the preferences and the overlay's button for it.
+#the whole app on a Broadway display of the test's own, with stand-ins for the recorder, the helper, pkexec and wl-copy
+test_recording_shortcuts = executable(
+  'test-recording-shortcuts',
+  'test-recording-shortcuts.c',
+  'window-input.c',
+  'window-test.c',
+  include_directories: waytator_include,
+  c_args: [waytator_c_args, '-DTEST_SHORTCUT_HELPER="@0@"'.format(shortcut_test_helper.full_path())],
+  link_whole: waytator_app,
+  dependencies: waytator_deps,
+  link_args: [
+    '-Wl,--wrap=g_subprocess_launcher_spawnv',
+    '-Wl,--wrap=gdk_display_map_keycode',
+    '-Wl,--wrap=gdk_display_map_keyval',
+    '-Wl,--wrap=waytator_recorded_export_async',
+    '-Wl,--wrap=waytator_recorder_begin',
+    '-Wl,--wrap=waytator_recorder_free',
+    '-Wl,--wrap=waytator_recorder_get_start_time',
+    '-Wl,--wrap=waytator_recorder_open_async',
+    '-Wl,--wrap=waytator_recorder_open_finish',
+    '-Wl,--wrap=waytator_recorder_set_ended_func',
+    '-Wl,--wrap=waytator_recorder_set_keys',
+    '-Wl,--wrap=waytator_recorder_stop_async',
+    '-Wl,--wrap=waytator_recorder_stop_finish',
+  ],
+)
+test('recording-shortcuts', test_recording_shortcuts, depends: shortcut_test_helper, timeout: 300)
+
+#the shortcuts of a recording as text and back, and whatever else a file can say in their place
+test_recorded_keys = executable(
+  'test-recorded-keys',
+  'test-recorded-keys.c',
+  files('../src/waytator-keys.c'),
+  waytator_recorded_keys_sources,
+  include_directories: waytator_include,
+  dependencies: [gtk_dep],
+)
+test('recorded-keys', test_recorded_keys)
+
+#where and how long they show on the video
+test_recorded_objects = executable(
+  'test-recorded-objects',
+  'test-recorded-objects.c',
+  files('../src/waytator-recorded-objects.c'),
+  waytator_recorded_keys_sources,
+  waytator_stroke_sources,
+  waytator_annotate_sources,
+  waytator_video_edit_sources,
+  include_directories: waytator_include,
+  dependencies: [gtk_dep, adw_dep, m_dep],
+)
+test('recorded-objects', test_recorded_objects)
+
 #what a selection over the frozen screens takes in, on one screen and across several
 test_capture_area = executable(
   'test-capture-area',
@@ -676,7 +781,9 @@ test_record_recorder = executable(
   'test-record-recorder.c',
   'record-test-pipewire.c',
   'record-test-portal.c',
+  waytator_recorded_keys_sources,
   files(
+    '../src/waytator-keys.c',
     '../src/waytator-record-audio.c',
     '../src/waytator-record-mixer.c',
     '../src/waytator-record-portal.c',

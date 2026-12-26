@@ -14,7 +14,15 @@ test_round_trip(void)
   g_autoptr(GKeyFile) loaded = g_key_file_new();
   g_autofree char *data = NULL;
 
+  const char *const shortcuts[] = { "Super+T: Open terminal; or two", "Ctrl+;", "Ctrl+\\: Köln", NULL };
+
   waytator_settings_init(&written);
+  //nobody is asked for a password before they asked for this
+  g_assert_false(written.recording_show_shortcuts);
+  g_assert_cmpuint(g_strv_length(written.recording_shortcuts), ==, 0);
+  written.recording_show_shortcuts = TRUE;
+  g_strfreev(written.recording_shortcuts);
+  written.recording_shortcuts = g_strdupv((char **) shortcuts);
   g_free(written.recording_save_dir);
   written.recording_save_dir = g_strdup("/tmp/waytator recordings");
   written.recording_copy = FALSE;
@@ -41,6 +49,8 @@ test_round_trip(void)
   g_assert_false(read.recording_show_bar);
   g_assert_cmpint(read.recording_rate, ==, 30);
   g_assert_false(read.recording_show_pointer);
+  g_assert_true(read.recording_show_shortcuts);
+  g_assert_cmpstrv(read.recording_shortcuts, shortcuts);
   g_assert_cmpstr(read.recording_file_name, ==, "%y-%m-%d %H-%M-%S clip");
   g_assert_cmpstr(read.screenshot_file_name, ==, "%x-%X");
 
@@ -64,6 +74,28 @@ test_empty_folder_keeps_default(void)
   g_assert_cmpstr(settings.recording_save_dir, ==, fallback);
 
   waytator_settings_clear(&settings);
+}
+
+//taking the last shortcut off the list has to reach a window that still has it
+static void
+test_no_shortcuts_left(void)
+{
+  WaytatorSettings settings;
+  WaytatorSettings other;
+  g_autoptr(GKeyFile) key_file = g_key_file_new();
+
+  waytator_settings_init(&settings);
+  waytator_settings_init(&other);
+  g_strfreev(other.recording_shortcuts);
+  other.recording_shortcuts = g_strsplit("Super+T", " ", -1);
+
+  waytator_settings_write(&settings, key_file);
+  waytator_settings_read(&other, key_file);
+  g_assert_nonnull(other.recording_shortcuts);
+  g_assert_cmpuint(g_strv_length(other.recording_shortcuts), ==, 0);
+
+  waytator_settings_clear(&settings);
+  waytator_settings_clear(&other);
 }
 
 //a file has to be called something, an empty name in the file keeps the default
@@ -178,6 +210,7 @@ main(int    argc,
 {
   g_test_init(&argc, &argv, NULL);
   g_test_add_func("/recording-settings/round-trip", test_round_trip);
+  g_test_add_func("/recording-settings/no-shortcuts-left", test_no_shortcuts_left);
   g_test_add_func("/recording-settings/empty-folder", test_empty_folder_keeps_default);
   g_test_add_func("/recording-settings/empty-file-name", test_empty_file_name_keeps_default);
   g_test_add_func("/recording-settings/default-file-name", test_default_file_name_not_written);

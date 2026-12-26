@@ -349,6 +349,7 @@ waytator_chrome_layout_main_menu(WaytatorWindow *self)
   g_autofree char *key = g_strdup_printf("%d%d%d%d%d%d%d:%s", has_image, folds->title, folds->save, folds->keep_open,
                                          folds->trash, folds->zoom, closes_on_copy, file_name);
   g_autoptr(GMenu) common = g_menu_new();
+  g_autofree char *zoom_id = NULL;
 
   if (g_strcmp0(key, self->app_menu_key) == 0)
     return;
@@ -383,7 +384,10 @@ waytator_chrome_layout_main_menu(WaytatorWindow *self)
     g_autoptr(GMenu) section = g_menu_new();
     g_autoptr(GMenuItem) row = g_menu_item_new(NULL, NULL);
 
-    g_menu_item_set_attribute(row, "custom", "s", "zoom-row");
+    //never the same twice: GTK's popover keeps the freed name of a custom row that left the menu, and compares it with the
+    //next one that is called the same
+    zoom_id = g_strdup_printf("zoom-row-%u", self->zoom_menu_rows++);
+    g_menu_item_set_attribute(row, "custom", "s", zoom_id);
     g_menu_append_item(section, row);
     g_menu_append_section(self->app_menu, NULL, G_MENU_MODEL(section));
   }
@@ -398,7 +402,7 @@ waytator_chrome_layout_main_menu(WaytatorWindow *self)
 
     if (gtk_widget_get_parent(self->zoom_menu_row) != NULL)
       gtk_popover_menu_remove_child(popover, self->zoom_menu_row);
-    gtk_popover_menu_add_child(popover, self->zoom_menu_row, "zoom-row");
+    gtk_popover_menu_add_child(popover, self->zoom_menu_row, zoom_id);
   }
 }
 

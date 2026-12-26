@@ -163,6 +163,9 @@ GArray *waytator_video_state_objects_at(const WaytatorVideoState *state,
 GArray *waytator_video_state_objects_between(const WaytatorVideoState *state,
                                              gint64                    start,
                                              gint64                    end);
+//how long keys show, drawn on a video or pressed while it was recorded. shortcuts are read at a glance, and often pressed
+//one after the other
+#define WAYTATOR_VIDEO_KEYS_LENGTH (WAYTATOR_VIDEO_SECOND * 3 / 2)
 //when an object drawn with the playhead at a time shows: for 3 seconds from there, a shortcut for 1.5, or for the last of
 //the video when less than that is left. a blur lasts to the end, since ending sooner would uncover what it hides
 void waytator_video_state_get_new_object_times(const WaytatorVideoState *state,
@@ -190,6 +193,17 @@ WaytatorVideoEdit *waytator_video_edit_new(WaytatorVideoFrames *frames,
                                            int                  width,
                                            int                  height,
                                            gboolean             has_audio);
+
+//the same for a video that starts out with objects on it, like the shortcuts of a recording. objects is a list as
+//waytator_video_objects_new makes it, bottom first, and stays the caller's. their ends go where
+//waytator_video_edit_add_object would put them and they get ids of the edit's own. they are there from the first state on, so
+//there is nothing to undo and nothing unsaved, though the opened file itself doesn't show them: only an export does. NULL is
+//the same as none
+WaytatorVideoEdit *waytator_video_edit_new_with_objects(WaytatorVideoFrames *frames,
+                                                        int                  width,
+                                                        int                  height,
+                                                        gboolean             has_audio,
+                                                        const GArray        *objects);
 
 //a reference that stays valid however the edit changes later
 WaytatorVideoState *waytator_video_edit_get_state(WaytatorVideoEdit *self);

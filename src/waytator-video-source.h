@@ -39,6 +39,9 @@ gint64 waytator_video_source_get_audio_offset(WaytatorVideoSource *source);
 gint64 waytator_video_source_get_start_time(WaytatorVideoSource *source);
 //e.g. "h264", for the export to tell what it is starting from
 const char *waytator_video_source_get_codec_name(WaytatorVideoSource *source);
+//the shortcuts pressed while the video was recorded, a list of waytator-recorded-keys.h in source times, sorted and all inside
+//the video. empty for a video without any, never NULL. stays the source's
+const GArray *waytator_video_source_get_recorded_keys(WaytatorVideoSource *source);
 
 //one decoded frame. holds the picture for as long as anything holds the frame
 typedef struct _WaytatorVideoFrame WaytatorVideoFrame;

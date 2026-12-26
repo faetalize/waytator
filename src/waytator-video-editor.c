@@ -10,6 +10,7 @@
 
 #include "waytator-annotate.h"
 #include "waytator-key-hint.h"
+#include "waytator-recorded-objects.h"
 #include "waytator-video-audio.h"
 #include "waytator-video-cache.h"
 #include "waytator-video-copy.h"
@@ -290,7 +291,8 @@ waytator_video_panel_set_apart(WaytatorVideoPanel *self,
     gtk_widget_add_css_class(transport, "overlay-pill");
   else
     gtk_widget_remove_css_class(transport, "overlay-pill");
-  gtk_widget_queue_resize(GTK_WIDGET(self));
+  //the group too, or it is measured without its new edge until the next frame
+  gtk_widget_queue_resize(transport);
 }
 
 static void
@@ -2039,18 +2041,20 @@ waytator_video_editor_close(WaytatorVideoEditor *self)
   gtk_label_set_text(self->time_label, "");
 }
 
-//everything a video needs once its source is open
+//everything a video needs once its source is open. recorded is what it starts out with on it
 static void
 waytator_video_editor_take_source(WaytatorVideoEditor *self,
-                                  WaytatorVideoSource *source)
+                                  WaytatorVideoSource *source,
+                                  const GArray        *recorded)
 {
   g_autoptr(WaytatorVideoState) state = NULL;
 
   self->source = source;
-  self->edit = waytator_video_edit_new(waytator_video_source_get_frames(source),
-                                       waytator_video_source_get_width(source),
-                                       waytator_video_source_get_height(source),
-                                       waytator_video_source_has_audio(source));
+  self->edit = waytator_video_edit_new_with_objects(waytator_video_source_get_frames(source),
+                                                    waytator_video_source_get_width(source),
+                                                    waytator_video_source_get_height(source),
+                                                    waytator_video_source_has_audio(source),
+                                                    recorded);
   state = waytator_video_edit_get_state(self->edit);
   g_signal_connect(self->edit, "changed", G_CALLBACK(waytator_video_editor_edit_changed), self);
 
@@ -2102,6 +2106,43 @@ waytator_video_editor_take_source(WaytatorVideoEditor *self,
   g_signal_emit(self, waytator_video_editor_signals[SIGNAL_CHANGED], 0);
 }
 
+//a close or another open since has moved the editor on, and the one task is for is no longer wanted
+static gboolean
+waytator_video_editor_open_is_stale(WaytatorVideoEditor *self,
+                                    GTask               *task)
+{
+  return GPOINTER_TO_UINT(g_task_get_task_data(task)) != self->open_serial || !self->opening;
+}
+
+//the shortcuts it was recorded with are measured, and it can be shown
+static void
+waytator_video_editor_recorded_made(GObject      *source_object,
+                                    GAsyncResult *result,
+                                    gpointer      user_data)
+{
+  g_autoptr(GTask) task = user_data;
+  WaytatorVideoEditor *self = g_task_get_source_object(task);
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GArray) recorded = waytator_recorded_objects_new_finish(result, &error);
+
+  (void) source_object;
+
+  if (waytator_video_editor_open_is_stale(self, task)) {
+    g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "Opening another video instead");
+    return;
+  }
+  if (recorded == NULL) {
+    waytator_video_editor_close(self);
+    g_task_return_error(task, g_steal_pointer(&error));
+    return;
+  }
+
+  self->opening = FALSE;
+  g_clear_object(&self->open_cancellable);
+  waytator_video_editor_take_source(self, g_object_steal_data(G_OBJECT(task), "source"), recorded);
+  g_task_return_boolean(task, TRUE);
+}
+
 static void
 waytator_video_editor_source_opened(GObject      *source_object,
                                     GAsyncResult *result,
@@ -2115,8 +2156,7 @@ waytator_video_editor_source_opened(GObject      *source_object,
   (void) source_object;
 
   source = waytator_video_source_open_finish(result, &error);
-  //a close or another open since has moved the editor on, and this one is no longer wanted
-  if (GPOINTER_TO_UINT(g_task_get_task_data(task)) != self->open_serial || !self->opening) {
+  if (waytator_video_editor_open_is_stale(self, task)) {
     g_clear_pointer(&source, waytator_video_source_unref);
     g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "Opening another video instead");
     return;
@@ -2127,10 +2167,14 @@ waytator_video_editor_source_opened(GObject      *source_object,
     return;
   }
 
-  self->opening = FALSE;
-  g_clear_object(&self->open_cancellable);
-  waytator_video_editor_take_source(self, source);
-  g_task_return_boolean(task, TRUE);
+  g_object_set_data_full(G_OBJECT(task), "source", source, (GDestroyNotify) waytator_video_source_unref);
+  waytator_recorded_objects_new_async(waytator_video_source_get_recorded_keys(source),
+                                      waytator_video_source_get_frames(source),
+                                      waytator_video_source_get_width(source),
+                                      waytator_video_source_get_height(source),
+                                      self->open_cancellable,
+                                      waytator_video_editor_recorded_made,
+                                      g_steal_pointer(&task));
 }
 
 static void
@@ -2207,12 +2251,12 @@ waytator_video_editor_spooled(GObject      *source_object,
   g_autoptr(GError) error = NULL;
 
   if (g_output_stream_splice_finish(G_OUTPUT_STREAM(source_object), result, &error) < 0) {
-    if (GPOINTER_TO_UINT(g_task_get_task_data(task)) == self->open_serial && self->opening)
+    if (!waytator_video_editor_open_is_stale(self, task))
       waytator_video_editor_close(self);
     g_task_return_error(task, g_steal_pointer(&error));
     return;
   }
-  if (GPOINTER_TO_UINT(g_task_get_task_data(task)) != self->open_serial || !self->opening) {
+  if (waytator_video_editor_open_is_stale(self, task)) {
     g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_CANCELLED, "Opening another video instead");
     return;
   }
@@ -3342,6 +3386,8 @@ waytator_video_editor_fold_controls(WaytatorVideoEditor *self)
   if (apart && self->is_short && waytator_video_editor_fold_into_strip(self, strip, zoom_menu))
     return;
   waytator_video_panel_set_apart(self->panel, self->transport_group, apart, tools);
+  //on a row of its own it has an edge around it
+  transport = waytator_video_editor_width_of(self->transport_group);
   if (apart && transport > available) {
     waytator_video_editor_shrink_time(self, TRUE);
     transport = waytator_video_editor_width_of(self->transport_group);

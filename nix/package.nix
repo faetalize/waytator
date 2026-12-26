@@ -82,6 +82,14 @@ stdenv.mkDerivation {
     export XDG_DATA_DIRS=${shared-mime-info}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}
   '';
 
+  # only the app gets the wrapper that sets up GTK. the hook would also put one around
+  # waytator-shortcut-helper in libexec, which pkexec starts as root and is meant to be nothing
+  # but itself. pkexec comes from the system, since one from the store can't be setuid
+  dontWrapGApps = true;
+  postFixup = ''
+    wrapGApp $out/bin/waytator
+  '';
+
   # the app runs wl-copy for the clipboard, gifski for GIFs and tesseract for OCR. waytator only
   # runs tesseract in English, so the other languages' data would be dead weight
   preFixup = ''

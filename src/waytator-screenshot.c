@@ -611,7 +611,7 @@ waytator_screenshot_failed(WaytatorScreenshot *shot,
 
   g_printerr("Could not take a screenshot: %s\n", error->message);
   if (shot->notification != NULL)
-    waytator_notification_post(shot->notification, "Screenshot failed", error->message);
+    waytator_notification_post(shot->notification, "Screenshot failed", error->message, FALSE);
   waytator_screenshot_free(shot);
 }
 
