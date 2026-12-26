@@ -66,19 +66,10 @@ test_wire_message(const guint8 *data,
   test_wire_send((const gint32[]) { TEST_WIRE_ROUNDTRIP, 0, 0, test_surface, (gint32) GUINT32_FROM_LE(tag) }, 5);
 }
 
-static gboolean
-test_wire_readable(GSocket     *socket,
-                   GIOCondition condition,
-                   gpointer     user_data)
+//answers every message that is there whole
+static void
+test_wire_take(void)
 {
-  static guint8 bytes[65536];
-  const gssize n_bytes = g_socket_receive_with_blocking(socket, (char *) bytes, sizeof bytes, FALSE, NULL, NULL);
-
-  (void) condition;
-  (void) user_data;
-
-  if (n_bytes > 0)
-    g_byte_array_append(test_wire_rest, bytes, (guint) n_bytes);
   while (test_wire_rest->len >= 2) {
     const guint8 *data = test_wire_rest->data;
     gsize header = 2;
@@ -100,6 +91,22 @@ test_wire_readable(GSocket     *socket,
     test_wire_message(data + header, length);
     g_byte_array_remove_range(test_wire_rest, 0, (guint) (header + length));
   }
+}
+
+static gboolean
+test_wire_readable(GSocket     *socket,
+                   GIOCondition condition,
+                   gpointer     user_data)
+{
+  static guint8 bytes[65536];
+  const gssize n_bytes = g_socket_receive_with_blocking(socket, (char *) bytes, sizeof bytes, FALSE, NULL, NULL);
+
+  (void) condition;
+  (void) user_data;
+
+  if (n_bytes > 0)
+    g_byte_array_append(test_wire_rest, bytes, (guint) n_bytes);
+  test_wire_take();
   return G_SOURCE_CONTINUE;
 }
 
@@ -115,7 +122,9 @@ test_wire_open(void)
   g_autoptr(GSocketAddress) address = g_unix_socket_address_new(path);
   g_autoptr(GError) error = NULL;
   g_autoptr(GSource) source = NULL;
-  char reply[4096];
+  char reply[4096] = "";
+  gsize n_read = 0;
+  char *end = NULL;
 
   if (test_wire != NULL)
     return;
@@ -124,13 +133,22 @@ test_wire_open(void)
   g_assert_no_error(error);
   g_assert_true(g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(test_wire)),
                                           request, strlen(request), NULL, NULL, &error));
-  g_assert_cmpint(g_input_stream_read(g_io_stream_get_input_stream(G_IO_STREAM(test_wire)),
-                                      reply, sizeof reply, NULL, &error), >, 0);
-  g_assert_no_error(error);
+  while ((end = g_strstr_len(reply, (gssize) n_read, "\r\n\r\n")) == NULL) {
+    const gssize n = g_input_stream_read(g_io_stream_get_input_stream(G_IO_STREAM(test_wire)),
+                                         reply + n_read, sizeof reply - n_read, NULL, &error);
+
+    g_assert_no_error(error);
+    g_assert_cmpint(n, >, 0);
+    n_read += (gsize) n;
+  }
   g_assert_true(g_str_has_prefix(reply, "HTTP/1.1 101"));
 
+  //the first frame can come right behind it. lost, its question would never be answered, and the window never draw another
   test_wire_rest = g_byte_array_new();
+  end += 4;
+  g_byte_array_append(test_wire_rest, (const guint8 *) end, (guint) (n_read - (gsize) (end - reply)));
   source = g_socket_create_source(g_socket_connection_get_socket(test_wire), G_IO_IN, NULL);
   g_source_set_callback(source, G_SOURCE_FUNC(test_wire_readable), NULL, NULL);
   g_source_attach(source, NULL);
+  test_wire_take();
 }

@@ -296,22 +296,48 @@ waytator_shortcut_list_replace(WaytatorShortcutList *list,
   waytator_shortcut_list_rebuild(list);
 }
 
-//the row that adds has the keyboard again, further down than it was. the first frame puts it there, and the second scrolls to
-//it
+//what it takes to follow the row that adds while the list above it grows
+typedef struct {
+  guint n_frames;
+  //those of them in a row that had it in view
+  guint in_view;
+} WaytatorShortcutListFollow;
+
+static gboolean
+waytator_shortcut_list_shows_add_row(GtkWidget *add_row,
+                                     GtkWidget *viewport)
+{
+  graphene_rect_t box;
+
+  return gtk_widget_compute_bounds(add_row, viewport, &box)
+      && box.origin.y >= 0
+      && box.origin.y + box.size.height <= gtk_widget_get_height(viewport);
+}
+
+//the row that adds has the keyboard again, further down than it was, and the page scrolls to it. it is where it was for as
+//many frames as it takes to lay the longer list out, which on a busy machine are more than one, so it is followed until it
+//has been in view for a while
 static gboolean
 waytator_shortcut_list_show_add_row(GtkWidget     *add_row,
                                     GdkFrameClock *clock,
                                     gpointer       user_data)
 {
-  const gint64 *begun = user_data;
+  WaytatorShortcutListFollow *follow = user_data;
   GtkWidget *viewport = gtk_widget_get_ancestor(add_row, GTK_TYPE_VIEWPORT);
 
-  if (gdk_frame_clock_get_frame_counter(clock) <= *begun + 1)
-    return G_SOURCE_CONTINUE;
+  (void) clock;
 
-  if (viewport != NULL)
-    gtk_viewport_scroll_to(GTK_VIEWPORT(viewport), add_row, NULL);
-  return G_SOURCE_REMOVE;
+  //about a second, or whoever scrolls the page themselves would be held back. in frames, since one can take that long on a
+  //machine that is busy enough
+  if (viewport == NULL || ++follow->n_frames > 60)
+    return G_SOURCE_REMOVE;
+
+  if (waytator_shortcut_list_shows_add_row(add_row, viewport))
+    return ++follow->in_view < 10 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+
+  follow->in_view = 0;
+  gtk_viewport_scroll_to(GTK_VIEWPORT(viewport), add_row, NULL);
+  return G_SOURCE_CONTINUE;
 }
 
 static void
@@ -323,12 +349,12 @@ waytator_shortcut_dialog_accept(WaytatorShortcutDialog *self)
     return;
 
   waytator_shortcut_list_replace(self->list, self->original, text);
-  if (self->original == NULL && gtk_widget_get_frame_clock(self->list->add_row) != NULL) {
-    const gint64 now = gdk_frame_clock_get_frame_counter(gtk_widget_get_frame_clock(self->list->add_row));
-
-    gtk_widget_add_tick_callback(self->list->add_row, waytator_shortcut_list_show_add_row,
-                                 g_memdup2(&now, sizeof now), g_free);
-  }
+  //it waits for the page by itself, should that not have been drawn yet
+  if (self->original == NULL)
+    gtk_widget_add_tick_callback(self->list->add_row,
+                                 waytator_shortcut_list_show_add_row,
+                                 g_new0(WaytatorShortcutListFollow, 1),
+                                 g_free);
   adw_dialog_close(self->dialog);
 }
 
