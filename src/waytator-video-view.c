@@ -1845,7 +1845,7 @@ waytator_video_view_set_draft(WaytatorVideoView    *self,
     g_clear_pointer(&self->draft, waytator_video_draft_free);
     g_hash_table_remove(self->shown, GUINT_TO_POINTER(0));
   } else {
-    const gboolean in_parts = stroke->tool == WAYTATOR_TOOL_BRUSH || stroke->tool == WAYTATOR_TOOL_MARKER;
+    const gboolean in_parts = waytator_tool_is_freehand(stroke->tool);
 
     if (self->draft == NULL) {
       self->draft = g_new0(WaytatorVideoDraft, 1);

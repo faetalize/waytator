@@ -2,6 +2,18 @@
 
 #include <string.h>
 
+gboolean
+waytator_tool_has_words(WaytatorTool tool)
+{
+  return tool == WAYTATOR_TOOL_TEXT || tool == WAYTATOR_TOOL_KEYS;
+}
+
+gboolean
+waytator_tool_is_freehand(WaytatorTool tool)
+{
+  return tool == WAYTATOR_TOOL_BRUSH || tool == WAYTATOR_TOOL_MARKER;
+}
+
 WaytatorStroke *
 waytator_stroke_copy(const WaytatorStroke *stroke)
 {

@@ -89,7 +89,7 @@ waytator_annotate_has_size(WaytatorTool tool)
 gboolean
 waytator_annotate_has_text_size(WaytatorTool tool)
 {
-  return tool == WAYTATOR_TOOL_TEXT || tool == WAYTATOR_TOOL_KEYS;
+  return waytator_tool_has_words(tool);
 }
 
 gboolean

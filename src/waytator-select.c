@@ -20,17 +20,11 @@ waytator_select_is_line(const WaytatorStroke *stroke)
       && stroke->points->len >= 2;
 }
 
-//its size is that of its letters, the same across and down
-static gboolean
-waytator_select_has_letters(const WaytatorStroke *stroke)
-{
-  return stroke->tool == WAYTATOR_TOOL_TEXT || stroke->tool == WAYTATOR_TOOL_KEYS;
-}
-
 static gboolean
 waytator_select_has_corners(const WaytatorStroke *stroke)
 {
-  return waytator_select_has_letters(stroke)
+  //the size of words is that of their letters, the same across and down
+  return waytator_tool_has_words(stroke->tool)
       || ((stroke->tool == WAYTATOR_TOOL_RECTANGLE
            || stroke->tool == WAYTATOR_TOOL_CIRCLE
            || stroke->tool == WAYTATOR_TOOL_BLUR)
@@ -393,7 +387,7 @@ waytator_select_drag_corner(WaytatorStroke       *stroke,
   across_y += dy - fixed_y;
   waytator_select_turn(-original->rotation, &across_x, &across_y);
 
-  if (waytator_select_has_letters(original)) {
+  if (waytator_tool_has_words(original->tool)) {
     const double before_x = sign_x * box.half_width * 2.0;
     const double before_y = sign_y * box.half_height * 2.0;
     const double before_squared = before_x * before_x + before_y * before_y;

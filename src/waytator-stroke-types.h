@@ -28,6 +28,11 @@ typedef enum {
 
 #define WAYTATOR_N_TOOLS (WAYTATOR_TOOL_KEYS + 1)
 
+//a text or a shortcut, which begins at one point and is as big as what it says
+gboolean waytator_tool_has_words(WaytatorTool tool);
+//a line that goes wherever the pointer does
+gboolean waytator_tool_is_freehand(WaytatorTool tool);
+
 typedef struct {
   double x;
   double y;

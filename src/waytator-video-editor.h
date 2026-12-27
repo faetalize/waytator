@@ -100,7 +100,7 @@ void waytator_video_editor_lend_tools(WaytatorVideoEditor *self,
 //the tool that is picked and how it draws
 void waytator_video_editor_set_style(WaytatorVideoEditor              *self,
                                      const WaytatorVideoAnnotateStyle *style);
-//see waytator_video_annotate_set_input and waytator_video_annotate_set_palm_rejection
+//see waytator_video_annotate_set_snap_modifiers and waytator_video_annotate_set_palm_rejection
 void waytator_video_editor_set_input(WaytatorVideoEditor   *self,
                                      GdkModifierType        snap_modifiers,
                                      WaytatorPalmRejection *palm);

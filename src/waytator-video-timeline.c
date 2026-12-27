@@ -732,28 +732,12 @@ waytator_video_timeline_pin_range(WaytatorVideoTimeline *self,
   range->last_id = waytator_video_state_get_segment(self->state, last)->id;
 }
 
-static gboolean
-waytator_video_timeline_has_id(const GArray *ids,
-                               guint         id)
-{
-  for (guint i = 0; i < ids->len; i++) {
-    if (g_array_index(ids, guint, i) == id)
-      return TRUE;
-  }
-
-  return FALSE;
-}
-
 //takes ids as the objects selected and gives whether those are others than before
 static gboolean
 waytator_video_timeline_swap_objects(WaytatorVideoTimeline *self,
                                      GArray                *ids)
 {
-  gboolean same = ids->len == self->selected->len;
-
-  for (guint i = 0; same && i < ids->len; i++)
-    same = waytator_video_timeline_has_id(self->selected, g_array_index(ids, guint, i));
-  if (same)
+  if (waytator_video_id_arrays_equal(ids, self->selected))
     return FALSE;
 
   g_array_ref(ids);
@@ -788,7 +772,7 @@ waytator_video_timeline_take_objects(WaytatorVideoTimeline *self,
   for (guint i = 0; i < ids->len; i++) {
     const guint id = g_array_index(ids, guint, i);
 
-    if (!waytator_video_timeline_has_id(self->selected, id))
+    if (!waytator_video_id_array_has(self->selected, id))
       g_array_append_val(added, id);
   }
   objects_changed = waytator_video_timeline_swap_objects(self, ids);
@@ -836,14 +820,11 @@ waytator_video_timeline_follow_holds(WaytatorVideoTimeline *self)
 static void
 waytator_video_timeline_follow_objects(WaytatorVideoTimeline *self)
 {
-  g_autoptr(GArray) ids = g_array_new(FALSE, FALSE, sizeof(guint));
+  g_autoptr(GArray) ids =
+    waytator_video_objects_keep_ids(self->state != NULL ? waytator_video_state_get_objects(self->state) : NULL,
+                                    (const guint *) self->selected->data,
+                                    self->selected->len);
 
-  for (guint i = 0; self->state != NULL && i < self->selected->len; i++) {
-    const guint id = g_array_index(self->selected, guint, i);
-
-    if (waytator_video_objects_find(waytator_video_state_get_objects(self->state), id) != NULL)
-      g_array_append_val(ids, id);
-  }
   waytator_video_timeline_take_objects(self, ids);
 }
 
@@ -1504,7 +1485,7 @@ waytator_video_timeline_chip_selected(WaytatorVideoTimeline   *self,
                                       const WaytatorVideoChip *chip)
 {
   for (guint i = 0; i < chip->n_ids; i++) {
-    if (waytator_video_timeline_has_id(self->selected, chip->ids[i]))
+    if (waytator_video_id_array_has(self->selected, chip->ids[i]))
       return TRUE;
   }
 
@@ -1943,7 +1924,7 @@ waytator_video_timeline_chip_words(const WaytatorVideoChip *chip)
 {
   const WaytatorStroke *stroke = waytator_video_object_get_stroke(chip->object);
 
-  if ((stroke->tool != WAYTATOR_TOOL_TEXT && stroke->tool != WAYTATOR_TOOL_KEYS) || stroke->text == NULL)
+  if (!waytator_tool_has_words(stroke->tool) || stroke->text == NULL)
     return NULL;
 
   return g_strstrip(g_strdelimit(g_strdup(stroke->text), "\n\r\t", ' '));
@@ -3504,28 +3485,6 @@ waytator_video_timeline_round_time(WaytatorVideoTimeline *self,
   return time - before < after - time ? before : after;
 }
 
-//where a dragged edge lands, caught by the playhead or another edge close enough
-static gint64
-waytator_video_timeline_snap(WaytatorVideoTimeline *self,
-                             gint64                 time)
-{
-  const double x = waytator_video_timeline_x(self, time);
-  gint64 best = time;
-  double best_distance = WAYTATOR_TIMELINE_SNAP + 1;
-
-  for (guint i = 0; self->drag.snaps != NULL && i < self->drag.snaps->len; i++) {
-    const gint64 target = g_array_index(self->drag.snaps, gint64, i);
-    const double distance = fabs(waytator_video_timeline_x(self, target) - x);
-
-    if (distance <= WAYTATOR_TIMELINE_SNAP && distance < best_distance) {
-      best = target;
-      best_distance = distance;
-    }
-  }
-
-  return best;
-}
-
 //the playhead and every edge of the footage, of either rail, save the one that is dragged
 static void
 waytator_video_timeline_collect_snaps(WaytatorVideoTimeline *self,
@@ -3589,7 +3548,7 @@ waytator_video_timeline_pick_up_objects(WaytatorVideoTimeline *self)
   for (guint i = 0; i < objects->len; i++) {
     const WaytatorVideoPlacedObject *object = waytator_video_objects_get(objects, i);
 
-    if (waytator_video_timeline_has_id(ids, object->id)) {
+    if (waytator_video_id_array_has(ids, object->id)) {
       const WaytatorVideoObjectTimes times = { object->id, object->start, object->end };
 
       g_array_append_val(self->drag.objects, times);
@@ -3774,7 +3733,12 @@ waytator_video_timeline_drag_edit(WaytatorVideoTimeline *self)
   const WaytatorVideoSegment *segment = waytator_video_state_get_segment(self->drag.state, self->drag.segment);
   //the edge goes as far as the pointer has, from wherever beside it the press was
   const gint64 edge = self->drag.anchor + waytator_video_timeline_time(self, self->drag.x) - self->drag.grab_time;
-  const gint64 change = waytator_video_timeline_snap(self, edge) - self->drag.anchor;
+  //caught by the playhead or another edge close enough
+  const gint64 change = edge - self->drag.anchor + waytator_video_lanes_snap(&g_array_index(self->drag.snaps, gint64, 0),
+                                                                             self->drag.snaps->len,
+                                                                             edge,
+                                                                             edge,
+                                                                             llround(WAYTATOR_TIMELINE_SNAP * self->scale));
 
   if (!self->drag.moved)
     return;
@@ -4212,7 +4176,7 @@ waytator_video_timeline_shows_any(WaytatorVideoTimeline *self,
   g_autoptr(GArray) shown = waytator_video_state_objects_at(self->state, step_time);
 
   for (guint i = 0; i < shown->len; i++) {
-    if (waytator_video_timeline_has_id(ids, waytator_video_objects_get(shown, i)->id))
+    if (waytator_video_id_array_has(ids, waytator_video_objects_get(shown, i)->id))
       return TRUE;
   }
 
@@ -4281,7 +4245,7 @@ waytator_video_timeline_click_objects(WaytatorVideoTimeline     *self,
     for (guint i = 0; i < self->selected->len; i++) {
       const guint id = g_array_index(self->selected, guint, i);
 
-      if (!waytator_video_timeline_has_id(ids, id))
+      if (!waytator_video_id_array_has(ids, id))
         g_array_append_val(selected, id);
     }
     if (!out)
@@ -5131,12 +5095,7 @@ waytator_video_timeline_set_selected_objects(WaytatorVideoTimeline *self,
   g_return_if_fail(WAYTATOR_IS_VIDEO_TIMELINE(self));
 
   state = self->edit != NULL ? waytator_video_edit_get_state(self->edit) : NULL;
-  found = g_array_new(FALSE, FALSE, sizeof(guint));
-  for (guint i = 0; state != NULL && i < n_ids; i++) {
-    if (waytator_video_objects_find(waytator_video_state_get_objects(state), ids[i]) != NULL
-        && !waytator_video_timeline_has_id(found, ids[i]))
-      g_array_append_val(found, ids[i]);
-  }
+  found = waytator_video_objects_keep_ids(state != NULL ? waytator_video_state_get_objects(state) : NULL, ids, n_ids);
   waytator_video_timeline_take_objects(self, found);
 }
 

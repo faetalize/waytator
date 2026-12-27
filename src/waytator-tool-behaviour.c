@@ -89,6 +89,26 @@ waytator_tool_event_pressure(WaytatorTool tool,
   return value;
 }
 
+double
+waytator_tool_get_pressure(WaytatorTool        tool,
+                           GtkEventController *controller)
+{
+  GdkEvent *event = gtk_event_controller_get_current_event(controller);
+  GdkDeviceTool *pen;
+  double pressure = 0.0;
+  gboolean has_axis;
+
+  if (event == NULL)
+    return -1.0;
+
+  has_axis = gdk_event_get_axis(event, GDK_AXIS_PRESSURE, &pressure);
+  pen = gdk_event_get_device_tool(event);
+  return waytator_tool_event_pressure(tool,
+                                      has_axis,
+                                      pressure,
+                                      pen != NULL ? gdk_device_tool_get_axes(pen) : GDK_AXIS_FLAG_PRESSURE);
+}
+
 gboolean
 waytator_tool_uses_draw_gesture(WaytatorTool tool)
 {

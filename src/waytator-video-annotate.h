@@ -50,17 +50,15 @@ void waytator_video_annotate_set_edit(WaytatorVideoAnnotate *self,
 //whether presses on the view are for this. turning it off calls off what is under way and lets go of the selection
 void waytator_video_annotate_set_active(WaytatorVideoAnnotate *self,
                                         gboolean               active);
-gboolean waytator_video_annotate_get_active(WaytatorVideoAnnotate *self);
 
 //the tool, and how the next thing drawn with it looks. a stroke already begun stays as it is. another tool than before
 //lets go of the selection, save for Select, so set the tool before the selection
 void waytator_video_annotate_set_style(WaytatorVideoAnnotate            *self,
                                        const WaytatorVideoAnnotateStyle *style);
 //the keys that hold a shape or a turn to straight ones while they are down, and keep a move from stopping at the middle
-//of the picture, 0 for none. and whether a pen draws thicker the harder it presses
-void waytator_video_annotate_set_input(WaytatorVideoAnnotate *self,
-                                       GdkModifierType        snap_modifiers,
-                                       gboolean               pen_pressure);
+//of the picture, 0 for none
+void waytator_video_annotate_set_snap_modifiers(WaytatorVideoAnnotate *self,
+                                                GdkModifierType        snap_modifiers);
 //which touches count while a pen is about. palm stays the window's, which goes on telling it when the pen comes and
 //goes, and has to last until this gets another one or NULL. NULL, as it is at first, lets every touch through
 void waytator_video_annotate_set_palm_rejection(WaytatorVideoAnnotate *self,

@@ -204,12 +204,6 @@ waytator_video_place_get_scale(const WaytatorVideoPlace *place)
   return sqrt(fabs(matrix->xx * matrix->yy - matrix->xy * matrix->yx));
 }
 
-static gboolean
-waytator_video_place_has_anchor(const WaytatorStroke *stroke)
-{
-  return stroke->tool == WAYTATOR_TOOL_TEXT || stroke->tool == WAYTATOR_TOOL_KEYS;
-}
-
 cairo_matrix_t
 waytator_video_place_get_stroke_matrix(const WaytatorVideoPlace *place,
                                        const WaytatorStroke     *stroke)
@@ -222,7 +216,7 @@ waytator_video_place_get_stroke_matrix(const WaytatorVideoPlace *place,
   double x;
   double y;
 
-  if (!waytator_video_place_has_anchor(stroke)
+  if (!waytator_tool_has_words(stroke->tool)
       || (!place->flip_horizontal && !place->flip_vertical)
       || !waytator_stroke_get_bounds(stroke, &left, &top, &right, &bottom))
     return place->to_target;
@@ -274,7 +268,7 @@ waytator_video_place_set_anchor(const WaytatorVideoPlace *place,
   double drawn_x;
   double drawn_y;
 
-  g_return_if_fail(waytator_video_place_has_anchor(stroke));
+  g_return_if_fail(waytator_tool_has_words(stroke->tool));
 
   waytator_video_place_point_to_source(place, &point.x, &point.y);
   g_array_set_size(stroke->points, 0);

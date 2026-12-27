@@ -39,6 +39,16 @@ typedef struct {
   guint row;
 } WaytatorVideoPlacedObject;
 
+gboolean waytator_video_ids_have(const guint *ids,
+                                 guint        n_ids,
+                                 guint        id);
+//the same for an array of them
+gboolean waytator_video_id_array_has(const GArray *ids,
+                                     guint         id);
+//whether two arrays have the same ids, in any order. neither may have one twice
+gboolean waytator_video_id_arrays_equal(const GArray *first,
+                                        const GArray *second);
+
 //a list of WaytatorVideoPlacedObject, bottom first, holding a reference to each object. every list of them here is one
 //of these: freed with g_array_unref, and an entry taken out of it lets its object go
 GArray *waytator_video_objects_new(void);
@@ -56,9 +66,16 @@ void waytator_video_objects_add_placed(GArray                          *objects,
 GArray *waytator_video_objects_copy(const GArray *objects);
 const WaytatorVideoPlacedObject *waytator_video_objects_get(const GArray *objects,
                                                             guint         index);
+//the same to write to
+WaytatorVideoPlacedObject *waytator_video_objects_entry(GArray *objects,
+                                                        guint   index);
 //NULL when no object has that id
 const WaytatorVideoPlacedObject *waytator_video_objects_find(const GArray *objects,
                                                              guint         id);
+//those of the ids that are in the list, each once, as an array of guint. NULL is a list with nothing in it
+GArray *waytator_video_objects_keep_ids(const GArray *objects,
+                                        const guint  *ids,
+                                        guint         n_ids);
 //whether two lists hold the very same objects in the same order, whatever their times, so a picture drawn from one
 //shows the other. NULL is a list with nothing in it
 gboolean waytator_video_objects_same(const GArray *first,
@@ -72,6 +89,10 @@ gboolean waytator_video_objects_same(const GArray *first,
 //hand is the one thing that comes in many pieces. they share a chip, and are moved and deleted as one
 gboolean waytator_video_objects_share_chip(const WaytatorVideoPlacedObject *first,
                                            const WaytatorVideoPlacedObject *second);
+//adds the ids of all that shares a chip with an object, itself included. nothing for an id that isn't there
+void waytator_video_objects_append_chip(const GArray *objects,
+                                        guint         id,
+                                        GArray       *ids);
 guint waytator_video_objects_get_n_rows(const GArray *objects);
 //puts a list that was changed in order: of two that are on a row at the same time the later one goes to the nearest row
 //beneath that is free for it, or a new one there, and rows with nothing on them close up. overlapping by no more than what

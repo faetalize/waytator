@@ -306,7 +306,7 @@ test_video_new(void)
   g_signal_connect(test->annotate, "notify::busy", G_CALLBACK(test_busy_changed), test);
   waytator_video_annotate_set_edit(test->annotate, test->edit);
   waytator_video_annotate_set_active(test->annotate, TRUE);
-  waytator_video_annotate_set_input(test->annotate, GDK_SHIFT_MASK, TRUE);
+  waytator_video_annotate_set_snap_modifiers(test->annotate, GDK_SHIFT_MASK);
   test_seek(test, 2 * TEST_SECOND, FALSE);
 
   while (test_surface == last_surface || g_main_context_iteration(NULL, FALSE))
@@ -738,20 +738,17 @@ test_pen_pressure(void)
   g_assert_cmpfloat(g_array_index(stroke->points, WaytatorPoint, 0).pressure, ==, 0.25);
   g_assert_cmpfloat(g_array_index(stroke->points, WaytatorPoint, 1).pressure, ==, 0.75);
 
-  //a highlighter is as wide as it was set to, and so is a pen when pressure is turned off
+  //a highlighter is as wide as it was set to
   test_pen = 0.25;
   test_set_tool(test, WAYTATOR_TOOL_MARKER);
   test_drag(test, 200, 250, 300, 250);
   g_assert_false(test_stroke(test, 1)->pressure);
-  waytator_video_annotate_set_input(test->annotate, GDK_SHIFT_MASK, FALSE);
-  test_set_tool(test, WAYTATOR_TOOL_BRUSH);
-  test_drag(test, 200, 270, 300, 270);
-  g_assert_false(test_stroke(test, 2)->pressure);
 
   //turned round it is an eraser, which nobody means to draw with
   test_pen_end = GDK_DEVICE_TOOL_TYPE_ERASER;
+  test_set_tool(test, WAYTATOR_TOOL_BRUSH);
   test_drag(test, 200, 290, 300, 290);
-  g_assert_cmpuint(test_n_objects(test), ==, 3);
+  g_assert_cmpuint(test_n_objects(test), ==, 2);
   test_pen_end = GDK_DEVICE_TOOL_TYPE_PEN;
 }
 

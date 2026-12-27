@@ -425,19 +425,6 @@ waytator_window_palm_rejection_touch(GtkEventControllerLegacy *controller,
   return ignored;
 }
 
-static WaytatorPenInput
-waytator_window_classify_pen_input(GdkEvent *event)
-{
-  GdkDeviceTool *tool = gdk_event_get_device_tool(event);
-  GdkDevice *device = gdk_event_get_device(event);
-
-  return waytator_pen_input_classify(tool != NULL,
-                                     tool != NULL ? gdk_device_tool_get_tool_type(tool) : GDK_DEVICE_TOOL_TYPE_UNKNOWN,
-                                     device != NULL ? gdk_device_get_source(device) : GDK_SOURCE_KEYBOARD,
-                                     gdk_event_get_pointer_emulated(event),
-                                     gdk_event_get_time(event));
-}
-
 gboolean
 waytator_window_pointer_is_pen(WaytatorWindow *self)
 {
@@ -504,7 +491,7 @@ waytator_window_pen_eraser_event(GtkEventControllerLegacy *controller,
   if (type != GDK_MOTION_NOTIFY && type != GDK_PROXIMITY_IN && type != GDK_BUTTON_PRESS)
     return FALSE;
 
-  input = waytator_window_classify_pen_input(event);
+  input = waytator_pen_input_classify_event(event);
 
   //any event of the nib or the eraser end says the pen is near, should its coming into range have gone unseen
   if ((input == WAYTATOR_PEN_INPUT_NIB || input == WAYTATOR_PEN_INPUT_ERASER)
@@ -552,27 +539,6 @@ waytator_window_record_interaction_undo_step(WaytatorWindow *self)
 
   waytator_window_record_undo_step(self);
   self->interaction_has_undo_step = TRUE;
-}
-
-//only for a tool whose width follows the pen's pressure, see waytator-tool-behaviour.c
-static double
-waytator_window_event_pressure(WaytatorWindow     *self,
-                               GtkEventController *controller)
-{
-  GdkEvent *event = gtk_event_controller_get_current_event(controller);
-  GdkDeviceTool *tool;
-  double pressure = 0.0;
-  gboolean has_axis;
-
-  if (event == NULL)
-    return -1.0;
-
-  has_axis = gdk_event_get_axis(event, GDK_AXIS_PRESSURE, &pressure);
-  tool = gdk_event_get_device_tool(event);
-  return waytator_tool_event_pressure(self->active_tool,
-                                      has_axis,
-                                      pressure,
-                                      tool != NULL ? gdk_device_tool_get_axes(tool) : GDK_AXIS_FLAG_PRESSURE);
 }
 
 static void
@@ -1391,7 +1357,7 @@ waytator_window_draw_begin(GtkGestureDrag *gesture,
   self->drawing = TRUE;
   self->interaction_has_undo_step = FALSE;
   //a stroke follows pressure only if it starts with it, so it never jumps from full width to the pen's
-  self->draw_pressure = waytator_window_event_pressure(self, GTK_EVENT_CONTROLLER(gesture));
+  self->draw_pressure = waytator_tool_get_pressure(self->active_tool, GTK_EVENT_CONTROLLER(gesture));
   if (is_touch) {
     self->active_touch_draw_sequence = gtk_gesture_single_get_current_sequence(GTK_GESTURE_SINGLE(gesture));
     self->cancelled_touch_draw_sequence = NULL;
@@ -1452,7 +1418,7 @@ waytator_window_draw_update(GtkGestureDrag *gesture,
 
   if (self->active_tool == WAYTATOR_TOOL_ERASER) {
     if (self->draw_pressure >= 0.0) {
-      const double pressure = waytator_window_event_pressure(self, GTK_EVENT_CONTROLLER(gesture));
+      const double pressure = waytator_tool_get_pressure(self->active_tool, GTK_EVENT_CONTROLLER(gesture));
 
       if (pressure >= 0.0)
         self->draw_pressure = pressure;
@@ -1473,7 +1439,7 @@ waytator_window_draw_update(GtkGestureDrag *gesture,
     waytator_window_maybe_snap_shape_endpoint(gesture, self, &image_x, &image_y);
 
     if (self->draw_pressure >= 0.0) {
-      const double pressure = waytator_window_event_pressure(self, GTK_EVENT_CONTROLLER(gesture));
+      const double pressure = waytator_tool_get_pressure(self->active_tool, GTK_EVENT_CONTROLLER(gesture));
 
       if (pressure >= 0.0)
         self->draw_pressure = pressure;

@@ -1785,7 +1785,7 @@ waytator_video_editor_set_input(WaytatorVideoEditor   *self,
 
   if (self->annotate == NULL)
     return;
-  waytator_video_annotate_set_input(self->annotate, snap_modifiers, TRUE);
+  waytator_video_annotate_set_snap_modifiers(self->annotate, snap_modifiers);
   waytator_video_annotate_set_palm_rejection(self->annotate, palm);
 }
 

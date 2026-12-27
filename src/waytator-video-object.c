@@ -154,14 +154,14 @@ waytator_video_objects_same(const GArray *first,
   return TRUE;
 }
 
-static WaytatorVideoPlacedObject *
+WaytatorVideoPlacedObject *
 waytator_video_objects_entry(GArray *objects,
                              guint   index)
 {
   return &g_array_index(objects, WaytatorVideoPlacedObject, index);
 }
 
-static gboolean
+gboolean
 waytator_video_ids_have(const guint *ids,
                         guint        n_ids,
                         guint        id)
@@ -172,6 +172,44 @@ waytator_video_ids_have(const guint *ids,
   }
 
   return FALSE;
+}
+
+gboolean
+waytator_video_id_array_has(const GArray *ids,
+                            guint         id)
+{
+  return waytator_video_ids_have((const guint *) ids->data, ids->len, id);
+}
+
+gboolean
+waytator_video_id_arrays_equal(const GArray *first,
+                               const GArray *second)
+{
+  if (first->len != second->len)
+    return FALSE;
+
+  //as many of them all found in the other are the same
+  for (guint i = 0; i < first->len; i++) {
+    if (!waytator_video_id_array_has(second, g_array_index(first, guint, i)))
+      return FALSE;
+  }
+
+  return TRUE;
+}
+
+GArray *
+waytator_video_objects_keep_ids(const GArray *objects,
+                                const guint  *ids,
+                                guint         n_ids)
+{
+  GArray *kept = g_array_new(FALSE, FALSE, sizeof(guint));
+
+  for (guint i = 0; objects != NULL && i < n_ids; i++) {
+    if (waytator_video_objects_find(objects, ids[i]) != NULL && !waytator_video_id_array_has(kept, ids[i]))
+      g_array_append_val(kept, ids[i]);
+  }
+
+  return kept;
 }
 
 //whether two stretches of time overlap by more than rounding leaves between two that are meant to touch. most of one of
@@ -192,11 +230,33 @@ waytator_video_objects_share_chip(const WaytatorVideoPlacedObject *first,
 {
   const WaytatorTool tool = first->object->stroke->tool;
 
-  return (tool == WAYTATOR_TOOL_BRUSH || tool == WAYTATOR_TOOL_MARKER)
+  return waytator_tool_is_freehand(tool)
       && second->object->stroke->tool == tool
       && first->row == second->row
       && first->start == second->start
       && first->end == second->end;
+}
+
+void
+waytator_video_objects_append_chip(const GArray *objects,
+                                   guint         id,
+                                   GArray       *ids)
+{
+  const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(objects, id);
+  guint index;
+
+  if (placed == NULL)
+    return;
+
+  //they lie next to each other in the list
+  index = (guint) (placed - waytator_video_objects_get(objects, 0));
+  while (index > 0 && waytator_video_objects_share_chip(waytator_video_objects_get(objects, index - 1), placed))
+    index--;
+  do {
+    placed = waytator_video_objects_get(objects, index);
+    g_array_append_val(ids, placed->id);
+    index++;
+  } while (index < objects->len && waytator_video_objects_share_chip(placed, waytator_video_objects_get(objects, index)));
 }
 
 guint
@@ -512,7 +572,7 @@ waytator_video_objects_drop(GArray                    *objects,
                             int                       *landings)
 {
   const guint n_rows = waytator_video_objects_get_n_rows(objects);
-  g_autoptr(GArray) before = waytator_video_objects_copy(objects);
+  g_autoptr(GHashTable) rows = landings != NULL ? g_hash_table_new(NULL, NULL) : NULL;
   g_autofree int *places = g_new(int, objects->len);
   g_autofree int *found = g_new(int, objects->len);
   gboolean stays = TRUE;
@@ -525,6 +585,8 @@ waytator_video_objects_drop(GArray                    *objects,
     const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(objects, i);
 
     places[i] = waytator_video_ids_have(ids, n_ids, placed->id) ? G_MAXINT : 2 * (int) placed->row;
+    if (rows != NULL)
+      g_hash_table_insert(rows, GUINT_TO_POINTER(placed->id), GUINT_TO_POINTER(placed->row));
   }
 
   for (guint i = 0; i < objects->len; i++) {
@@ -560,11 +622,16 @@ waytator_video_objects_drop(GArray                    *objects,
     waytator_video_objects_entry(objects, i)->row = (guint) (places[i] - lowest);
   waytator_video_objects_arrange(objects);
 
+  if (landings == NULL)
+    return;
+
   //a new row right beside one that is left empty for it is that row
-  for (guint i = 0; i < before->len && stays; i++)
-    stays = waytator_video_objects_find(objects, waytator_video_objects_get(before, i)->id)->row
-         == waytator_video_objects_get(before, i)->row;
-  for (guint i = 0; i < n_ids && landings != NULL && stays; i++) {
+  for (guint i = 0; i < objects->len && stays; i++) {
+    const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(objects, i);
+
+    stays = GPOINTER_TO_UINT(g_hash_table_lookup(rows, GUINT_TO_POINTER(placed->id))) == placed->row;
+  }
+  for (guint i = 0; i < n_ids && stays; i++) {
     const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(objects, ids[i]);
 
     landings[i] = placed != NULL ? 2 * (int) placed->row : 0;

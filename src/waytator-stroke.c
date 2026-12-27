@@ -373,7 +373,7 @@ waytator_stroke_get_pivot(const WaytatorStroke *stroke,
   if (stroke->points->len == 0)
     return;
 
-  if (stroke->tool == WAYTATOR_TOOL_TEXT || stroke->tool == WAYTATOR_TOOL_KEYS) {
+  if (waytator_tool_has_words(stroke->tool)) {
     *x = g_array_index(stroke->points, WaytatorPoint, 0).x;
     *y = g_array_index(stroke->points, WaytatorPoint, 0).y;
     return;
@@ -1125,7 +1125,7 @@ waytator_stroke_intersects_segment(const WaytatorStroke *stroke,
   waytator_stroke_from_image(stroke, &x0, &y0);
   waytator_stroke_from_image(stroke, &x1, &y1);
 
-  if (stroke->tool == WAYTATOR_TOOL_TEXT || stroke->tool == WAYTATOR_TOOL_KEYS || stroke->tool == WAYTATOR_TOOL_BLUR)
+  if (waytator_tool_has_words(stroke->tool) || stroke->tool == WAYTATOR_TOOL_BLUR)
     return waytator_box_intersects_segment(stroke, x0, y0, x1, y1, radius);
 
   if (waytator_tool_is_shape(stroke->tool) && stroke->points->len >= 2) {

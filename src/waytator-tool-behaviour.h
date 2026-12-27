@@ -64,5 +64,8 @@ double waytator_tool_event_pressure(WaytatorTool tool,
                                     gboolean     has_axis,
                                     double       value,
                                     GdkAxisFlags tool_axes);
+//the same for the event a gesture is at, -1 too when there is none
+double waytator_tool_get_pressure(WaytatorTool        tool,
+                                  GtkEventController *controller);
 
 G_END_DECLS

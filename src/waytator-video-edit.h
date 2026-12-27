@@ -158,6 +158,10 @@ const GArray *waytator_video_state_get_objects(const WaytatorVideoState *state);
 //be a frame apart at the ends of an object. a list of the caller's own, empty when nothing shows
 GArray *waytator_video_state_objects_at(const WaytatorVideoState *state,
                                         gint64                    time);
+//whether an object of the state is one of those
+gboolean waytator_video_state_object_shows(const WaytatorVideoState        *state,
+                                           const WaytatorVideoPlacedObject *placed,
+                                           gint64                           time);
 //the objects showing at any time from start up to end, in the same order, to have them drawn before they are due. the
 //segments in between can be flipped differently: ask for each one's stretch by itself and draw it for that one's place
 GArray *waytator_video_state_objects_between(const WaytatorVideoState *state,

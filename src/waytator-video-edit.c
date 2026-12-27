@@ -329,6 +329,16 @@ waytator_video_state_objects_at(const WaytatorVideoState *state,
   return waytator_video_state_objects_shown(state, shown, shown);
 }
 
+gboolean
+waytator_video_state_object_shows(const WaytatorVideoState        *state,
+                                  const WaytatorVideoPlacedObject *placed,
+                                  gint64                           time)
+{
+  const gint64 shown = waytator_video_state_shown_time(state, time);
+
+  return placed->start <= shown && shown < placed->end;
+}
+
 GArray *
 waytator_video_state_objects_between(const WaytatorVideoState *state,
                                      gint64                    start,
@@ -1584,13 +1594,6 @@ waytator_video_edit_set_rotation(WaytatorVideoEdit *self,
   return waytator_video_edit_commit(self, state);
 }
 
-static WaytatorVideoPlacedObject *
-waytator_video_objects_entry(GArray *objects,
-                             guint   index)
-{
-  return &g_array_index(objects, WaytatorVideoPlacedObject, index);
-}
-
 //-1 when no object has that id
 static int
 waytator_video_objects_index(const GArray *objects,
@@ -1599,19 +1602,6 @@ waytator_video_objects_index(const GArray *objects,
   const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(objects, id);
 
   return placed != NULL ? (int) (placed - waytator_video_objects_get(objects, 0)) : -1;
-}
-
-static gboolean
-waytator_video_ids_have(const guint *ids,
-                        guint        n_ids,
-                        guint        id)
-{
-  for (guint i = 0; i < n_ids; i++) {
-    if (ids[i] == id)
-      return TRUE;
-  }
-
-  return FALSE;
 }
 
 //takes the list over
