@@ -1,6 +1,7 @@
 //drawing on a video and changing what was drawn, with a view in a window on a Broadway display of the test's own. the
 //pointer and the fingers are real events, see window-input.h. there is no pen on Broadway, so for one the pointer's
 //events are passed off as a pen's, see test_pen
+#include "video-edit-test.h"
 #include "window-input.h"
 #include "window-test.h"
 
@@ -268,20 +269,12 @@ test_set_tool(TestVideo   *test,
 static TestVideo *
 test_video_new(void)
 {
-  g_autoptr(WaytatorVideoFrames) frames = waytator_video_frames_new(100);
+  g_autoptr(WaytatorVideoFrames) frames = test_video_frames_new(100);
   TestVideo *test = g_new0(TestVideo, 1);
   gint32 last_surface;
 
   test_wire_open();
   last_surface = test_surface;
-
-  for (guint i = 0; i < 100; i++) {
-    frames->pts[i] = i * TEST_SECOND / 10;
-    frames->keyframe[i] = TRUE;
-  }
-  frames->duration = 10 * TEST_SECOND;
-  frames->rate_num = 10;
-  frames->rate_den = 1;
 
   test->pause_at = -1;
   test->sought = -1;

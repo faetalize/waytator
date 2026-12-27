@@ -3,6 +3,7 @@
 #include <glib.h>
 #include <math.h>
 
+#include "video-edit-test.h"
 #include "waytator-stroke.h"
 #include "waytator-video-place.h"
 
@@ -12,34 +13,6 @@
 #define SOURCE_WIDTH 14
 #define SOURCE_HEIGHT 10
 static const WaytatorVideoCrop test_crop = { 2, 4, 8, 4 };
-
-static WaytatorVideoState *
-make_state(int                      width,
-           int                      height,
-           const WaytatorVideoCrop *crop,
-           int                      rotation,
-           gboolean                 flip_horizontal,
-           gboolean                 flip_vertical)
-{
-  g_autoptr(WaytatorVideoFrames) frames = waytator_video_frames_new(2);
-  g_autoptr(WaytatorVideoEdit) edit = NULL;
-  WaytatorVideoSegment values = { 0 };
-
-  frames->pts[1] = 100000;
-  frames->keyframe[0] = TRUE;
-  frames->duration = 200000;
-  frames->rate_num = 10;
-  frames->rate_den = 1;
-  edit = waytator_video_edit_new(frames, width, height, FALSE);
-  if (crop != NULL)
-    waytator_video_edit_set_crop(edit, crop);
-  waytator_video_edit_set_rotation(edit, rotation);
-  values.flip_horizontal = flip_horizontal;
-  values.flip_vertical = flip_vertical;
-  waytator_video_edit_set(edit, 0, frames->duration, &values,
-                          WAYTATOR_VIDEO_FIELD_FLIP_HORIZONTAL | WAYTATOR_VIDEO_FIELD_FLIP_VERTICAL);
-  return waytator_video_edit_get_state(edit);
-}
 
 static WaytatorVideoPlace
 make_place(int                      width,
@@ -51,7 +24,7 @@ make_place(int                      width,
            double                   target_width,
            double                   target_height)
 {
-  g_autoptr(WaytatorVideoState) state = make_state(width, height, crop, turn & 3, (turn & 4) != 0, (turn & 8) != 0);
+  g_autoptr(WaytatorVideoState) state = test_video_state_new(width, height, crop, turn);
 
   return waytator_video_place_new_output(state, waytator_video_state_get_segment(state, 0),
                                          x, y, target_width, target_height);
@@ -166,7 +139,7 @@ test_cropping_shows_all_unflipped(void)
   const WaytatorVideoCrop whole = { 0, 0, SOURCE_WIDTH, SOURCE_HEIGHT };
 
   for (int rotation = 0; rotation < 4; rotation++) {
-    g_autoptr(WaytatorVideoState) state = make_state(SOURCE_WIDTH, SOURCE_HEIGHT, &test_crop, rotation, TRUE, FALSE);
+    g_autoptr(WaytatorVideoState) state = test_video_state_new(SOURCE_WIDTH, SOURCE_HEIGHT, &test_crop, rotation | 4);
     const gboolean sideways = rotation % 2 == 1;
     const WaytatorVideoPlace place = waytator_video_place_new_cropping(state, 24.0, 24.0,
                                                                        sideways ? 100.0 : 140.0,
@@ -184,7 +157,7 @@ test_cropping_shows_all_unflipped(void)
 static void
 test_no_segment_is_unflipped(void)
 {
-  g_autoptr(WaytatorVideoState) state = make_state(SOURCE_WIDTH, SOURCE_HEIGHT, &test_crop, 0, TRUE, TRUE);
+  g_autoptr(WaytatorVideoState) state = test_video_state_new(SOURCE_WIDTH, SOURCE_HEIGHT, &test_crop, 4 | 8);
   const WaytatorVideoPlace place = waytator_video_place_new_output(state, NULL, 0.0, 0.0, 80.0, 40.0);
   const Picture picture = crop_picture(test_crop);
 

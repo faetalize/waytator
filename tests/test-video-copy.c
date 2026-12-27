@@ -2,6 +2,7 @@
 #include <glib/gstdio.h>
 #include <unistd.h>
 
+#include "video-edit-test.h"
 #include "waytator-video-copy.h"
 
 #define MS(ms) ((gint64) (ms) * 1000)
@@ -14,19 +15,11 @@ typedef struct {
   WaytatorVideoProfile *profile;
 } Fixture;
 
-//ten frames at ten a second, every one of them a keyframe
 static WaytatorVideoEdit *
 make_edit(void)
 {
-  g_autoptr(WaytatorVideoFrames) frames = waytator_video_frames_new(10);
+  g_autoptr(WaytatorVideoFrames) frames = test_video_frames_new(10);
 
-  for (guint i = 0; i < 10; i++) {
-    frames->pts[i] = MS(100 * i);
-    frames->keyframe[i] = TRUE;
-  }
-  frames->duration = MS(1000);
-  frames->rate_num = 10;
-  frames->rate_den = 1;
   return waytator_video_edit_new(frames, 1920, 1080, TRUE);
 }
 

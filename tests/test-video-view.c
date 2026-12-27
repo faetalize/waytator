@@ -1,9 +1,8 @@
 //the picture of a video as the view puts it on screen, from an edit made here and a frame that is red on its left half
 //and blue on its right, drawn on a Broadway display of the test's own
+#include "video-edit-test.h"
+#include "video-file-test.h"
 #include "window-test.h"
-
-#include <libavcodec/avcodec.h>
-#include <libavformat/avformat.h>
 
 #include "waytator-annotate.h"
 #include "waytator-stroke.h"
@@ -37,27 +36,11 @@ typedef struct {
   GdkTexture *frame;
 } TestView;
 
-//ten seconds at 10 frames a second
-static WaytatorVideoFrames *
-test_frames_new(void)
-{
-  WaytatorVideoFrames *frames = waytator_video_frames_new(100);
-
-  for (guint i = 0; i < 100; i++) {
-    frames->pts[i] = i * WAYTATOR_VIDEO_SECOND / 10;
-    frames->keyframe[i] = TRUE;
-  }
-  frames->duration = 10 * WAYTATOR_VIDEO_SECOND;
-  frames->rate_num = 10;
-  frames->rate_den = 1;
-  return frames;
-}
-
-//such a video, shown in a window
+//ten seconds at 10 frames a second, shown in a window
 static TestView
 test_view_new(void)
 {
-  g_autoptr(WaytatorVideoFrames) frames = test_frames_new();
+  g_autoptr(WaytatorVideoFrames) frames = test_video_frames_new(100);
   g_autoptr(GBytes) pixels = NULL;
   guint32 *data = g_new(guint32, TEST_WIDTH * TEST_HEIGHT);
   TestView test;
@@ -320,7 +303,7 @@ static void
 test_crop_drag_ends_with_the_video(void)
 {
   g_auto(TestView) test = test_view_new();
-  g_autoptr(WaytatorVideoFrames) frames = test_frames_new();
+  g_autoptr(WaytatorVideoFrames) frames = test_video_frames_new(100);
   g_autoptr(WaytatorVideoEdit) next = waytator_video_edit_new(frames, TEST_WIDTH, TEST_HEIGHT, FALSE);
 
   waytator_video_view_set_cropping(test.view, TRUE);
@@ -388,17 +371,6 @@ test_wait_pixel(TestView *test,
       g_assert_cmphex(test_source_pixel(test, x, y), ==, color);
     g_main_context_iteration(NULL, FALSE);
     g_usleep(1000);
-  }
-}
-
-static void
-test_run(guint milliseconds)
-{
-  const gint64 end = g_get_monotonic_time() + milliseconds * 1000;
-
-  while (g_get_monotonic_time() < end) {
-    if (!g_main_context_iteration(NULL, FALSE))
-      g_usleep(1000);
   }
 }
 
@@ -527,7 +499,7 @@ test_draws_only_when_needed(void)
   g_assert_cmpuint(test_paint(&test), ==, 1);
   for (gint64 time = 0; time < 5 * WAYTATOR_VIDEO_SECOND; time += 40000) {
     waytator_video_view_set_position(test.view, time);
-    test_run(1);
+    test_run_for(1);
     g_assert_cmpuint(test_paint(&test), ==, 0);
   }
 
@@ -542,7 +514,7 @@ test_draws_only_when_needed(void)
   g_assert_cmpuint(test_paint(&test), ==, 1);
   end = g_get_monotonic_time() + 20 * G_USEC_PER_SEC;
   while (!painted && g_get_monotonic_time() < end) {
-    test_run(1);
+    test_run_for(1);
     painted = test_paint(&test) > 0;
   }
   g_assert_true(painted);
@@ -555,7 +527,7 @@ static void
 test_another_video_starts_over(void)
 {
   g_auto(TestView) test = test_view_new();
-  g_autoptr(WaytatorVideoFrames) frames = test_frames_new();
+  g_autoptr(WaytatorVideoFrames) frames = test_video_frames_new(100);
   g_autoptr(WaytatorVideoEdit) next = waytator_video_edit_new(frames, TEST_WIDTH, TEST_HEIGHT, FALSE);
 
   waytator_video_view_set_position(test.view, 5 * WAYTATOR_VIDEO_SECOND);
@@ -615,7 +587,7 @@ test_objects_follow_the_picture(void)
                                                 (sideways ? TEST_WIDTH : TEST_HEIGHT) * scale);
       waytator_video_place_point_to_target(&place, &x, &y);
       while (test_view_pixel(&test, x, y) != TEST_GREEN && g_get_monotonic_time() < end)
-        test_run(5);
+        test_run_for(5);
       g_assert_cmphex(test_view_pixel(&test, x, y), ==, TEST_GREEN);
     }
   }
@@ -671,7 +643,7 @@ test_dragged_objects_move_at_once(void)
   waytator_video_view_set_dragged(test.view, NULL, FALSE);
   g_assert_cmphex(test_source_pixel(&test, 49, 29), ==, TEST_GREEN);
   g_assert_cmphex(test_source_pixel(&test, 9, 9), ==, TEST_RED);
-  test_run(100);
+  test_run_for(100);
   g_assert_cmphex(test_source_pixel(&test, 49, 29), ==, TEST_GREEN);
 }
 
@@ -805,7 +777,7 @@ test_sharp_at_any_scale(void)
     for (gint64 end = g_get_monotonic_time() + 20 * G_USEC_PER_SEC; g_get_monotonic_time() < end;) {
       graphene_point_t origin;
 
-      test_run(5);
+      test_run_for(5);
       origin = test_origin(&test);
       g_assert_true(waytator_video_view_get_place(test.view, &place));
       place = waytator_video_place_to_pixels(&place, origin.x, origin.y, test_scale);
@@ -854,7 +826,7 @@ test_an_object_from_outside_is_drawn(void)
   waytator_video_view_set_texture(test.view, test.frame, test_segment(&test, 0));
   //once the one that shows is drawn, the other one was looked at too
   test_wait_pixel(&test, 35, 9, TEST_GREEN);
-  test_run(100);
+  test_run_for(100);
   test_view_pixel(&test, 0, 0);
   waytator_video_view_set_dragged(test.view, dragged, TRUE);
   test_wait_pixel(&test, 14, 9, TEST_GREEN);
@@ -877,7 +849,7 @@ test_draft_of_a_shape(void)
   id = waytator_video_edit_add_object(test.edit, kept, 0, WAYTATOR_VIDEO_SECOND);
   waytator_video_view_finish_draft(test.view, id);
   g_assert_cmphex(test_source_pixel(&test, 10, 10), ==, TEST_GREEN);
-  test_run(100);
+  test_run_for(100);
   g_assert_cmphex(test_source_pixel(&test, 10, 10), ==, TEST_GREEN);
   g_assert_true(waytator_video_edit_undo(test.edit));
   g_assert_cmphex(test_source_pixel(&test, 10, 10), ==, TEST_RED);
@@ -938,7 +910,7 @@ test_draft_of_a_line(void)
       g_assert_cmphex(test_source_pixel(&test, 5 + n * 2, 40), ==, drawn[n]);
     }
     waytator_video_view_set_draft(test.view, NULL);
-    test_run(200);
+    test_run_for(200);
     for (guint n = 0; n < G_N_ELEMENTS(drawn); n++)
       g_assert_cmpint(test_difference(test_source_pixel(&test, 5 + n * 2, 24), drawn[n]), <=, 2);
 
@@ -1049,7 +1021,7 @@ test_drawn_ahead(void)
                    4, 4, 20, 20);
     waytator_video_view_set_texture(test.view, test.frame, test_segment(&test, 0));
     waytator_video_view_set_position(test.view, WAYTATOR_VIDEO_SECOND / 2);
-    test_run(wait);
+    test_run_for(wait);
 
     waytator_video_view_set_position(test.view, 3 * WAYTATOR_VIDEO_SECOND / 2);
     in_time = test_source_pixel(&test, 6, 12) == TEST_GREEN && test_source_pixel(&test, 24, 12) == TEST_RED;
@@ -1077,7 +1049,7 @@ test_closes_while_drawing(void)
 {
   for (guint i = 0; i < 6; i++) {
     g_auto(TestView) test = test_view_new();
-    g_autoptr(WaytatorVideoFrames) frames = test_frames_new();
+    g_autoptr(WaytatorVideoFrames) frames = test_video_frames_new(100);
     g_autoptr(WaytatorVideoEdit) next = waytator_video_edit_new(frames, TEST_WIDTH, TEST_HEIGHT, FALSE);
 
     waytator_video_view_set_texture(test.view, test.frame, test_segment(&test, 0));
@@ -1086,10 +1058,10 @@ test_closes_while_drawing(void)
 
       waytator_video_edit_add_object(test.edit, object, 0, WAYTATOR_VIDEO_SECOND);
     }
-    test_run(i * 4);
+    test_run_for(i * 4);
     if (i % 2 == 0) {
       waytator_video_view_set_edit(test.view, i % 4 == 0 ? next : NULL);
-      test_run(20);
+      test_run_for(20);
     }
     if (i % 4 == 0) {
       g_clear_object(&test.edit);
@@ -1118,11 +1090,11 @@ test_latest_step_wins(void)
     g_autoptr(GArray) steps = test_dragged(id, step);
 
     waytator_video_view_set_dragged(test.view, steps, FALSE);
-    test_run(1);
+    test_run_for(1);
   }
   waytator_video_view_set_dragged(test.view, dragged, FALSE);
   test_wait_pixel(&test, 58, 38, TEST_WHITE);
-  test_run(200);
+  test_run_for(200);
   g_assert_cmphex(test_source_pixel(&test, 58, 38), ==, TEST_WHITE);
   g_assert_cmphex(test_source_pixel(&test, 62, 24), ==, TEST_BLUE);
 }
@@ -1276,7 +1248,7 @@ test_place_is_told(void)
   gint64 end;
 
   waytator_video_view_set_texture(test.view, test.frame, test_segment(&test, 0));
-  test_run(50);
+  test_run_for(50);
   g_signal_connect(test.view, "place-changed", G_CALLBACK(test_place_changed), &told);
   waytator_video_view_set_texture(test.view, test.frame, test_segment(&test, 0));
   waytator_video_view_set_position(test.view, WAYTATOR_VIDEO_SECOND);
@@ -1310,7 +1282,7 @@ test_place_is_told(void)
     //Broadway doesn't lay out a window by itself with no browser to show it
     gtk_widget_allocate(GTK_WIDGET(test.view), 500, 420, -1, NULL);
     g_assert_cmpuint(told.count, ==, 5);
-    test_run(5);
+    test_run_for(5);
   }
   g_assert_cmpuint(told.count, ==, 6);
   g_assert_cmpfloat_with_epsilon(told.place.x + told.place.width / 2.0, 250, 0.001);
@@ -1352,70 +1324,14 @@ test_count(gpointer data)
   (*count)++;
 }
 
-static void
-test_encode(AVFormatContext *format,
-            AVCodecContext  *codec,
-            AVFrame         *frame)
-{
-  AVPacket *packet = av_packet_alloc();
-
-  g_assert_cmpint(avcodec_send_frame(codec, frame), ==, 0);
-  while (avcodec_receive_packet(codec, packet) == 0) {
-    av_packet_rescale_ts(packet, codec->time_base, format->streams[0]->time_base);
-    g_assert_cmpint(av_interleaved_write_frame(format, packet), ==, 0);
-  }
-  av_packet_free(&packet);
-}
-
-//ten seconds at 10 frames a second without sound
 static WaytatorVideoSource *
 test_source_new(void)
 {
   g_autofree char *path = g_build_filename(g_get_user_data_dir(), "view.mkv", NULL);
   g_autoptr(GError) error = NULL;
-  const AVCodec *encoder = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
-  AVFormatContext *format = NULL;
-  AVCodecContext *codec = avcodec_alloc_context3(encoder);
-  AVFrame *frame = av_frame_alloc();
-  AVStream *stream;
   WaytatorVideoSource *source;
 
-  codec->width = frame->width = 64;
-  codec->height = frame->height = 48;
-  codec->pix_fmt = AV_PIX_FMT_YUV420P;
-  codec->time_base = (AVRational) { 1, 10 };
-  codec->framerate = (AVRational) { 10, 1 };
-  codec->gop_size = 10;
-  g_assert_cmpint(avformat_alloc_output_context2(&format, NULL, NULL, path), >=, 0);
-  if ((format->oformat->flags & AVFMT_GLOBALHEADER) != 0)
-    codec->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-  g_assert_cmpint(avcodec_open2(codec, encoder, NULL), ==, 0);
-  stream = avformat_new_stream(format, NULL);
-  stream->time_base = codec->time_base;
-  stream->avg_frame_rate = codec->framerate;
-  g_assert_cmpint(avcodec_parameters_from_context(stream->codecpar, codec), >=, 0);
-  g_assert_cmpint(avio_open(&format->pb, path, AVIO_FLAG_WRITE), >=, 0);
-  g_assert_cmpint(avformat_write_header(format, NULL), >=, 0);
-
-  frame->format = codec->pix_fmt;
-  g_assert_cmpint(av_frame_get_buffer(frame, 0), ==, 0);
-  for (int i = 0; i < 100; i++) {
-    g_assert_cmpint(av_frame_make_writable(frame), ==, 0);
-    for (int y = 0; y < 48; y++) {
-      memset(frame->data[0] + y * frame->linesize[0], 16 + i * 2, 64);
-      memset(frame->data[1] + y / 2 * frame->linesize[1], 128, 32);
-      memset(frame->data[2] + y / 2 * frame->linesize[2], 128, 32);
-    }
-    frame->pts = i;
-    test_encode(format, codec, frame);
-  }
-  test_encode(format, codec, NULL);
-  av_write_trailer(format);
-  avio_closep(&format->pb);
-  avformat_free_context(format);
-  avcodec_free_context(&codec);
-  av_frame_free(&frame);
-
+  test_write_gray_video(path, 64, 48, NULL);
   source = waytator_video_source_open(path, NULL, &error);
   g_assert_no_error(error);
   return source;
@@ -1455,7 +1371,7 @@ test_objects_leave_playback_alone(void)
                                      NULL);
     next = waytator_video_edit_get_state(edit);
     waytator_video_player_set_state(player, next);
-    test_run(1);
+    test_run_for(1);
     //the screen's beat, which Broadway leaves out for seconds with no browser to show the window. every tenth change
     if (i % 10 == 0)
       g_signal_emit_by_name(gtk_widget_get_frame_clock(GTK_WIDGET(test.view)), "update");
@@ -1494,7 +1410,7 @@ test_a_frame_shown_lets_go_of_its_texture(void)
   g_signal_connect_swapped(player, "frame", G_CALLBACK(test_count), &n_frames);
   waytator_video_player_seek(player, 0, FALSE);
   for (guint i = 0; i < 1000 && n_frames == 0; i++)
-    test_run(5);
+    test_run_for(5);
   g_assert_cmpuint(n_frames, >, 0);
   g_set_weak_pointer(&first, waytator_video_player_get_texture(player, NULL));
   g_assert_nonnull(first);
@@ -1502,14 +1418,14 @@ test_a_frame_shown_lets_go_of_its_texture(void)
   n_frames = 0;
   waytator_video_player_step(player, 1);
   for (guint i = 0; i < 1000 && n_frames == 0; i++)
-    test_run(5);
+    test_run_for(5);
   g_assert_null(first);
 
   //and going back to it shows it as before
   n_frames = 0;
   waytator_video_player_step(player, -1);
   for (guint i = 0; i < 1000 && n_frames == 0; i++)
-    test_run(5);
+    test_run_for(5);
   g_set_object(&again, waytator_video_player_get_texture(player, NULL));
   g_assert_cmpint(gdk_texture_get_width(again), ==, 64);
 

@@ -3,6 +3,7 @@
 //that goes away again
 #pragma once
 
+#include "broadway-test.h"
 #include "waytator-window-private.h"
 
 extern AdwApplication *test_app;
@@ -22,4 +23,5 @@ void test_turn_dial(WaytatorWindow *window,
                     int             steps);
 //the window of its own that GTK shows an alert in, NULL without one
 GtkWindow *test_find_alert(WaytatorWindow *window);
-void test_remove_tree(const char *path);
+//goes round the main loop for as long
+void test_run_for(guint milliseconds);

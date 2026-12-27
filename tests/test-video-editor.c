@@ -1,16 +1,15 @@
 //a video open in a window on a Broadway display of the test's own, annotated the way someone would: with the tools the
 //image editor lends it, the pointer and the keyboard. both send real events, see window-input.h
 #include "key-catcher-test.h"
+#include "video-file-test.h"
 #include "window-input.h"
 #include "window-test.h"
 
 #include <glib/gstdio.h>
 #include <libavcodec/avcodec.h>
-#include <libavformat/avformat.h>
 #include <math.h>
 
 #include "waytator-last-tool.h"
-#include "waytator-recorded-keys.h"
 #include "waytator-stroke.h"
 #include "waytator-video-editor.h"
 #include "waytator-video-export.h"
@@ -19,8 +18,6 @@
 
 #define TEST_WIDTH 320
 #define TEST_HEIGHT 180
-#define TEST_RATE 10
-#define TEST_FRAMES 100
 
 typedef struct {
   WaytatorWindow *window;
@@ -36,61 +33,12 @@ typedef struct {
 //what the video says was pressed while it was recorded, NULL for one that wasn't
 static const char *test_recorded;
 
-//ten seconds of gray, a little lighter in every frame
 static char *
 test_write_video(void)
 {
   g_autofree char *path = g_build_filename(g_getenv("XDG_RUNTIME_DIR"), "test.mkv", NULL);
-  const AVCodec *codec = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
-  AVCodecContext *encoder = avcodec_alloc_context3(codec);
-  AVFormatContext *output = NULL;
-  AVPacket *packet = av_packet_alloc();
-  AVFrame *frame = av_frame_alloc();
-  AVStream *stream;
 
-  if (g_file_test(path, G_FILE_TEST_EXISTS))
-    g_unlink(path);
-  g_assert_nonnull(codec);
-  encoder->width = frame->width = TEST_WIDTH;
-  encoder->height = frame->height = TEST_HEIGHT;
-  encoder->pix_fmt = AV_PIX_FMT_YUV420P;
-  frame->format = AV_PIX_FMT_YUV420P;
-  encoder->time_base = (AVRational) { 1, TEST_RATE };
-  encoder->framerate = (AVRational) { TEST_RATE, 1 };
-  encoder->gop_size = 10;
-  g_assert_cmpint(avformat_alloc_output_context2(&output, NULL, "matroska", path), >=, 0);
-  encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-  g_assert_cmpint(avcodec_open2(encoder, codec, NULL), >=, 0);
-  stream = avformat_new_stream(output, NULL);
-  stream->time_base = encoder->time_base;
-  g_assert_cmpint(avcodec_parameters_from_context(stream->codecpar, encoder), >=, 0);
-  if (test_recorded != NULL)
-    av_dict_set(&output->metadata, WAYTATOR_RECORDED_KEYS_TAG, test_recorded, 0);
-  g_assert_cmpint(avio_open(&output->pb, path, AVIO_FLAG_WRITE), >=, 0);
-  g_assert_cmpint(avformat_write_header(output, NULL), >=, 0);
-  g_assert_cmpint(av_frame_get_buffer(frame, 0), >=, 0);
-
-  for (int i = 0; i <= TEST_FRAMES; i++) {
-    if (i < TEST_FRAMES) {
-      g_assert_cmpint(av_frame_make_writable(frame), >=, 0);
-      memset(frame->data[0], 60 + i, (gsize) frame->linesize[0] * TEST_HEIGHT);
-      memset(frame->data[1], 128, (gsize) frame->linesize[1] * TEST_HEIGHT / 2);
-      memset(frame->data[2], 128, (gsize) frame->linesize[2] * TEST_HEIGHT / 2);
-      frame->pts = i;
-    }
-    g_assert_cmpint(avcodec_send_frame(encoder, i < TEST_FRAMES ? frame : NULL), >=, 0);
-    while (avcodec_receive_packet(encoder, packet) == 0) {
-      av_packet_rescale_ts(packet, encoder->time_base, stream->time_base);
-      packet->duration = av_rescale_q(1, encoder->time_base, stream->time_base);
-      g_assert_cmpint(av_interleaved_write_frame(output, packet), >=, 0);
-    }
-  }
-  g_assert_cmpint(av_write_trailer(output), >=, 0);
-  avio_closep(&output->pb);
-  avformat_free_context(output);
-  avcodec_free_context(&encoder);
-  av_packet_free(&packet);
-  av_frame_free(&frame);
+  test_write_gray_video(path, TEST_WIDTH, TEST_HEIGHT, test_recorded);
   return g_steal_pointer(&path);
 }
 
@@ -1167,16 +1115,6 @@ test_a_slider_is_one_step(void)
   g_assert_cmpfloat_with_epsilon(test_stroke(test, 0)->width, width, 0.001);
 }
 
-static void
-test_wait_for(guint milliseconds)
-{
-  gboolean done = FALSE;
-
-  g_timeout_add(milliseconds, test_give_up, &done);
-  while (!done)
-    g_main_context_iteration(NULL, TRUE);
-}
-
 //clicks on + and - go through sizes on the way to one as well, by steps that can be seen on a video
 static void
 test_size_clicks_are_one_step(void)
@@ -1200,7 +1138,7 @@ test_size_clicks_are_one_step(void)
   //the keys go to the video meanwhile
   g_assert_true(gtk_root_get_focus(GTK_ROOT(window)) == test_child(test, "view"));
   g_assert_cmpfloat_with_epsilon(test_stroke(test, 0)->width, 60.0 * TEST_HEIGHT / 1080, 0.001);
-  test_wait_for(800);
+  test_run_for(800);
   test_click_on(test, plus);
   test_click_on(test, gtk_widget_get_prev_sibling(plus));
   test_click_on(test, gtk_widget_get_prev_sibling(plus));
@@ -1247,7 +1185,7 @@ test_a_slider_lost_is_let_go(void)
   test_press_key(test, GDK_KEY_bracketright, 0);
   width = test_stroke(test, 0)->width;
   //longer than sizes that follow each other are one change for
-  test_wait_for(700);
+  test_run_for(700);
   test_press_key(test, GDK_KEY_bracketright, 0);
   g_assert_cmpfloat(test_stroke(test, 0)->width, >, width);
   gtk_widget_activate_action(GTK_WIDGET(window), "win.undo", NULL);
@@ -2188,6 +2126,19 @@ test_an_image_is_left_alone(void)
   g_assert_false(waytator_document_can_undo(window->document));
 }
 
+//a letter is a key of the editor small and as a capital, and other letters that look like it aren't
+static void
+test_knows_its_keys(void)
+{
+  g_assert_true(waytator_video_editor_claims_key(GDK_KEY_i, 0));
+  g_assert_true(waytator_video_editor_claims_key(GDK_KEY_I, GDK_SHIFT_MASK));
+  g_assert_true(waytator_video_editor_claims_key(GDK_KEY_A, GDK_CONTROL_MASK));
+  g_assert_false(waytator_video_editor_claims_key(GDK_KEY_a, 0));
+  g_assert_false(waytator_video_editor_claims_key(GDK_KEY_i, GDK_ALT_MASK));
+  //with a dot over it, from layouts that have it as a character
+  g_assert_false(waytator_video_editor_claims_key(0x1000130, GDK_SHIFT_MASK));
+}
+
 //with Remember last tool on, a video's tools are kept apart from an image's
 static void
 test_remembers_the_tools_of_videos(void)
@@ -2412,6 +2363,7 @@ test_add_all(void)
   g_test_add_func("/video-editor/preferences-say-where-keys-work", test_preferences_say_where_keys_work);
   g_test_add_func("/video-editor/an-image-gets-its-tools-back", test_an_image_gets_its_tools_back);
   g_test_add_func("/video-editor/an-image-is-left-alone", test_an_image_is_left_alone);
+  g_test_add_func("/video-editor/knows-its-keys", test_knows_its_keys);
   g_test_add_func("/video-editor/remembers-the-tools-of-videos", test_remembers_the_tools_of_videos);
   g_test_add_func("/video-editor/no-annotating-while-saving", test_no_annotating_while_saving);
 }

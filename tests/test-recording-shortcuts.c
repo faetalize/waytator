@@ -47,17 +47,6 @@ wait_until(Condition done)
   }
 }
 
-static void
-run_for(guint milliseconds)
-{
-  const gint64 end = g_get_monotonic_time() + milliseconds * G_TIME_SPAN_MILLISECOND;
-
-  while (g_get_monotonic_time() < end) {
-    if (!g_main_context_iteration(NULL, FALSE))
-      g_usleep(1000);
-  }
-}
-
 //----- the keyboard, which has the few keys that are needed here
 
 GSubprocess *__real_g_subprocess_launcher_spawnv(GSubprocessLauncher *launcher, const char *const *argv, GError **error);
@@ -588,10 +577,10 @@ record(Fixture                  *fixture,
 {
   start(fixture, func, 0);
   wait_until(is_recording);
-  run_for(300);
+  test_run_for(300);
   if (with_press)
     press(fixture);
-  run_for(700);
+  test_run_for(700);
   waytator_recording_end();
   wait_until(is_over);
 }
@@ -922,10 +911,10 @@ test_whole_way(Fixture      *fixture,
   recorder_did.still = way->still;
   start_with(fixture, way->editor || way->notify ? edit : NULL, 0, way->notify);
   wait_until(is_recording);
-  run_for(450);
+  test_run_for(450);
   pressed = g_get_monotonic_time() - waytator_recording_get_start_time();
   press(fixture);
-  run_for(650);
+  test_run_for(650);
   waytator_recording_end();
   wait_until(is_over);
 
@@ -964,7 +953,7 @@ test_whole_way(Fixture      *fixture,
 
   //without that Copy is there for it, and the recording itself stays as it was either way
   if (!way->copy) {
-    run_for(500);
+    test_run_for(500);
     g_assert_false(is_copied());
     waytator_window_video_save(ended.window, WAYTATOR_VIDEO_COPY);
     wait_until(has_window_exported);
@@ -1035,7 +1024,7 @@ test_editor(Fixture      *fixture,
   //only that once: opened again it stays off the clipboard
   g_assert_cmpint(g_unlink(fixture->copied), ==, 0);
   g_assert_true(waytator_window_open_file(ended.window, file, &error));
-  run_for(1000);
+  test_run_for(1000);
   g_assert_nonnull(waytator_video_editor_get_edit(WAYTATOR_VIDEO_EDITOR(ended.window->video_editor)));
   g_assert_false(is_copied());
   g_assert_false(waytator_video_editor_is_exporting(WAYTATOR_VIDEO_EDITOR(ended.window->video_editor)));
@@ -1067,7 +1056,7 @@ test_early(Fixture      *fixture,
   write_settings(TRUE, "Super+T: Open terminal;", TRUE);
   start(fixture, edit, 1);
   wait_until(is_recording);
-  run_for(300);
+  test_run_for(300);
   waytator_recording_end();
   wait_until(is_over);
   g_assert_cmpuint(ended.edits, ==, 1);
@@ -1200,7 +1189,7 @@ test_called_off_late(Fixture      *fixture,
   write_settings(TRUE, "Super+T;", TRUE);
   start(fixture, edit, 0);
   wait_until(is_allowed);
-  run_for(100);
+  test_run_for(100);
   g_assert_true(waytator_recording_is_starting());
   waytator_recording_end();
   wait_until(is_over);
@@ -1266,13 +1255,13 @@ test_helper_dies(Fixture      *fixture,
   write_settings(TRUE, "Super+T: Open terminal;", TRUE);
   start_with(fixture, edit, 0, notify);
   wait_until(is_recording);
-  run_for(300);
+  test_run_for(300);
   press(fixture);
-  run_for(100);
+  test_run_for(100);
   g_assert_true(g_file_get_contents(fixture->pid, &text, NULL, NULL));
   g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*helper stopped*");
   g_assert_cmpint(kill((GPid) atoi(text), SIGKILL), ==, 0);
-  run_for(600);
+  test_run_for(600);
   g_test_assert_expected_messages();
   waytator_recording_end();
   wait_until(is_over);
@@ -1319,16 +1308,16 @@ test_from_a_window(Fixture      *fixture,
   gtk_window_present(GTK_WINDOW(window));
   gtk_widget_activate_action(GTK_WIDGET(window), "win.record-area", NULL);
   wait_until(is_recording);
-  run_for(300);
+  test_run_for(300);
   press(fixture);
-  run_for(700);
+  test_run_for(700);
   gtk_widget_activate_action(GTK_WIDGET(window), "win.record-area", NULL);
   wait_until(has_video_window);
   if (copy) {
     wait_until(has_window_exported);
     assert_caps(fixture->copied, TRUE);
   } else {
-    run_for(1000);
+    test_run_for(1000);
     g_assert_false(is_copied());
     g_assert_false(waytator_video_editor_is_exporting(WAYTATOR_VIDEO_EDITOR(ended.window->video_editor)));
   }
@@ -1370,9 +1359,9 @@ start_two(Fixture *fixture)
   exports.hold = TRUE;
   start_with(fixture, edit, 0, TRUE);
   wait_until(is_recording);
-  run_for(300);
+  test_run_for(300);
   press(fixture);
-  run_for(700);
+  test_run_for(700);
   waytator_recording_end();
   wait_until(is_held);
   g_assert_false(waytator_recording_is_active());
@@ -1383,7 +1372,7 @@ start_two(Fixture *fixture)
   wait_until(is_recording);
   g_assert_cmpuint(recorder_did.begun, ==, 2);
   //the bar of the first would be in its picture, and in the way of its own
-  run_for(300);
+  test_run_for(300);
   g_assert_cmpstr(get_bar_text(), ==, "0:00");
 }
 
@@ -1409,7 +1398,7 @@ test_next_meanwhile(Fixture      *fixture,
 
   g_assert_cmpint(waytator_recording_get_start_time(), ==, started);
   g_assert_nonnull(get_bar_text());
-  run_for(700);
+  test_run_for(700);
   waytator_recording_end();
   wait_until(are_both_over);
   assert_caps(second, FALSE);
@@ -1429,7 +1418,7 @@ test_next_is_first(Fixture      *fixture,
   (void) data;
 
   start_two(fixture);
-  run_for(700);
+  test_run_for(700);
   waytator_recording_end();
   wait_until(is_over);
   assert_caps(second, FALSE);
@@ -1513,7 +1502,7 @@ choose(void)
   g_assert_nonnull(chosen);
   show = chosen->show_shortcuts;
   g_clear_pointer(&chosen, waytator_record_choice_free);
-  run_for(50);
+  test_run_for(50);
   return show;
 }
 
@@ -1621,7 +1610,7 @@ assert_turned_down(const char *keys,
 
   type(keys, "Something");
   g_assert_false(gtk_widget_get_sensitive(find_in_windows(GTK_TYPE_BUTTON, accept)));
-  run_for(800);
+  test_run_for(800);
   g_assert_true(says(dialog, reason));
 }
 
@@ -1639,7 +1628,7 @@ test_preferences(Fixture      *fixture,
   window = waytator_window_new(test_app);
   gtk_window_present(GTK_WINDOW(window));
   gtk_widget_activate_action(GTK_WIDGET(window), "win.preferences", NULL);
-  run_for(100);
+  test_run_for(100);
 
   row = find_in_windows(ADW_TYPE_SWITCH_ROW, "Show shortcuts");
   g_assert_nonnull(row);
@@ -1698,10 +1687,10 @@ open_add_dialog(const char *shortcuts)
   row = find_in_windows(ADW_TYPE_BUTTON_ROW, "Add shortcut");
   adw_preferences_dialog_set_visible_page(ADW_PREFERENCES_DIALOG(gtk_widget_get_ancestor(row, ADW_TYPE_PREFERENCES_DIALOG)),
                                           ADW_PREFERENCES_PAGE(gtk_widget_get_ancestor(row, ADW_TYPE_PREFERENCES_PAGE)));
-  run_for(400);
+  test_run_for(400);
   //by the keyboard, which gets to it first
   gtk_widget_grab_focus(row);
-  run_for(100);
+  test_run_for(100);
   gtk_widget_activate(row);
   wait_until(is_dialog_open);
   return window;
@@ -1751,7 +1740,7 @@ test_label_in_the_keys(Fixture      *fixture,
     //as GTK does with what is typed, unless the text was changed meanwhile
     if (has_focus(GTK_WIDGET(into)))
       gtk_editable_set_position(into, position);
-    run_for(5);
+    test_run_for(5);
   }
   g_assert_cmpstr(gtk_editable_get_text(keys), ==, "Super+T");
   g_assert_cmpstr(gtk_editable_get_text(label), ==, "Term & more: x");
@@ -1892,7 +1881,7 @@ test_spoken(Fixture      *fixture,
   gtk_test_accessible_assert_state(field, GTK_ACCESSIBLE_STATE_INVALID, GTK_ACCESSIBLE_INVALID_TRUE);
   g_assert_true(gtk_test_accessible_has_relation(field, GTK_ACCESSIBLE_RELATION_ERROR_MESSAGE));
   gtk_editable_set_text(GTK_EDITABLE(find_in_windows(ADW_TYPE_ENTRY_ROW, "Shortcut")), "");
-  run_for(800);
+  test_run_for(800);
   gtk_test_accessible_assert_state(field, GTK_ACCESSIBLE_STATE_INVALID, GTK_ACCESSIBLE_INVALID_FALSE);
   g_assert_false(gtk_test_accessible_has_relation(field, GTK_ACCESSIBLE_RELATION_ERROR_MESSAGE));
   test_click(find_in_windows(GTK_TYPE_BUTTON, "_Cancel"));

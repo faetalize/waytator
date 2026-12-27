@@ -1,6 +1,10 @@
+#a window of waytator's on a Broadway display of the test's own
+window_test_sources = files('broadway-test.c', 'window-test.c')
+
 test_video_edit = executable(
   'test-video-edit',
   'test-video-edit.c',
+  'video-edit-test.c',
   waytator_video_edit_sources,
   include_directories: waytator_include,
   dependencies: [gobject_dep, m_dep],
@@ -22,6 +26,7 @@ test('video-lanes', test_video_lanes)
 test_video_place = executable(
   'test-video-place',
   'test-video-place.c',
+  'video-edit-test.c',
   waytator_stroke_sources,
   waytator_video_edit_sources,
   waytator_video_overlay_sources,
@@ -34,6 +39,7 @@ test('video-place', test_video_place)
 test_video_reach = executable(
   'test-video-reach',
   'test-video-reach.c',
+  'video-edit-test.c',
   files('../src/waytator-video-reach.c'),
   waytator_stroke_sources,
   waytator_video_edit_sources,
@@ -47,6 +53,7 @@ test('video-reach', test_video_reach)
 test_video_overlay = executable(
   'test-video-overlay',
   'test-video-overlay.c',
+  'video-edit-test.c',
   waytator_stroke_sources,
   waytator_video_edit_sources,
   waytator_video_overlay_sources,
@@ -72,6 +79,7 @@ test('video-compose', test_video_compose)
 test_video_blur = executable(
   'test-video-blur',
   'test-video-blur.c',
+  'broadway-test.c',
   files('../src/waytator-video-blur.c'),
   waytator_video_edit_sources,
   include_directories: waytator_include,
@@ -100,6 +108,7 @@ test('video-source', test_video_source, timeout: 120)
 demo_video_timeline = executable(
   'demo-video-timeline',
   'demo-video-timeline.c',
+  'broadway-test.c',
   files('../src/waytator-video-lanes.c'),
   waytator_resources,
   waytator_stroke_sources,
@@ -217,6 +226,7 @@ test('video-cache', test_video_cache)
 test_video_copy = executable(
   'test-video-copy',
   'test-video-copy.c',
+  'video-edit-test.c',
   files('../src/waytator-video-cache.c', '../src/waytator-video-copy.c', '../src/waytator-video-profile.c'),
   waytator_video_edit_sources,
   include_directories: waytator_include,
@@ -433,7 +443,7 @@ test('video-stdin', test_video_stdin)
 test_window_tool = executable(
   'test-window-tool',
   'test-window-tool.c',
-  'window-test.c',
+  window_test_sources,
   include_directories: waytator_include,
   c_args: waytator_c_args,
   link_whole: waytator_app,
@@ -445,7 +455,7 @@ test('window-tool', test_window_tool, timeout: 60)
 test_window_trash = executable(
   'test-window-trash',
   'test-window-trash.c',
-  'window-test.c',
+  window_test_sources,
   include_directories: waytator_include,
   c_args: waytator_c_args,
   link_whole: waytator_app,
@@ -459,8 +469,9 @@ test('window-trash', test_window_trash, timeout: 60)
 test_video_annotate = executable(
   'test-video-annotate',
   'test-video-annotate.c',
+  'video-edit-test.c',
   'window-input.c',
-  'window-test.c',
+  window_test_sources,
   include_directories: waytator_include,
   c_args: waytator_c_args,
   link_whole: waytator_app,
@@ -472,9 +483,10 @@ test('video-annotate', test_video_annotate, timeout: 120)
 test_video_editor = executable(
   'test-video-editor',
   'test-video-editor.c',
+  'video-file-test.c',
   'key-catcher-test.c',
   'window-input.c',
-  'window-test.c',
+  window_test_sources,
   include_directories: waytator_include,
   c_args: waytator_c_args,
   link_whole: waytator_app,
@@ -491,7 +503,9 @@ test('video-editor', test_video_editor, timeout: 120)
 test_video_view = executable(
   'test-video-view',
   'test-video-view.c',
-  'window-test.c',
+  'video-file-test.c',
+  'video-edit-test.c',
+  window_test_sources,
   include_directories: waytator_include,
   c_args: waytator_c_args,
   link_whole: waytator_app,
@@ -656,7 +670,7 @@ test_recording_shortcuts = executable(
   'test-recording-shortcuts.c',
   'key-catcher-test.c',
   'window-input.c',
-  'window-test.c',
+  window_test_sources,
   include_directories: waytator_include,
   c_args: [waytator_c_args, '-DTEST_SHORTCUT_HELPER="@0@"'.format(shortcut_test_helper.full_path())],
   link_whole: waytator_app,

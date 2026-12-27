@@ -2,11 +2,9 @@
 //nothing is shown on it. without one a Broadway display of the test's own stands in, which can only draw with cairo
 #include <gio/gio.h>
 #include <gtk/gtk.h>
-#include <glib/gstdio.h>
 #include <math.h>
-#include <signal.h>
-#include <sys/prctl.h>
 
+#include "broadway-test.h"
 #include "waytator-video-blur.h"
 
 //how far from a true average a cell may be, of 255. every halving rounds once more
@@ -751,43 +749,6 @@ test_warm_up(gconstpointer data)
   waytator_video_blur_warm_up(test->renderer);
 }
 
-static void
-test_die_with_us(gpointer user_data)
-{
-  (void) user_data;
-
-  prctl(PR_SET_PDEATHSIG, SIGKILL);
-}
-
-//its sockets go in a folder short enough for their paths
-static GSubprocess *
-test_start_broadway(const char *folder)
-{
-  g_autofree char *program = g_find_program_in_path("gtk4-broadwayd");
-  g_autofree char *http = g_build_filename(folder, "http", NULL);
-  g_autofree char *socket_path = g_build_filename(folder, "broadway6.socket", NULL);
-  g_autoptr(GSubprocessLauncher) launcher = NULL;
-  g_autoptr(GSubprocess) broadway = NULL;
-
-  if (program == NULL)
-    return NULL;
-
-  launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
-  g_subprocess_launcher_set_child_setup(launcher, test_die_with_us, NULL, NULL);
-  g_subprocess_launcher_setenv(launcher, "XDG_RUNTIME_DIR", folder, TRUE);
-  broadway = g_subprocess_launcher_spawn(launcher, NULL, program, "--unixsocket", http, ":5", NULL);
-  for (int i = 0; broadway != NULL && i < 500; i++) {
-    if (g_file_test(socket_path, G_FILE_TEST_EXISTS)) {
-      g_setenv("XDG_RUNTIME_DIR", folder, TRUE);
-      g_setenv("GDK_BACKEND", "broadway", TRUE);
-      g_setenv("BROADWAY_DISPLAY", ":5", TRUE);
-      return g_steal_pointer(&broadway);
-    }
-    g_usleep(10000);
-  }
-  return NULL;
-}
-
 int
 main(int    argc,
      char **argv)
@@ -806,7 +767,8 @@ main(int    argc,
     { "holds-one-frame", test_holds_one_frame },
     { "warm-up", test_warm_up },
   };
-  g_autofree char *folder = g_strdup("/tmp/waytator-blur-XXXXXX");
+  g_autofree char *folder = NULL;
+  g_autofree char *program = g_find_program_in_path("gtk4-broadwayd");
   g_autoptr(GSubprocess) broadway = NULL;
   int result;
 
@@ -816,12 +778,14 @@ main(int    argc,
   g_setenv("GSETTINGS_BACKEND", "memory", TRUE);
   g_setenv("DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
   g_test_init(&argc, &argv, NULL);
-  g_assert_nonnull(g_mkdtemp(folder));
+  folder = test_broadway_folder();
+  g_assert_nonnull(folder);
 
-  if (g_getenv("WAYLAND_DISPLAY") != NULL)
+  if (g_getenv("WAYLAND_DISPLAY") != NULL) {
     g_setenv("GDK_BACKEND", "wayland", TRUE);
-  else
-    broadway = test_start_broadway(folder);
+  } else if (program != NULL && (broadway = test_broadway_start(program, folder)) != NULL) {
+    test_broadway_environment(folder);
+  }
 
   if ((g_getenv("WAYLAND_DISPLAY") == NULL && broadway == NULL) || !gtk_init_check()) {
     g_print("1..0 # SKIP no display to draw with, and no gtk4-broadwayd to stand in for one\n");
@@ -850,15 +814,7 @@ main(int    argc,
     }
   }
 
-  if (broadway != NULL) {
-    g_autofree char *http = g_build_filename(folder, "http", NULL);
-    g_autofree char *socket_path = g_build_filename(folder, "broadway6.socket", NULL);
-
-    g_subprocess_force_exit(broadway);
-    g_subprocess_wait(broadway, NULL, NULL);
-    g_unlink(http);
-    g_unlink(socket_path);
-  }
-  g_rmdir(folder);
+  test_broadway_stop(broadway);
+  test_remove_tree(folder);
   return result;
 }

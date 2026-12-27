@@ -1,27 +1,11 @@
-#include "waytator-video-edit.h"
+#include "video-edit-test.h"
 
 #define MS(ms) ((gint64) (ms) * 1000)
-
-//ten frames at ten a second, every one of them a keyframe
-static WaytatorVideoFrames *
-make_frames(void)
-{
-  WaytatorVideoFrames *frames = waytator_video_frames_new(10);
-
-  for (guint i = 0; i < 10; i++) {
-    frames->pts[i] = MS(100 * i);
-    frames->keyframe[i] = TRUE;
-  }
-  frames->duration = MS(1000);
-  frames->rate_num = 10;
-  frames->rate_den = 1;
-  return frames;
-}
 
 static WaytatorVideoEdit *
 make_edit(void)
 {
-  g_autoptr(WaytatorVideoFrames) frames = make_frames();
+  g_autoptr(WaytatorVideoFrames) frames = test_video_frames_new(10);
 
   return waytator_video_edit_new(frames, 1921, 1080, TRUE);
 }
@@ -2887,7 +2871,7 @@ test_blur_cells(void)
 static void
 test_starts_with_objects(void)
 {
-  g_autoptr(WaytatorVideoFrames) frames = make_frames();
+  g_autoptr(WaytatorVideoFrames) frames = test_video_frames_new(10);
   g_autoptr(GArray) objects = waytator_video_objects_new();
   g_autoptr(WaytatorVideoObject) line = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_LINE, 5.0));
   g_autoptr(WaytatorVideoObject) arrow = waytator_video_object_new(make_stroke(WAYTATOR_TOOL_ARROW, 5.0));

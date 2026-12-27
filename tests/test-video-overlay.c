@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "video-edit-test.h"
 #include "waytator-stroke.h"
 #include "waytator-video-overlay.h"
 
@@ -20,27 +21,10 @@ make_place(int                      width,
            int                      turn,
            double                   scale)
 {
-  g_autoptr(WaytatorVideoFrames) frames = waytator_video_frames_new(2);
-  g_autoptr(WaytatorVideoEdit) edit = NULL;
-  g_autoptr(WaytatorVideoState) state = NULL;
-  WaytatorVideoSegment values = { 0 };
+  g_autoptr(WaytatorVideoState) state = test_video_state_new(width, height, crop, turn);
   int output_width;
   int output_height;
 
-  frames->pts[1] = 100000;
-  frames->keyframe[0] = TRUE;
-  frames->duration = 200000;
-  frames->rate_num = 10;
-  frames->rate_den = 1;
-  edit = waytator_video_edit_new(frames, width, height, FALSE);
-  if (crop != NULL)
-    waytator_video_edit_set_crop(edit, crop);
-  waytator_video_edit_set_rotation(edit, turn & 3);
-  values.flip_horizontal = (turn & 4) != 0;
-  values.flip_vertical = (turn & 8) != 0;
-  waytator_video_edit_set(edit, 0, frames->duration, &values,
-                          WAYTATOR_VIDEO_FIELD_FLIP_HORIZONTAL | WAYTATOR_VIDEO_FIELD_FLIP_VERTICAL);
-  state = waytator_video_edit_get_state(edit);
   waytator_video_state_get_output_size(state, &output_width, &output_height);
   return waytator_video_place_new_output(state, waytator_video_state_get_segment(state, 0),
                                          0.0, 0.0, output_width * scale, output_height * scale);

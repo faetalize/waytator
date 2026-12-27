@@ -3,6 +3,7 @@
 #include <glib.h>
 #include <math.h>
 
+#include "video-edit-test.h"
 #include "waytator-stroke.h"
 #include "waytator-video-reach.h"
 
@@ -16,25 +17,10 @@ static WaytatorVideoPlace
 test_place_new(int      turn,
                gboolean cropped)
 {
-  g_autoptr(WaytatorVideoFrames) frames = waytator_video_frames_new(2);
-  g_autoptr(WaytatorVideoEdit) edit = NULL;
-  g_autoptr(WaytatorVideoState) state = NULL;
-  WaytatorVideoSegment values = { .flip_horizontal = (turn & 4) != 0, .flip_vertical = (turn & 8) != 0 };
+  g_autoptr(WaytatorVideoState) state = test_video_state_new(SOURCE_WIDTH, SOURCE_HEIGHT, cropped ? &test_crop : NULL, turn);
   int width;
   int height;
 
-  frames->pts[1] = 100000;
-  frames->keyframe[0] = TRUE;
-  frames->duration = 200000;
-  frames->rate_num = 10;
-  frames->rate_den = 1;
-  edit = waytator_video_edit_new(frames, SOURCE_WIDTH, SOURCE_HEIGHT, FALSE);
-  if (cropped)
-    waytator_video_edit_set_crop(edit, &test_crop);
-  waytator_video_edit_set_rotation(edit, turn & 3);
-  waytator_video_edit_set(edit, 0, frames->duration, &values,
-                          WAYTATOR_VIDEO_FIELD_FLIP_HORIZONTAL | WAYTATOR_VIDEO_FIELD_FLIP_VERTICAL);
-  state = waytator_video_edit_get_state(edit);
   waytator_video_state_get_output_size(state, &width, &height);
   return waytator_video_place_new_output(state, waytator_video_state_get_segment(state, 0), 10, 20, width / 3.0, height / 3.0);
 }
