@@ -294,7 +294,7 @@ waytator_annotate_get_selection_area(const WaytatorStroke *stroke,
 
   *area = (WaytatorSelectArea) { G_MAXDOUBLE, G_MAXDOUBLE, -G_MAXDOUBLE, -G_MAXDOUBLE };
   waytator_annotate_grow_area_by_box(area, &box, to_screen);
-  if (waytator_select_get_handle(stroke, &metrics, WAYTATOR_HANDLE_ROTATE, &x, &y)) {
+  if (waytator_select_get_frame_handle(stroke, &metrics, &box, WAYTATOR_HANDLE_ROTATE, &x, &y)) {
     cairo_matrix_transform_point(to_screen, &x, &y);
     waytator_annotate_grow_area(area, x, y);
   }
@@ -372,7 +372,7 @@ waytator_annotate_draw_selection(cairo_t              *cr,
   cairo_close_path(cr);
   waytator_annotate_stroke_path(cr, TRUE);
 
-  if (waytator_select_get_handle(stroke, &metrics, WAYTATOR_HANDLE_ROTATE, &x, &y)) {
+  if (waytator_select_get_frame_handle(stroke, &metrics, &box, WAYTATOR_HANDLE_ROTATE, &x, &y)) {
     double from_x;
     double from_y;
 
@@ -399,7 +399,7 @@ waytator_annotate_draw_selection(cairo_t              *cr,
   }
 
   for (guint i = 0; i < G_N_ELEMENTS(handles); i++) {
-    if (!waytator_select_get_handle(stroke, &metrics, handles[i], &x, &y))
+    if (!waytator_select_get_frame_handle(stroke, &metrics, &box, handles[i], &x, &y))
       continue;
 
     cairo_matrix_transform_point(to_screen, &x, &y);

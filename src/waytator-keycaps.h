@@ -24,5 +24,12 @@ gboolean waytator_keycaps_get_bounds(const WaytatorStroke *stroke,
 //not on a cap, so it is white whatever the color, in the letters of a caption
 void waytator_keycaps_render(cairo_t              *cr,
                              const WaytatorStroke *stroke);
+//adds a box with round corners to the path, like the plate
+void waytator_keycaps_add_rounded(cairo_t *cr,
+                                  double   x,
+                                  double   y,
+                                  double   width,
+                                  double   height,
+                                  double   radius);
 
 G_END_DECLS

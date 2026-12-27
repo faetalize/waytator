@@ -20,6 +20,13 @@ waytator_select_is_line(const WaytatorStroke *stroke)
       && stroke->points->len >= 2;
 }
 
+//the squares a blur is made of are the picture's, so it can't be turned against it
+static gboolean
+waytator_select_can_turn(const WaytatorStroke *stroke)
+{
+  return stroke->tool != WAYTATOR_TOOL_BLUR;
+}
+
 static gboolean
 waytator_select_has_corners(const WaytatorStroke *stroke)
 {
@@ -145,8 +152,7 @@ waytator_select_has_handle(const WaytatorStroke *stroke,
   case WAYTATOR_HANDLE_MOVE:
     return waytator_select_has_box(stroke);
   case WAYTATOR_HANDLE_ROTATE:
-    //the squares a blur is made of are the picture's, so it can't be turned against it
-    return stroke->tool != WAYTATOR_TOOL_BLUR && waytator_select_has_box(stroke);
+    return waytator_select_can_turn(stroke) && waytator_select_has_box(stroke);
   case WAYTATOR_HANDLE_START:
   case WAYTATOR_HANDLE_END:
     return waytator_select_is_line(stroke);
@@ -161,41 +167,58 @@ waytator_select_has_handle(const WaytatorStroke *stroke,
 }
 
 gboolean
-waytator_select_get_handle(const WaytatorStroke        *stroke,
-                           const WaytatorSelectMetrics *metrics,
-                           WaytatorHandle               handle,
-                           double                      *x,
-                           double                      *y)
+waytator_select_get_frame_handle(const WaytatorStroke        *stroke,
+                                 const WaytatorSelectMetrics *metrics,
+                                 const WaytatorSelectBox     *frame,
+                                 WaytatorHandle               handle,
+                                 double                      *x,
+                                 double                      *y)
 {
-  WaytatorSelectBox box;
+  WaytatorSelectBox box = *frame;
   double sign_x;
   double sign_y;
 
-  if (!waytator_select_has_handle(stroke, handle)
-      || !waytator_select_get_frame(stroke, metrics, &box))
-    return FALSE;
-
   if (handle == WAYTATOR_HANDLE_START || handle == WAYTATOR_HANDLE_END) {
-    const WaytatorPoint *point = &g_array_index(stroke->points,
-                                                WaytatorPoint,
-                                                handle == WAYTATOR_HANDLE_START ? 0 : stroke->points->len - 1);
+    const WaytatorPoint *point;
 
+    if (!waytator_select_is_line(stroke))
+      return FALSE;
+
+    point = &g_array_index(stroke->points,
+                           WaytatorPoint,
+                           handle == WAYTATOR_HANDLE_START ? 0 : stroke->points->len - 1);
     *x = point->x;
     *y = point->y;
     return TRUE;
   }
 
   if (handle == WAYTATOR_HANDLE_ROTATE) {
+    if (!waytator_select_can_turn(stroke))
+      return FALSE;
+
     box.half_height += metrics->knob_distance;
     waytator_select_box_point(&box, 0.0, -1.0, x, y);
     return TRUE;
   }
 
-  if (!waytator_select_corner_signs(handle, &sign_x, &sign_y))
+  if (!waytator_select_corner_signs(handle, &sign_x, &sign_y) || !waytator_select_has_corners(stroke))
     return FALSE;
 
   waytator_select_box_point(&box, sign_x, sign_y, x, y);
   return TRUE;
+}
+
+gboolean
+waytator_select_get_handle(const WaytatorStroke        *stroke,
+                           const WaytatorSelectMetrics *metrics,
+                           WaytatorHandle               handle,
+                           double                      *x,
+                           double                      *y)
+{
+  WaytatorSelectBox frame;
+
+  return waytator_select_get_frame(stroke, metrics, &frame)
+      && waytator_select_get_frame_handle(stroke, metrics, &frame, handle, x, y);
 }
 
 WaytatorHandle
@@ -218,17 +241,17 @@ waytator_select_hit(const WaytatorStroke        *stroke,
   double across_x;
   double across_y;
 
+  if (!waytator_select_get_frame(stroke, metrics, &box))
+    return WAYTATOR_HANDLE_NONE;
+
   for (guint i = 0; i < G_N_ELEMENTS(handles); i++) {
     double handle_x;
     double handle_y;
 
-    if (waytator_select_get_handle(stroke, metrics, handles[i], &handle_x, &handle_y)
+    if (waytator_select_get_frame_handle(stroke, metrics, &box, handles[i], &handle_x, &handle_y)
         && hypot(x - handle_x, y - handle_y) <= metrics->reach)
       return handles[i];
   }
-
-  if (!waytator_select_get_frame(stroke, metrics, &box))
-    return WAYTATOR_HANDLE_NONE;
 
   across_x = x - box.center_x;
   across_y = y - box.center_y;

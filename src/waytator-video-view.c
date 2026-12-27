@@ -206,79 +206,30 @@ waytator_video_view_get_turned_size(WaytatorVideoView *self,
   }
 }
 
-//a point of the upright picture, where the rotation takes it
-static void
-waytator_video_view_turn_point(WaytatorVideoView *self,
-                               double             x,
-                               double             y,
-                               double            *turned_x,
-                               double            *turned_y)
+//the turned picture in pixels of its own, for taking points of the source there and back
+static WaytatorVideoPlace
+waytator_video_view_turned_place(WaytatorVideoView *self)
 {
   double width;
   double height;
 
-  waytator_video_view_get_upright_size(self, &width, &height);
-  switch (waytator_video_state_get_rotation(self->state)) {
-  case 1:
-    *turned_x = height - y;
-    *turned_y = x;
-    break;
-  case 2:
-    *turned_x = width - x;
-    *turned_y = height - y;
-    break;
-  case 3:
-    *turned_x = y;
-    *turned_y = width - x;
-    break;
-  default:
-    *turned_x = x;
-    *turned_y = y;
-  }
-}
-
-static void
-waytator_video_view_unturn_point(WaytatorVideoView *self,
-                                 double             turned_x,
-                                 double             turned_y,
-                                 double            *x,
-                                 double            *y)
-{
-  double width;
-  double height;
-
-  waytator_video_view_get_upright_size(self, &width, &height);
-  switch (waytator_video_state_get_rotation(self->state)) {
-  case 1:
-    *x = turned_y;
-    *y = height - turned_x;
-    break;
-  case 2:
-    *x = width - turned_x;
-    *y = height - turned_y;
-    break;
-  case 3:
-    *x = width - turned_y;
-    *y = turned_x;
-    break;
-  default:
-    *x = turned_x;
-    *y = turned_y;
-  }
+  waytator_video_view_get_turned_size(self, &width, &height);
+  return waytator_video_place_new_cropping(self->state, 0.0, 0.0, width, height);
 }
 
 static WaytatorVideoBox
 waytator_video_view_crop_box(WaytatorVideoView *self)
 {
   const WaytatorVideoCrop crop = waytator_video_state_get_crop(self->state);
+  const WaytatorVideoPlace place = waytator_video_view_turned_place(self);
   WaytatorVideoBox box;
-  double x1;
-  double y1;
-  double x2;
-  double y2;
+  double x1 = crop.x;
+  double y1 = crop.y;
+  double x2 = crop.x + crop.width;
+  double y2 = crop.y + crop.height;
 
-  waytator_video_view_turn_point(self, crop.x, crop.y, &x1, &y1);
-  waytator_video_view_turn_point(self, crop.x + crop.width, crop.y + crop.height, &x2, &y2);
+  waytator_video_place_point_to_target(&place, &x1, &y1);
+  waytator_video_place_point_to_target(&place, &x2, &y2);
   box.left = MIN(x1, x2);
   box.right = MAX(x1, x2);
   box.top = MIN(y1, y2);
@@ -308,8 +259,7 @@ waytator_video_view_crop_layout(WaytatorVideoView *self,
 //picture's size, so a smaller copy of the frame lands in the same place
 static void
 waytator_video_view_append_upright(WaytatorVideoView *self,
-                                   GtkSnapshot       *snapshot,
-                                   GdkTexture        *texture)
+                                   GtkSnapshot       *snapshot)
 {
   double width;
   double height;
@@ -324,7 +274,7 @@ waytator_video_view_append_upright(WaytatorVideoView *self,
   gtk_snapshot_rotate(snapshot, 90.0f * self->orientation);
   gtk_snapshot_translate(snapshot, &GRAPHENE_POINT_INIT(-texture_width / 2.0, -texture_height / 2.0));
   gtk_snapshot_append_scaled_texture(snapshot,
-                                     texture,
+                                     self->texture,
                                      GSK_SCALING_FILTER_LINEAR,
                                      &GRAPHENE_RECT_INIT(0, 0, texture_width, texture_height));
   gtk_snapshot_restore(snapshot);
@@ -453,19 +403,18 @@ waytator_video_picture_is_of(const WaytatorVideoPicture *picture,
   return picture->object == object && waytator_video_place_equal(&picture->place, place);
 }
 
-//the pixels of a layer, which last as long as the texture does
+//the pixels of a surface, which last as long as the texture does
 static GdkTexture *
-waytator_video_layer_get_texture(WaytatorVideoLayer *layer)
+waytator_video_surface_get_texture(cairo_surface_t *surface)
 {
-  const int width = cairo_image_surface_get_width(layer->surface);
-  const int height = cairo_image_surface_get_height(layer->surface);
-  const int stride = cairo_image_surface_get_stride(layer->surface);
-  g_autoptr(GBytes) bytes = g_bytes_new_with_free_func(cairo_image_surface_get_data(layer->surface),
+  const int stride = cairo_image_surface_get_stride(surface);
+  const int height = cairo_image_surface_get_height(surface);
+  g_autoptr(GBytes) bytes = g_bytes_new_with_free_func(cairo_image_surface_get_data(surface),
                                                        (gsize) stride * height,
-                                                       (GDestroyNotify) waytator_video_layer_unref,
-                                                       waytator_video_layer_ref(layer));
+                                                       (GDestroyNotify) cairo_surface_destroy,
+                                                       cairo_surface_reference(surface));
 
-  return gdk_memory_texture_new(width, height, GDK_MEMORY_DEFAULT, bytes, stride);
+  return gdk_memory_texture_new(cairo_image_surface_get_width(surface), height, GDK_MEMORY_DEFAULT, bytes, stride);
 }
 
 static gsize
@@ -788,7 +737,7 @@ waytator_video_view_take_drawn(gpointer user_data)
       continue;
 
     if (picture->layer != NULL)
-      picture->texture = waytator_video_layer_get_texture(picture->layer);
+      picture->texture = waytator_video_surface_get_texture(picture->layer->surface);
     g_ptr_array_add(self->pictures, g_atomic_rc_box_acquire(picture));
     if (picture->ahead)
       continue;
@@ -851,10 +800,13 @@ waytator_video_view_append_picture(GtkSnapshot                *snapshot,
   if (picture->layer == NULL)
     return;
 
-  matrix = waytator_video_layer_get_matrix(picture->layer,
-                                           waytator_video_object_get_stroke(picture->object),
-                                           waytator_video_object_get_stroke(object),
-                                           place);
+  if (waytator_video_picture_is_of(picture, object, place))
+    cairo_matrix_init_translate(&matrix, picture->layer->x, picture->layer->y);
+  else
+    matrix = waytator_video_layer_get_matrix(picture->layer,
+                                             waytator_video_object_get_stroke(picture->object),
+                                             waytator_video_object_get_stroke(object),
+                                             place);
   waytator_video_view_append_pixels(snapshot, picture->texture, &matrix);
 }
 
@@ -899,7 +851,7 @@ waytator_video_draft_update_parts(WaytatorVideoDraft       *draft,
     WaytatorVideoPart part = { waytator_video_layer_new_part(stroke, first, n, place), NULL };
 
     if (part.layer != NULL)
-      part.texture = waytator_video_layer_get_texture(part.layer);
+      part.texture = waytator_video_surface_get_texture(part.layer->surface);
     g_array_append_val(draft->parts, part);
 
     //the last point can still move, so a part isn't done before there is one after it
@@ -951,8 +903,7 @@ waytator_video_view_find_finished(WaytatorVideoView *self,
 
 static void
 waytator_video_view_snapshot_blurs(WaytatorVideoView *self,
-                                   GtkSnapshot       *snapshot,
-                                   GdkTexture        *texture)
+                                   GtkSnapshot       *snapshot)
 {
   GtkNative *native = gtk_widget_get_native(GTK_WIDGET(self));
   GskRenderer *renderer = native != NULL ? gtk_native_get_renderer(native) : NULL;
@@ -974,7 +925,7 @@ waytator_video_view_snapshot_blurs(WaytatorVideoView *self,
   waytator_video_blur_snapshot(snapshot,
                                renderer,
                                &self->blurs,
-                               texture,
+                               self->texture,
                                waytator_video_state_get_source_width(self->state),
                                waytator_video_state_get_source_height(self->state),
                                self->orientation,
@@ -1043,16 +994,18 @@ waytator_video_view_snapshot_objects(WaytatorVideoView         *self,
   gtk_snapshot_restore(snapshot);
 }
 
-//the frame and everything on it. part is what of the source fills the place, before it is turned
+//the frame and everything on it
 static void
 waytator_video_view_snapshot_picture(WaytatorVideoView        *self,
                                      GtkSnapshot              *snapshot,
-                                     GdkTexture               *texture,
-                                     const WaytatorVideoPlace *place,
-                                     const WaytatorVideoCrop  *part)
+                                     const WaytatorVideoPlace *place)
 {
   const WaytatorVideoPixels pixels = waytator_video_view_to_pixels(self, place);
-  const double scale = place->width / (place->rotation % 2 == 1 ? part->height : part->width);
+  //what of the source fills the place, before it is turned
+  const WaytatorVideoCrop part = self->cropping
+                               ? (WaytatorVideoCrop) { 0, 0, place->source_width, place->source_height }
+                               : waytator_video_state_get_crop(self->state);
+  const double scale = place->width / (place->rotation % 2 == 1 ? part.height : part.width);
 
   waytator_video_view_update_pictures(self, &pixels.place);
 
@@ -1066,9 +1019,9 @@ waytator_video_view_snapshot_picture(WaytatorVideoView        *self,
                      scale * (place->flip_vertical ? -1.0f : 1.0f));
   gtk_snapshot_rotate(snapshot, 90.0f * place->rotation);
   gtk_snapshot_translate(snapshot,
-                         &GRAPHENE_POINT_INIT(-part->width / 2.0 - part->x, -part->height / 2.0 - part->y));
-  waytator_video_view_append_upright(self, snapshot, texture);
-  waytator_video_view_snapshot_blurs(self, snapshot, texture);
+                         &GRAPHENE_POINT_INIT(-part.width / 2.0 - part.x, -part.height / 2.0 - part.y));
+  waytator_video_view_append_upright(self, snapshot);
+  waytator_video_view_snapshot_blurs(self, snapshot);
   gtk_snapshot_restore(snapshot);
 
   waytator_video_view_snapshot_objects(self, snapshot, &pixels);
@@ -1100,6 +1053,56 @@ waytator_video_view_forget_marks(WaytatorVideoView *self)
   g_clear_object(&self->marks);
 }
 
+//draws the box and the handles of the selection, which leaves none when nothing of it has any ink
+static void
+waytator_video_view_draw_marks(WaytatorVideoView         *self,
+                               const GPtrArray           *objects,
+                               const WaytatorVideoPlace  *place,
+                               const WaytatorVideoPixels *pixels)
+{
+  g_autofree const WaytatorStroke **strokes = g_new(const WaytatorStroke *, MAX(objects->len, 1));
+  WaytatorSelectArea box;
+  cairo_surface_t *surface;
+  cairo_t *cr;
+  double left;
+  double top;
+  int width;
+  int height;
+
+  for (guint i = 0; i < objects->len; i++)
+    strokes[i] = waytator_video_object_get_stroke(g_ptr_array_index(objects, i));
+  if (objects->len == 1
+      ? !waytator_annotate_get_selection_area(strokes[0], &place->to_target, &box)
+      : !waytator_annotate_get_group_area(strokes, objects->len, &place->to_target, &box))
+    return;
+
+  //no more than the view, on whole pixels of the screen
+  left = floor((MAX(box.left - WAYTATOR_VIDEO_VIEW_SELECTION_MARGIN, 0.0) + pixels->origin_x) * pixels->scale);
+  top = floor((MAX(box.top - WAYTATOR_VIDEO_VIEW_SELECTION_MARGIN, 0.0) + pixels->origin_y) * pixels->scale);
+  width = (int) ceil((MIN(box.right + WAYTATOR_VIDEO_VIEW_SELECTION_MARGIN, gtk_widget_get_width(GTK_WIDGET(self)))
+                      + pixels->origin_x) * pixels->scale - left);
+  height = (int) ceil((MIN(box.bottom + WAYTATOR_VIDEO_VIEW_SELECTION_MARGIN, gtk_widget_get_height(GTK_WIDGET(self)))
+                       + pixels->origin_y) * pixels->scale - top);
+  if (width <= 0 || height <= 0)
+    return;
+
+  surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+  cr = cairo_create(surface);
+  cairo_translate(cr, -left, -top);
+  cairo_scale(cr, pixels->scale, pixels->scale);
+  cairo_translate(cr, pixels->origin_x, pixels->origin_y);
+  if (objects->len == 1)
+    waytator_annotate_draw_selection(cr, strokes[0], &place->to_target);
+  else
+    waytator_annotate_draw_group(cr, &box);
+  cairo_destroy(cr);
+  cairo_surface_flush(surface);
+
+  self->marks = waytator_video_surface_get_texture(surface);
+  graphene_rect_init(&self->marks_area, left, top, width, height);
+  cairo_surface_destroy(surface);
+}
+
 //the box and the handles of the selection. kept as a texture as long as it is the same, since gsk would draw cairo's
 //part of a snapshot afresh for every frame that plays under it
 static void
@@ -1113,67 +1116,13 @@ waytator_video_view_snapshot_selection(WaytatorVideoView        *self,
   for (guint i = 0; i < self->showing->len; i++) {
     const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(self->showing, i);
 
-    for (guint n = 0; n < self->selected->len; n++) {
-      if (g_array_index(self->selected, guint, n) == placed->id)
-        g_ptr_array_add(objects, waytator_video_object_ref(waytator_video_view_get_shown_object(self, placed)));
-    }
+    if (waytator_video_id_array_has(self->selected, placed->id))
+      g_ptr_array_add(objects, waytator_video_object_ref(waytator_video_view_get_shown_object(self, placed)));
   }
 
   if (!waytator_video_view_marks_are_of(self, objects, &pixels.place)) {
-    g_autoptr(GPtrArray) strokes = g_ptr_array_new();
-    WaytatorSelectArea area;
-    gboolean has_area;
-
-    for (guint i = 0; i < objects->len; i++)
-      g_ptr_array_add(strokes, (gpointer) waytator_video_object_get_stroke(g_ptr_array_index(objects, i)));
-
     waytator_video_view_forget_marks(self);
-    has_area = strokes->len == 1
-             ? waytator_annotate_get_selection_area(g_ptr_array_index(strokes, 0), &place->to_target, &area)
-             : strokes->len > 1
-             && waytator_annotate_get_group_area((const WaytatorStroke *const *) strokes->pdata, strokes->len,
-                                                 &place->to_target, &area);
-    if (has_area) {
-      const WaytatorSelectArea box = area;
-      double left;
-      double top;
-      int width;
-      int height;
-
-      //no more than the view, on whole pixels of the screen
-      area.left = MAX(area.left - WAYTATOR_VIDEO_VIEW_SELECTION_MARGIN, 0.0);
-      area.top = MAX(area.top - WAYTATOR_VIDEO_VIEW_SELECTION_MARGIN, 0.0);
-      area.right = MIN(area.right + WAYTATOR_VIDEO_VIEW_SELECTION_MARGIN, gtk_widget_get_width(GTK_WIDGET(self)));
-      area.bottom = MIN(area.bottom + WAYTATOR_VIDEO_VIEW_SELECTION_MARGIN, gtk_widget_get_height(GTK_WIDGET(self)));
-      left = floor((area.left + pixels.origin_x) * pixels.scale);
-      top = floor((area.top + pixels.origin_y) * pixels.scale);
-      width = (int) ceil((area.right + pixels.origin_x) * pixels.scale - left);
-      height = (int) ceil((area.bottom + pixels.origin_y) * pixels.scale - top);
-
-      if (width > 0 && height > 0) {
-        cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
-        cairo_t *cr = cairo_create(surface);
-        const int stride = cairo_image_surface_get_stride(surface);
-        g_autoptr(GBytes) bytes = NULL;
-
-        cairo_translate(cr, -left, -top);
-        cairo_scale(cr, pixels.scale, pixels.scale);
-        cairo_translate(cr, pixels.origin_x, pixels.origin_y);
-        if (strokes->len == 1)
-          waytator_annotate_draw_selection(cr, g_ptr_array_index(strokes, 0), &place->to_target);
-        else
-          waytator_annotate_draw_group(cr, &box);
-        cairo_destroy(cr);
-        cairo_surface_flush(surface);
-
-        bytes = g_bytes_new_with_free_func(cairo_image_surface_get_data(surface),
-                                           (gsize) stride * height,
-                                           (GDestroyNotify) cairo_surface_destroy,
-                                           surface);
-        self->marks = gdk_memory_texture_new(width, height, GDK_MEMORY_DEFAULT, bytes, stride);
-        graphene_rect_init(&self->marks_area, left, top, width, height);
-      }
-    }
+    waytator_video_view_draw_marks(self, objects, place, &pixels);
     self->marked = g_steal_pointer(&objects);
     self->marks_place = pixels.place;
   }
@@ -1318,18 +1267,13 @@ waytator_video_view_snapshot(GtkWidget   *widget,
 {
   WaytatorVideoView *self = WAYTATOR_VIDEO_VIEW(widget);
   WaytatorVideoPlace place;
-  WaytatorVideoCrop part;
 
   if (self->state == NULL)
     return;
 
   place = waytator_video_view_shown_place(self);
-  if (self->cropping)
-    part = (WaytatorVideoCrop) { 0, 0, place.source_width, place.source_height };
-  else
-    part = waytator_video_state_get_crop(self->state);
   if (self->texture != NULL && place.width > 0 && place.height > 0)
-    waytator_video_view_snapshot_picture(self, snapshot, self->texture, &place, &part);
+    waytator_video_view_snapshot_picture(self, snapshot, &place);
 
   if (self->cropping) {
     waytator_video_view_snapshot_cropping(self, snapshot);
@@ -1474,6 +1418,7 @@ waytator_video_view_crop_update(GtkGestureDrag *gesture,
 {
   WaytatorVideoView *self = WAYTATOR_VIDEO_VIEW(user_data);
   WaytatorVideoBox box = self->grab_box;
+  WaytatorVideoPlace place;
   WaytatorVideoCrop crop;
   double x;
   double y;
@@ -1522,8 +1467,13 @@ waytator_video_view_crop_update(GtkGestureDrag *gesture,
   if (box.right - box.left < WAYTATOR_VIDEO_VIEW_MIN_CROP || box.bottom - box.top < WAYTATOR_VIDEO_VIEW_MIN_CROP)
     return;
 
-  waytator_video_view_unturn_point(self, box.left, box.top, &x1, &y1);
-  waytator_video_view_unturn_point(self, box.right, box.bottom, &x2, &y2);
+  place = waytator_video_view_turned_place(self);
+  x1 = box.left;
+  y1 = box.top;
+  x2 = box.right;
+  y2 = box.bottom;
+  waytator_video_place_point_to_source(&place, &x1, &y1);
+  waytator_video_place_point_to_source(&place, &x2, &y2);
   crop.x = (int) round(MIN(x1, x2));
   crop.y = (int) round(MIN(y1, y2));
   crop.width = (int) round(fabs(x2 - x1));

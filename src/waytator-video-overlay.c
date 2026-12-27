@@ -198,6 +198,11 @@ waytator_video_stroke_get_move(const WaytatorStroke *from,
   const WaytatorPoint *from_points = (const WaytatorPoint *) from->points->data;
   const WaytatorPoint *to_points = (const WaytatorPoint *) to->points->data;
 
+  *dx = 0.0;
+  *dy = 0.0;
+  if (from == to)
+    return TRUE;
+
   if (from->tool != to->tool
       || from->width != to->width
       || from->rotation != to->rotation

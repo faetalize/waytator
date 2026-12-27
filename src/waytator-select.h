@@ -62,6 +62,13 @@ gboolean waytator_select_get_handle(const WaytatorStroke        *stroke,
                                     WaytatorHandle               handle,
                                     double                      *x,
                                     double                      *y);
+//the same for a stroke whose frame is known already, which takes measuring all of it
+gboolean waytator_select_get_frame_handle(const WaytatorStroke        *stroke,
+                                          const WaytatorSelectMetrics *metrics,
+                                          const WaytatorSelectBox     *frame,
+                                          WaytatorHandle               handle,
+                                          double                      *x,
+                                          double                      *y);
 //what a press on the selected stroke takes hold of: a handle within reach, else the stroke when the press is
 //inside its box or on its ink
 WaytatorHandle waytator_select_hit(const WaytatorStroke        *stroke,

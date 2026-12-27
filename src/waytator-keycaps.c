@@ -276,6 +276,56 @@ waytator_keycap_row_init(WaytatorKeycapRow    *row,
   return TRUE;
 }
 
+//how wide the rows of the texts measured last are, by the text, and -1 for one without keys. a width depends on nothing else
+//but the fonts, takes a while to measure, and is asked for many times on every motion of the pointer
+typedef struct {
+  //of char to double
+  GHashTable *by_text;
+  //the fonts they were measured with
+  guint fonts;
+} WaytatorKeycapWidths;
+
+#define MAX_WIDTHS 256
+
+static void
+waytator_keycap_widths_free(gpointer data)
+{
+  WaytatorKeycapWidths *widths = data;
+
+  g_hash_table_unref(widths->by_text);
+  g_free(widths);
+}
+
+//for each thread apart, like the fonts of Pango
+static double
+waytator_keycaps_get_width(const WaytatorStroke *stroke)
+{
+  static GPrivate kept = G_PRIVATE_INIT(waytator_keycap_widths_free);
+  const guint fonts = pango_font_map_get_serial(pango_cairo_font_map_get_default());
+  const char *text = stroke->text != NULL ? stroke->text : "";
+  WaytatorKeycapWidths *widths = g_private_get(&kept);
+  double *width;
+
+  if (widths == NULL) {
+    widths = g_new0(WaytatorKeycapWidths, 1);
+    widths->by_text = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    g_private_set(&kept, widths);
+  }
+  if (widths->fonts != fonts || g_hash_table_size(widths->by_text) >= MAX_WIDTHS)
+    g_hash_table_remove_all(widths->by_text);
+  widths->fonts = fonts;
+
+  width = g_hash_table_lookup(widths->by_text, text);
+  if (width == NULL) {
+    g_auto(WaytatorKeycapRow) row = { 0 };
+
+    width = g_new(double, 1);
+    *width = waytator_keycap_row_init(&row, stroke) ? row.width : -1.0;
+    g_hash_table_insert(widths->by_text, g_strdup(text), width);
+  }
+  return *width;
+}
+
 gboolean
 waytator_keycaps_get_bounds(const WaytatorStroke *stroke,
                             double               *left,
@@ -283,16 +333,19 @@ waytator_keycaps_get_bounds(const WaytatorStroke *stroke,
                             double               *right,
                             double               *bottom)
 {
-  g_auto(WaytatorKeycapRow) row = { 0 };
   const WaytatorPoint *point;
+  double width;
   double half_width;
   double half_height;
 
-  if (!waytator_keycap_row_init(&row, stroke))
+  if (stroke->points->len == 0)
+    return FALSE;
+  width = waytator_keycaps_get_width(stroke);
+  if (width < 0.0)
     return FALSE;
 
   point = &g_array_index(stroke->points, WaytatorPoint, 0);
-  half_width = (row.width / 2.0 + PLATE_PADDING) * stroke->width;
+  half_width = (width / 2.0 + PLATE_PADDING) * stroke->width;
   half_height = (CAP_HEIGHT / 2.0 + PLATE_PADDING) * stroke->width;
   *left = point->x - half_width;
   *top = point->y - half_height;
@@ -301,7 +354,7 @@ waytator_keycaps_get_bounds(const WaytatorStroke *stroke,
   return TRUE;
 }
 
-static void
+void
 waytator_keycaps_add_rounded(cairo_t *cr,
                              double   x,
                              double   y,

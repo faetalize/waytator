@@ -43,6 +43,12 @@ typedef struct {
   WaytatorVideoReachBox box;
   //how long a piece of it stays in the picture
   double grip;
+  //how the stroke is turned, worked out once for all of its lines: what it is turned about takes all of its points to find
+  gboolean turned;
+  double pivot_x;
+  double pivot_y;
+  double cosine;
+  double sine;
 } WaytatorVideoReachStroke;
 
 static void
@@ -65,10 +71,27 @@ waytator_video_reach_get_picture(const WaytatorVideoPlace *place)
   return (WaytatorVideoReachBox) { MIN(x, other_x), MIN(y, other_y), MAX(x, other_x), MAX(y, other_y) };
 }
 
+//the same as waytator_stroke_to_image
+static void
+waytator_video_reach_turn_point(const WaytatorVideoReachStroke *reach,
+                                double                         *x,
+                                double                         *y)
+{
+  double dx;
+  double dy;
+
+  if (!reach->turned)
+    return;
+
+  dx = *x - reach->pivot_x;
+  dy = *y - reach->pivot_y;
+  *x = reach->pivot_x + dx * reach->cosine - dy * reach->sine;
+  *y = reach->pivot_y + dx * reach->sine + dy * reach->cosine;
+}
+
 //between two points as the stroke has them before it is turned
 static void
 waytator_video_reach_add_line(WaytatorVideoReachStroke *reach,
-                              const WaytatorStroke     *stroke,
                               double                    from_x,
                               double                    from_y,
                               double                    to_x,
@@ -76,8 +99,8 @@ waytator_video_reach_add_line(WaytatorVideoReachStroke *reach,
 {
   WaytatorVideoReachLine line = { from_x, from_y, to_x, to_y };
 
-  waytator_stroke_to_image(stroke, &line.from_x, &line.from_y);
-  waytator_stroke_to_image(stroke, &line.to_x, &line.to_y);
+  waytator_video_reach_turn_point(reach, &line.from_x, &line.from_y);
+  waytator_video_reach_turn_point(reach, &line.to_x, &line.to_y);
   reach->box.left = MIN(reach->box.left, MIN(line.from_x, line.to_x));
   reach->box.top = MIN(reach->box.top, MIN(line.from_y, line.to_y));
   reach->box.right = MAX(reach->box.right, MAX(line.from_x, line.to_x));
@@ -88,7 +111,6 @@ waytator_video_reach_add_line(WaytatorVideoReachStroke *reach,
 //lines across the inside of a box or an ellipse, close enough together that a picture lying altogether inside it has one
 static void
 waytator_video_reach_add_rows(WaytatorVideoReachStroke    *reach,
-                              const WaytatorStroke        *stroke,
                               const WaytatorVideoReachBox *box,
                               const WaytatorVideoReachBox *picture,
                               gboolean                     is_ellipse)
@@ -103,24 +125,22 @@ waytator_video_reach_add_rows(WaytatorVideoReachStroke    *reach,
     const double half = (box->right - box->left) / 2.0 * (is_ellipse ? sqrt(MAX(1.0 - down * down, 0.0)) : 1.0);
     const double y = box->top + height * row / n_rows;
 
-    waytator_video_reach_add_line(reach, stroke, center_x - half, y, center_x + half, y);
+    waytator_video_reach_add_line(reach, center_x - half, y, center_x + half, y);
   }
 }
 
 static void
 waytator_video_reach_add_outline(WaytatorVideoReachStroke    *reach,
-                                 const WaytatorStroke        *stroke,
                                  const WaytatorVideoReachBox *box)
 {
-  waytator_video_reach_add_line(reach, stroke, box->left, box->top, box->right, box->top);
-  waytator_video_reach_add_line(reach, stroke, box->right, box->top, box->right, box->bottom);
-  waytator_video_reach_add_line(reach, stroke, box->right, box->bottom, box->left, box->bottom);
-  waytator_video_reach_add_line(reach, stroke, box->left, box->bottom, box->left, box->top);
+  waytator_video_reach_add_line(reach, box->left, box->top, box->right, box->top);
+  waytator_video_reach_add_line(reach, box->right, box->top, box->right, box->bottom);
+  waytator_video_reach_add_line(reach, box->right, box->bottom, box->left, box->bottom);
+  waytator_video_reach_add_line(reach, box->left, box->bottom, box->left, box->top);
 }
 
 static void
 waytator_video_reach_add_ellipse(WaytatorVideoReachStroke    *reach,
-                                 const WaytatorStroke        *stroke,
                                  const WaytatorVideoReachBox *box)
 {
   const double x = (box->left + box->right) / 2.0;
@@ -133,7 +153,6 @@ waytator_video_reach_add_ellipse(WaytatorVideoReachStroke    *reach,
     const double to = 2.0 * G_PI * (side + 1) / WAYTATOR_VIDEO_REACH_SIDES;
 
     waytator_video_reach_add_line(reach,
-                                  stroke,
                                   x + across * cos(from),
                                   y + down * sin(from),
                                   x + across * cos(to),
@@ -157,15 +176,19 @@ waytator_video_reach_stroke_init(WaytatorVideoReachStroke    *reach,
   reach->lines = g_array_new(FALSE, FALSE, sizeof(WaytatorVideoReachLine));
   reach->box = (WaytatorVideoReachBox) { G_MAXDOUBLE, G_MAXDOUBLE, -G_MAXDOUBLE, -G_MAXDOUBLE };
   reach->grip = WAYTATOR_VIDEO_REACH_GRIP / waytator_video_place_get_scale(place);
+  reach->turned = stroke->rotation != 0.0;
+  if (reach->turned)
+    waytator_stroke_get_pivot(stroke, &reach->pivot_x, &reach->pivot_y);
+  reach->cosine = cos(stroke->rotation);
+  reach->sine = sin(stroke->rotation);
 
   switch (stroke->tool) {
   case WAYTATOR_TOOL_TEXT:
     if (for_grip) {
       //letters all have ink along the middle, above and below it many have none. the outline is only for the box round it
-      waytator_video_reach_add_outline(reach, stroke, &box);
+      waytator_video_reach_add_outline(reach, &box);
       g_array_set_size(reach->lines, 0);
       waytator_video_reach_add_line(reach,
-                                    stroke,
                                     box.left,
                                     (box.top + box.bottom) / 2.0,
                                     box.right,
@@ -176,18 +199,18 @@ waytator_video_reach_stroke_init(WaytatorVideoReachStroke    *reach,
     G_GNUC_FALLTHROUGH;
   case WAYTATOR_TOOL_KEYS:
   case WAYTATOR_TOOL_BLUR:
-    waytator_video_reach_add_outline(reach, stroke, &box);
-    waytator_video_reach_add_rows(reach, stroke, &box, picture, FALSE);
+    waytator_video_reach_add_outline(reach, &box);
+    waytator_video_reach_add_rows(reach, &box, picture, FALSE);
     return TRUE;
   case WAYTATOR_TOOL_RECTANGLE:
-    waytator_video_reach_add_outline(reach, stroke, &box);
+    waytator_video_reach_add_outline(reach, &box);
     if (stroke->fill_a > 0.0)
-      waytator_video_reach_add_rows(reach, stroke, &box, picture, FALSE);
+      waytator_video_reach_add_rows(reach, &box, picture, FALSE);
     return TRUE;
   case WAYTATOR_TOOL_CIRCLE:
-    waytator_video_reach_add_ellipse(reach, stroke, &box);
+    waytator_video_reach_add_ellipse(reach, &box);
     if (stroke->fill_a > 0.0)
-      waytator_video_reach_add_rows(reach, stroke, &box, picture, TRUE);
+      waytator_video_reach_add_rows(reach, &box, picture, TRUE);
     return TRUE;
   default:
     //a line, or one drawn by hand. a single point is a line of no length
@@ -196,7 +219,7 @@ waytator_video_reach_stroke_init(WaytatorVideoReachStroke    *reach,
       const WaytatorPoint *previous = &g_array_index(stroke->points, WaytatorPoint, i > 0 ? i - 1 : 0);
 
       if (i > 0 || stroke->points->len == 1)
-        waytator_video_reach_add_line(reach, stroke, previous->x, previous->y, point->x, point->y);
+        waytator_video_reach_add_line(reach, previous->x, previous->y, point->x, point->y);
     }
     return TRUE;
   }

@@ -264,6 +264,56 @@ test_crop_drag_move_and_end(TestView *test)
   g_signal_emit_by_name(test_crop_gesture(test), "drag-end", x, y);
 }
 
+//the crop is the part of the picture that is seen in its box, however the video is turned
+static void
+test_crop_drag_on_a_turned_video(void)
+{
+  g_auto(TestView) test = test_view_new();
+  const double width = gtk_widget_get_width(GTK_WIDGET(test.view));
+  const double height = gtk_widget_get_height(GTK_WIDGET(test.view));
+
+  waytator_video_view_set_cropping(test.view, TRUE);
+  for (int rotation = 0; rotation < 4; rotation++) {
+    //where the source has what is seen at the top left
+    const gboolean at_right = rotation == 2 || rotation == 3;
+    const gboolean at_bottom = rotation == 1 || rotation == 2;
+    WaytatorVideoCrop drawn;
+
+    g_test_message("rotation %d", rotation);
+    waytator_video_edit_set_rotation(test.edit, rotation);
+    //from beyond the top left corner to a little past the middle
+    g_signal_emit_by_name(test_crop_gesture(&test), "drag-begin", 2.0, 2.0);
+    g_signal_emit_by_name(test_crop_gesture(&test), "drag-update", 0.6 * width, 0.6 * height);
+    g_signal_emit_by_name(test_crop_gesture(&test), "drag-end", 0.6 * width, 0.6 * height);
+    {
+      g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(test.edit);
+
+      drawn = waytator_video_state_get_crop(state);
+    }
+    g_assert_cmpint(drawn.width, >, TEST_WIDTH / 2);
+    g_assert_cmpint(drawn.width, <, TEST_WIDTH);
+    g_assert_cmpint(drawn.height, >, TEST_HEIGHT / 2);
+    g_assert_cmpint(drawn.height, <, TEST_HEIGHT);
+    //the edit takes even numbers only
+    g_assert_cmpint(ABS(drawn.x - (at_right ? TEST_WIDTH - drawn.width : 0)), <=, 2);
+    g_assert_cmpint(ABS(drawn.y - (at_bottom ? TEST_HEIGHT - drawn.height : 0)), <=, 2);
+
+    //then all of it as far down and to the right as it goes, which is the opposite corner
+    g_signal_emit_by_name(test_crop_gesture(&test), "drag-begin", 0.4 * width, 0.4 * height);
+    g_signal_emit_by_name(test_crop_gesture(&test), "drag-update", width, height);
+    g_signal_emit_by_name(test_crop_gesture(&test), "drag-end", width, height);
+    {
+      g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(test.edit);
+      const WaytatorVideoCrop moved = waytator_video_state_get_crop(state);
+
+      g_assert_cmpint(ABS(moved.width - drawn.width), <=, 2);
+      g_assert_cmpint(ABS(moved.height - drawn.height), <=, 2);
+      g_assert_cmpint(ABS(moved.x - (at_right ? 0 : TEST_WIDTH - drawn.width)), <=, 2);
+      g_assert_cmpint(ABS(moved.y - (at_bottom ? 0 : TEST_HEIGHT - drawn.height)), <=, 2);
+    }
+  }
+}
+
 //the video can close while the crop is held: replacing the original opens it again once the export is done, whether or
 //not the button is still down. the drag is over with the video then, and doesn't go on in the next one
 static void
@@ -1474,6 +1524,7 @@ test_add_all(void)
   g_test_add_func("/video-view/frame-of-a-segment-that-is-gone", test_frame_of_a_segment_that_is_gone);
   g_test_add_func("/video-view/position-is-a-step", test_position_is_a_step);
   g_test_add_func("/video-view/annotating-leaves-room", test_annotating_leaves_room);
+  g_test_add_func("/video-view/crop-drag-on-a-turned-video", test_crop_drag_on_a_turned_video);
   g_test_add_func("/video-view/crop-drag-ends-with-the-video", test_crop_drag_ends_with_the_video);
   g_test_add_func("/video-view/objects-come-and-go", test_objects_come_and_go);
   g_test_add_func("/video-view/objects-go-by-steps", test_objects_go_by_steps);

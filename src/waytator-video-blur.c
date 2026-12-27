@@ -44,6 +44,7 @@ waytator_video_blur_cells_prepare(WaytatorVideoBlurCells      *cells,
   const int height = gdk_texture_get_height(frame);
   //how much smaller the picture may get in this step. the gpu goes by the two nearest pixels here, which is hardly at all
   const double most = gpu ? 17.0 / 16.0 : 12.0;
+  const cairo_rectangle_int_t whole_area = { 0, 0, columns, rows };
   guint halvings = 0;
 
   if (cells->picture != NULL) {
@@ -53,13 +54,16 @@ waytator_video_blur_cells_prepare(WaytatorVideoBlurCells      *cells,
     if (gdk_rectangle_equal(&cells->area, &both))
       return;
     waytator_video_blur_cells_clear(cells);
+    //the same frame with a box that has moved, so the video stands still and the box may well go on. with all of the picture
+    //this was the last time
+    area = &whole_area;
   }
 
   while (width > (columns << halvings) * most || height > (rows << halvings) * most)
     halvings++;
 
   if (columns << halvings == width && rows << halvings == height) {
-    cells->area = (cairo_rectangle_int_t) { 0, 0, columns, rows };
+    cells->area = whole_area;
     cells->picture = g_object_ref(frame);
   } else {
     const graphene_rect_t whole = GRAPHENE_RECT_INIT(0, 0, columns << halvings, rows << halvings);

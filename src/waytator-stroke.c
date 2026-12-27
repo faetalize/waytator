@@ -283,14 +283,13 @@ waytator_text_render(cairo_t              *cr,
 
   cairo_save(cr);
   if (stroke->fill_a > 0.0 && waytator_text_get_box(stroke, &left, &top, &right, &bottom)) {
-    const double radius = WAYTATOR_TEXT_PLATE_RADIUS * stroke->width;
-
     cairo_new_path(cr);
-    cairo_arc(cr, point->x + right - radius, point->y + top + radius, radius, -G_PI / 2.0, 0.0);
-    cairo_arc(cr, point->x + right - radius, point->y + bottom - radius, radius, 0.0, G_PI / 2.0);
-    cairo_arc(cr, point->x + left + radius, point->y + bottom - radius, radius, G_PI / 2.0, G_PI);
-    cairo_arc(cr, point->x + left + radius, point->y + top + radius, radius, G_PI, 1.5 * G_PI);
-    cairo_close_path(cr);
+    waytator_keycaps_add_rounded(cr,
+                                 point->x + left,
+                                 point->y + top,
+                                 right - left,
+                                 bottom - top,
+                                 WAYTATOR_TEXT_PLATE_RADIUS * stroke->width);
     cairo_set_source_rgba(cr, stroke->fill_r, stroke->fill_g, stroke->fill_b, stroke->fill_a);
     cairo_fill(cr);
   }
