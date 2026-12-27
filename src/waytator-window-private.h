@@ -478,7 +478,7 @@ void waytator_window_take_back_tools(WaytatorWindow *self);
 void waytator_window_pick_video_tool(WaytatorWindow *self,
                                      WaytatorTool    tool);
 //active_tool is another one now, or how it draws
-void waytator_window_video_tool_picked(WaytatorWindow *self);
+void waytator_window_tool_changed(WaytatorWindow *self);
 //the preferences for the pointer and the pen
 void waytator_window_update_video_input(WaytatorWindow *self);
 //whose options are shown, and what they say: the selected object's on a video, or else the active tool's. everything

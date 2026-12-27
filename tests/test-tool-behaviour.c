@@ -82,8 +82,10 @@ test_images_and_videos(void)
                               || tool == WAYTATOR_TOOL_COLOR;
 
     g_test_message("tool %d", tool);
-    g_assert_cmpint(waytator_tool_works_on_images(tool), ==, tool != WAYTATOR_TOOL_KEYS);
-    g_assert_cmpint(waytator_tool_works_on_videos(tool), ==, !only_images);
+    g_assert_cmpint(waytator_tool_get_places(tool), ==,
+                    only_images ? WAYTATOR_TOOL_PLACE_IMAGES
+                    : tool == WAYTATOR_TOOL_KEYS ? WAYTATOR_TOOL_PLACE_VIDEOS
+                                                 : WAYTATOR_TOOL_PLACE_ANY);
   }
 }
 

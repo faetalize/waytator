@@ -1415,24 +1415,6 @@ waytator_video_editor_delete_clicked(GtkButton *button,
   waytator_video_annotate_delete(WAYTATOR_VIDEO_EDITOR(user_data)->annotate);
 }
 
-static GtkWidget *
-waytator_video_editor_add_selection_button(WaytatorVideoEditor *self,
-                                           const char          *icon_name,
-                                           const char          *tooltip,
-                                           GCallback            clicked)
-{
-  GtkWidget *button = gtk_button_new_from_icon_name(icon_name);
-
-  gtk_widget_set_tooltip_text(button, tooltip);
-  gtk_widget_add_css_class(button, "flat");
-  //the video keeps the keyboard, so Delete, Escape and Enter go on working after a click
-  gtk_widget_set_focusable(button, FALSE);
-  gtk_widget_set_focus_on_click(button, FALSE);
-  g_signal_connect(button, "clicked", clicked, self);
-  gtk_box_append(GTK_BOX(self->selection_actions), button);
-  return button;
-}
-
 //the button of the options an event is on, NULL for none
 static GtkWidget *
 waytator_video_editor_get_option_button(WaytatorVideoEditor *self,
@@ -1623,17 +1605,14 @@ waytator_video_editor_make_annotate(WaytatorVideoEditor *self)
   g_signal_connect(options, "event", G_CALLBACK(waytator_video_editor_options_event), self);
   gtk_widget_add_controller(self->options_slot, options);
 
-  self->selection_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-  gtk_widget_add_css_class(self->selection_actions, "overlay-pill");
-  gtk_widget_add_css_class(self->selection_actions, "overlay-action-group");
-  gtk_widget_set_visible(self->selection_actions, FALSE);
+  self->selection_actions = waytator_annotate_new_selection_actions();
   self->selection_edit_button =
-    waytator_video_editor_add_selection_button(self, "waytator-text-symbolic", "Edit text",
-                                               G_CALLBACK(waytator_video_editor_edit_words_clicked));
-  waytator_video_editor_add_selection_button(self, "waytator-copy-symbolic", "Duplicate, right after it in time",
-                                             G_CALLBACK(waytator_video_editor_duplicate_clicked));
-  waytator_video_editor_add_selection_button(self, "user-trash-symbolic", "Delete",
-                                             G_CALLBACK(waytator_video_editor_delete_clicked));
+    waytator_annotate_add_selection_action(self->selection_actions, "waytator-text-symbolic", "Edit text",
+                                           G_CALLBACK(waytator_video_editor_edit_words_clicked), self);
+  waytator_annotate_add_selection_action(self->selection_actions, "waytator-copy-symbolic", "Duplicate, right after it in time",
+                                         G_CALLBACK(waytator_video_editor_duplicate_clicked), self);
+  waytator_annotate_add_selection_action(self->selection_actions, "user-trash-symbolic", "Delete",
+                                         G_CALLBACK(waytator_video_editor_delete_clicked), self);
   gtk_overlay_add_overlay(GTK_OVERLAY(self->picture_overlay), self->selection_actions);
   g_signal_connect(self->picture_overlay, "get-child-position", G_CALLBACK(waytator_video_editor_place_overlay), self);
 
@@ -2995,49 +2974,90 @@ waytator_video_editor_pitch_follows_changed(GObject    *object,
   waytator_video_editor_apply(self, &values, WAYTATOR_VIDEO_FIELD_PITCH_FOLLOWS_SPEED);
 }
 
+//what the keys do that the editor has for itself
+typedef enum {
+  WAYTATOR_VIDEO_KEY_NONE,
+  WAYTATOR_VIDEO_KEY_SELECT_ALL,
+  WAYTATOR_VIDEO_KEY_PLAY_PAUSE,
+  WAYTATOR_VIDEO_KEY_PAUSE,
+  WAYTATOR_VIDEO_KEY_SHUTTLE_FORWARD,
+  WAYTATOR_VIDEO_KEY_SHUTTLE_BACK,
+  WAYTATOR_VIDEO_KEY_STEP_FORWARD,
+  WAYTATOR_VIDEO_KEY_STEP_BACK,
+  WAYTATOR_VIDEO_KEY_START,
+  WAYTATOR_VIDEO_KEY_END,
+  WAYTATOR_VIDEO_KEY_EDGE_BEFORE,
+  WAYTATOR_VIDEO_KEY_EDGE_AFTER,
+  WAYTATOR_VIDEO_KEY_SPLIT,
+  WAYTATOR_VIDEO_KEY_DELETE,
+  WAYTATOR_VIDEO_KEY_MARK_IN,
+  WAYTATOR_VIDEO_KEY_MARK_OUT,
+  WAYTATOR_VIDEO_KEY_MUTE,
+  WAYTATOR_VIDEO_KEY_CROP,
+  WAYTATOR_VIDEO_KEY_ESCAPE,
+} WaytatorVideoKey;
+
+static WaytatorVideoKey
+waytator_video_editor_get_key(guint           keyval,
+                              GdkModifierType state)
+{
+  const GdkModifierType modifiers = state & gtk_accelerator_get_default_mod_mask();
+
+  //the capitals of the letters below, and not what else GDK has as a capital of one, like that with a dot over the I
+  if (keyval >= GDK_KEY_A && keyval <= GDK_KEY_Z)
+    keyval = gdk_keyval_to_lower(keyval);
+  if (modifiers == GDK_CONTROL_MASK)
+    return keyval == GDK_KEY_a ? WAYTATOR_VIDEO_KEY_SELECT_ALL : WAYTATOR_VIDEO_KEY_NONE;
+  if (modifiers != 0 && modifiers != GDK_SHIFT_MASK)
+    return WAYTATOR_VIDEO_KEY_NONE;
+
+  switch (keyval) {
+  case GDK_KEY_space:
+    return WAYTATOR_VIDEO_KEY_PLAY_PAUSE;
+  case GDK_KEY_k:
+    return WAYTATOR_VIDEO_KEY_PAUSE;
+  case GDK_KEY_l:
+    return WAYTATOR_VIDEO_KEY_SHUTTLE_FORWARD;
+  case GDK_KEY_j:
+    return WAYTATOR_VIDEO_KEY_SHUTTLE_BACK;
+  case GDK_KEY_Right:
+    return WAYTATOR_VIDEO_KEY_STEP_FORWARD;
+  case GDK_KEY_Left:
+    return WAYTATOR_VIDEO_KEY_STEP_BACK;
+  case GDK_KEY_Home:
+    return WAYTATOR_VIDEO_KEY_START;
+  case GDK_KEY_End:
+    return WAYTATOR_VIDEO_KEY_END;
+  case GDK_KEY_Up:
+    return WAYTATOR_VIDEO_KEY_EDGE_BEFORE;
+  case GDK_KEY_Down:
+    return WAYTATOR_VIDEO_KEY_EDGE_AFTER;
+  case GDK_KEY_s:
+    return WAYTATOR_VIDEO_KEY_SPLIT;
+  case GDK_KEY_Delete:
+  case GDK_KEY_KP_Delete:
+  case GDK_KEY_BackSpace:
+    return WAYTATOR_VIDEO_KEY_DELETE;
+  case GDK_KEY_i:
+    return WAYTATOR_VIDEO_KEY_MARK_IN;
+  case GDK_KEY_o:
+    return WAYTATOR_VIDEO_KEY_MARK_OUT;
+  case GDK_KEY_m:
+    return WAYTATOR_VIDEO_KEY_MUTE;
+  case GDK_KEY_c:
+    return WAYTATOR_VIDEO_KEY_CROP;
+  case GDK_KEY_Escape:
+    return WAYTATOR_VIDEO_KEY_ESCAPE;
+  default:
+    return WAYTATOR_VIDEO_KEY_NONE;
+  }
+}
+
 gboolean
 waytator_video_editor_claims_key(guint           keyval,
                                  GdkModifierType state)
 {
-  const GdkModifierType modifiers = state & gtk_accelerator_get_default_mod_mask();
-
-  if (modifiers == GDK_CONTROL_MASK)
-    return keyval == GDK_KEY_a || keyval == GDK_KEY_A;
-  if (modifiers != 0 && modifiers != GDK_SHIFT_MASK)
-    return FALSE;
-
-  switch (keyval) {
-  case GDK_KEY_space:
-  case GDK_KEY_k:
-  case GDK_KEY_K:
-  case GDK_KEY_l:
-  case GDK_KEY_L:
-  case GDK_KEY_j:
-  case GDK_KEY_J:
-  case GDK_KEY_Left:
-  case GDK_KEY_Right:
-  case GDK_KEY_Up:
-  case GDK_KEY_Down:
-  case GDK_KEY_Home:
-  case GDK_KEY_End:
-  case GDK_KEY_s:
-  case GDK_KEY_S:
-  case GDK_KEY_Delete:
-  case GDK_KEY_KP_Delete:
-  case GDK_KEY_BackSpace:
-  case GDK_KEY_i:
-  case GDK_KEY_I:
-  case GDK_KEY_o:
-  case GDK_KEY_O:
-  case GDK_KEY_m:
-  case GDK_KEY_M:
-  case GDK_KEY_c:
-  case GDK_KEY_C:
-  case GDK_KEY_Escape:
-    return TRUE;
-  default:
-    return FALSE;
-  }
+  return waytator_video_editor_get_key(keyval, state) != WAYTATOR_VIDEO_KEY_NONE;
 }
 
 //Alt and an arrow moves what is selected, plain arrows always move the playhead
@@ -3133,13 +3153,12 @@ waytator_video_editor_handle_key(WaytatorVideoEditor *self,
     return TRUE;
   if (modifiers == 0 && (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter))
     return waytator_video_editor_write(self);
-  if (!waytator_video_editor_claims_key(keyval, state))
-    return FALSE;
-
   video = waytator_video_editor_state(self);
-  switch (keyval) {
-  case GDK_KEY_a:
-  case GDK_KEY_A:
+  //without a default, so the compiler tells of a key that is missing here
+  switch (waytator_video_editor_get_key(keyval, state)) {
+  case WAYTATOR_VIDEO_KEY_NONE:
+    return FALSE;
+  case WAYTATOR_VIDEO_KEY_SELECT_ALL:
     //the footage while annotating would be out of sight of the tools for it
     if (self->annotating) {
       waytator_video_timeline_select_all_objects(self->timeline);
@@ -3150,23 +3169,20 @@ waytator_video_editor_handle_key(WaytatorVideoEditor *self,
     waytator_video_timeline_set_selection(self->timeline, 0, waytator_video_state_get_duration(video),
                                           WAYTATOR_VIDEO_RAIL_VIDEO);
     return TRUE;
-  case GDK_KEY_space:
+  case WAYTATOR_VIDEO_KEY_PLAY_PAUSE:
     gtk_widget_activate_action(GTK_WIDGET(self), "video.play-pause", NULL);
     return TRUE;
-  case GDK_KEY_k:
-  case GDK_KEY_K:
+  case WAYTATOR_VIDEO_KEY_PAUSE:
     waytator_video_player_pause(self->player);
     return TRUE;
-  case GDK_KEY_l:
-  case GDK_KEY_L:
+  case WAYTATOR_VIDEO_KEY_SHUTTLE_FORWARD:
     waytator_video_editor_shuttle(self, 1);
     return TRUE;
-  case GDK_KEY_j:
-  case GDK_KEY_J:
+  case WAYTATOR_VIDEO_KEY_SHUTTLE_BACK:
     waytator_video_editor_shuttle(self, -1);
     return TRUE;
-  case GDK_KEY_Left:
-  case GDK_KEY_Right: {
+  case WAYTATOR_VIDEO_KEY_STEP_FORWARD:
+  case WAYTATOR_VIDEO_KEY_STEP_BACK: {
     const int direction = keyval == GDK_KEY_Right ? 1 : -1;
 
     //shift goes a second at a time
@@ -3178,50 +3194,43 @@ waytator_video_editor_handle_key(WaytatorVideoEditor *self,
       waytator_video_player_step(self->player, direction);
     return TRUE;
   }
-  case GDK_KEY_Home:
+  case WAYTATOR_VIDEO_KEY_START:
     gtk_widget_activate_action(GTK_WIDGET(self), "video.go-start", NULL);
     return TRUE;
-  case GDK_KEY_End:
+  case WAYTATOR_VIDEO_KEY_END:
     gtk_widget_activate_action(GTK_WIDGET(self), "video.go-end", NULL);
     return TRUE;
-  case GDK_KEY_Up:
+  case WAYTATOR_VIDEO_KEY_EDGE_BEFORE:
     waytator_video_editor_jump_edge(self, -1);
     return TRUE;
-  case GDK_KEY_Down:
+  case WAYTATOR_VIDEO_KEY_EDGE_AFTER:
     waytator_video_editor_jump_edge(self, 1);
     return TRUE;
-  case GDK_KEY_s:
-  case GDK_KEY_S:
+  case WAYTATOR_VIDEO_KEY_SPLIT:
     gtk_widget_activate_action(GTK_WIDGET(self), self->joins ? "video.join" : "video.split", NULL);
     return TRUE;
-  case GDK_KEY_Delete:
-  case GDK_KEY_KP_Delete:
-  case GDK_KEY_BackSpace:
+  case WAYTATOR_VIDEO_KEY_DELETE:
     gtk_widget_activate_action(GTK_WIDGET(self), "video.delete", NULL);
     return TRUE;
-  case GDK_KEY_i:
-  case GDK_KEY_I:
+  case WAYTATOR_VIDEO_KEY_MARK_IN:
     waytator_video_editor_mark(self, TRUE);
     return TRUE;
-  case GDK_KEY_o:
-  case GDK_KEY_O:
+  case WAYTATOR_VIDEO_KEY_MARK_OUT:
     waytator_video_editor_mark(self, FALSE);
     return TRUE;
-  case GDK_KEY_m:
-  case GDK_KEY_M:
+  case WAYTATOR_VIDEO_KEY_MUTE:
     waytator_video_editor_settle_changes(self);
     if (gtk_widget_get_sensitive(GTK_WIDGET(self->sound_button)))
       gtk_switch_set_active(self->mute_switch, !gtk_switch_get_active(self->mute_switch));
     return TRUE;
-  case GDK_KEY_c:
-  case GDK_KEY_C:
+  case WAYTATOR_VIDEO_KEY_CROP:
     waytator_video_editor_set_cropping(self, !self->cropping);
     return TRUE;
-  case GDK_KEY_Escape:
+  case WAYTATOR_VIDEO_KEY_ESCAPE:
     return waytator_video_editor_escape(self);
-  default:
-    g_return_val_if_reached(FALSE);
   }
+
+  g_return_val_if_reached(FALSE);
 }
 
 //the picture has the keyboard in here

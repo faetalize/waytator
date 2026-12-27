@@ -5,6 +5,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "waytator-video-colors.h"
 #include "waytator-video-overlay.h"
 
 //the drawing is marked in runs of this many pixels that have ink in them, and the rest of a row is passed over. a pen
@@ -114,13 +115,9 @@ waytator_compose_get_colors(const AVFrame *frame,
     //the scale filter makes this of red, green and blue, whatever its size
     space = AVCOL_SPC_SMPTE170M;
   } else {
-    colors.full_range = decoded->color_range == AVCOL_RANGE_JPEG
-                     || decoded->format == AV_PIX_FMT_YUVJ420P
-                     || decoded->format == AV_PIX_FMT_YUVJ422P
-                     || decoded->format == AV_PIX_FMT_YUVJ444P;
-    //the same guess the preview makes of a video that doesn't say
+    colors.full_range = waytator_video_frame_is_full_range(decoded);
     if (space == AVCOL_SPC_UNSPECIFIED || space == AVCOL_SPC_RGB || space == AVCOL_SPC_YCGCO)
-      space = decoded->width >= 1280 || decoded->height > 576 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
+      space = waytator_video_frame_is_hd(decoded) ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
   }
 
   coefficients = av_csp_luma_coeffs_from_avcsp(space);

@@ -15,15 +15,10 @@
 //set on a button that takes the keyboard when it is clicked, for as long as it doesn't
 #define WAYTATOR_FOCUS_ON_CLICK "waytator-focus-on-click"
 
-void
-waytator_window_get_options(WaytatorWindow             *self,
-                            WaytatorVideoAnnotateStyle *options)
+static WaytatorVideoAnnotateStyle
+waytator_window_get_tool_options(WaytatorWindow *self)
 {
-  if (self->tools_lent
-      && waytator_video_editor_get_selected_style(WAYTATOR_VIDEO_EDITOR(self->video_editor), options))
-    return;
-
-  *options = (WaytatorVideoAnnotateStyle) {
+  return (WaytatorVideoAnnotateStyle) {
     .tool = self->active_tool,
     .size = self->tool_widths[self->active_tool],
     .color = self->tool_colors[self->active_tool],
@@ -32,17 +27,22 @@ waytator_window_get_options(WaytatorWindow             *self,
   };
 }
 
-//the next thing drawn on the video looks like this
+void
+waytator_window_get_options(WaytatorWindow             *self,
+                            WaytatorVideoAnnotateStyle *options)
+{
+  if (self->tools_lent
+      && waytator_video_editor_get_selected_style(WAYTATOR_VIDEO_EDITOR(self->video_editor), options))
+    return;
+
+  *options = waytator_window_get_tool_options(self);
+}
+
+//the next thing drawn on the video looks like this. nothing for an image, which goes by the window's own options
 static void
 waytator_window_update_video_style(WaytatorWindow *self)
 {
-  const WaytatorVideoAnnotateStyle style = {
-    .tool = self->active_tool,
-    .size = self->tool_widths[self->active_tool],
-    .color = self->tool_colors[self->active_tool],
-    .fill_color = self->tool_fill_colors[self->active_tool],
-    .blur_type = self->blur_type,
-  };
+  const WaytatorVideoAnnotateStyle style = waytator_window_get_tool_options(self);
 
   if (self->tools_lent)
     waytator_video_editor_set_style(WAYTATOR_VIDEO_EDITOR(self->video_editor), &style);
@@ -181,12 +181,14 @@ static void
 waytator_window_show_tools_for(WaytatorWindow *self,
                                gboolean        video)
 {
+  const WaytatorToolPlaces place = video ? WAYTATOR_TOOL_PLACE_VIDEOS : WAYTATOR_TOOL_PLACE_IMAGES;
+
   for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
     GtkToggleButton *button = waytator_window_tool_button(self, tool);
 
     if (button != NULL)
       gtk_widget_set_visible(GTK_WIDGET(button),
-                             video ? waytator_tool_works_on_videos(tool) : waytator_tool_works_on_images(tool));
+                             (waytator_tool_get_places(tool) & place) != 0);
   }
 }
 
@@ -204,7 +206,7 @@ waytator_window_first_video_tools(WaytatorWindow   *self,
   waytator_window_default_tool_colors(self, TRUE, tools->colors, tools->fill_colors);
   if (self->remember_last_tool)
     waytator_last_tool_load(tools, WAYTATOR_LAST_VIDEO_TOOL_GROUP);
-  if (!waytator_tool_works_on_videos(tools->tool))
+  if ((waytator_tool_get_places(tools->tool) & WAYTATOR_TOOL_PLACE_VIDEOS) == 0)
     tools->tool = WAYTATOR_TOOL_BRUSH;
 }
 
@@ -301,7 +303,7 @@ waytator_window_pick_video_tool(WaytatorWindow *self,
 {
   WaytatorVideoEditor *editor = WAYTATOR_VIDEO_EDITOR(self->video_editor);
 
-  if (!waytator_tool_works_on_videos(tool))
+  if ((waytator_tool_get_places(tool) & WAYTATOR_TOOL_PLACE_VIDEOS) == 0)
     return;
 
   waytator_video_editor_set_annotating(editor, TRUE);
@@ -309,8 +311,9 @@ waytator_window_pick_video_tool(WaytatorWindow *self,
     waytator_window_select_tool(self, tool);
 }
 
+//another tool, or another look for the one in hand
 void
-waytator_window_video_tool_picked(WaytatorWindow *self)
+waytator_window_tool_changed(WaytatorWindow *self)
 {
   waytator_window_update_video_style(self);
   waytator_window_show_options(self);
@@ -330,8 +333,7 @@ waytator_window_annotating_changed(GObject    *object,
 
   if (!self->tools_lent)
     waytator_window_lend_tools(self);
-  waytator_window_update_video_style(self);
-  waytator_window_show_options(self);
+  waytator_window_tool_changed(self);
   waytator_window_update_tool_ui(self);
 }
 

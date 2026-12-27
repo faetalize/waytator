@@ -568,23 +568,6 @@ waytator_window_selection_area_draw(GtkDrawingArea *area,
   waytator_annotate_draw_selection(cr, stroke, &matrix);
 }
 
-static GtkWidget *
-waytator_window_new_selection_button(WaytatorWindow *self,
-                                     const char     *icon_name,
-                                     const char     *tooltip,
-                                     GCallback       clicked)
-{
-  GtkWidget *button = gtk_button_new_from_icon_name(icon_name);
-
-  gtk_widget_set_tooltip_text(button, tooltip);
-  gtk_widget_add_css_class(button, "flat");
-  //the canvas keeps the keyboard, Delete and Escape go on working after a click
-  gtk_widget_set_focusable(button, FALSE);
-  gtk_widget_set_focus_on_click(button, FALSE);
-  g_signal_connect(button, "clicked", clicked, self);
-  return button;
-}
-
 void
 waytator_window_setup_selection(WaytatorWindow *self)
 {
@@ -600,20 +583,17 @@ waytator_window_setup_selection(WaytatorWindow *self)
                                  NULL);
   gtk_widget_set_parent(self->selection_area, GTK_WIDGET(self->canvas_view));
 
-  self->selection_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-  gtk_widget_add_css_class(self->selection_actions, "overlay-pill");
-  gtk_widget_add_css_class(self->selection_actions, "overlay-action-group");
-  gtk_widget_set_visible(self->selection_actions, FALSE);
-  self->selection_edit_button = waytator_window_new_selection_button(self,
-                                                                     "waytator-text-symbolic",
-                                                                     "Edit text",
-                                                                     G_CALLBACK(waytator_window_selection_edit_clicked));
-  gtk_box_append(GTK_BOX(self->selection_actions), self->selection_edit_button);
-  self->selection_delete_button = waytator_window_new_selection_button(self,
-                                                                       "user-trash-symbolic",
-                                                                       "Delete",
-                                                                       G_CALLBACK(waytator_window_selection_delete_clicked));
-  gtk_box_append(GTK_BOX(self->selection_actions), self->selection_delete_button);
+  self->selection_actions = waytator_annotate_new_selection_actions();
+  self->selection_edit_button = waytator_annotate_add_selection_action(self->selection_actions,
+                                                                       "waytator-text-symbolic",
+                                                                       "Edit text",
+                                                                       G_CALLBACK(waytator_window_selection_edit_clicked),
+                                                                       self);
+  self->selection_delete_button = waytator_annotate_add_selection_action(self->selection_actions,
+                                                                         "user-trash-symbolic",
+                                                                         "Delete",
+                                                                         G_CALLBACK(waytator_window_selection_delete_clicked),
+                                                                         self);
   gtk_widget_set_parent(self->selection_actions, GTK_WIDGET(self->canvas_view));
   waytator_canvas_view_set_place_func(self->canvas_view, waytator_window_place_selection, self);
 

@@ -14,6 +14,7 @@
 #include <math.h>
 
 #include "waytator-recorded-keys.h"
+#include "waytator-video-colors.h"
 #include "waytator-video-encoder.h"
 
 //decoded frames kept around the last one asked for. whatever wants frames in memory reads through the
@@ -717,25 +718,6 @@ waytator_video_av_frame_download(const AVFrame *frame)
     av_frame_free(&memory);
 
   return memory;
-}
-
-static gboolean
-waytator_video_frame_is_hd(const AVFrame *frame)
-{
-  return frame->width >= 1280 || frame->height > 576;
-}
-
-static gboolean
-waytator_video_frame_is_full_range(const AVFrame *frame)
-{
-  switch (frame->format) {
-  case AV_PIX_FMT_YUVJ420P:
-  case AV_PIX_FMT_YUVJ422P:
-  case AV_PIX_FMT_YUVJ444P:
-    return TRUE;
-  default:
-    return frame->color_range == AVCOL_RANGE_JPEG;
-  }
 }
 
 #if GTK_CHECK_VERSION(4, 16, 0)

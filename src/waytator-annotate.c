@@ -445,3 +445,32 @@ waytator_annotate_draw_group(cairo_t                  *cr,
   waytator_annotate_stroke_path(cr, TRUE);
   cairo_restore(cr);
 }
+
+GtkWidget *
+waytator_annotate_new_selection_actions(void)
+{
+  GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+
+  gtk_widget_add_css_class(actions, "overlay-pill");
+  gtk_widget_add_css_class(actions, "overlay-action-group");
+  gtk_widget_set_visible(actions, FALSE);
+  return actions;
+}
+
+GtkWidget *
+waytator_annotate_add_selection_action(GtkWidget  *actions,
+                                       const char *icon_name,
+                                       const char *tooltip,
+                                       GCallback   clicked,
+                                       gpointer    user_data)
+{
+  GtkWidget *button = gtk_button_new_from_icon_name(icon_name);
+
+  gtk_widget_set_tooltip_text(button, tooltip);
+  gtk_widget_add_css_class(button, "flat");
+  gtk_widget_set_focusable(button, FALSE);
+  gtk_widget_set_focus_on_click(button, FALSE);
+  g_signal_connect(button, "clicked", clicked, user_data);
+  gtk_box_append(GTK_BOX(actions), button);
+  return button;
+}

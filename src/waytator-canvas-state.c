@@ -383,10 +383,7 @@ waytator_window_tool_toggled(GtkToggleButton *button,
   if (!self->swapping_tools && !self->tools_lent && self->active_tool != WAYTATOR_TOOL_SELECT)
     waytator_window_clear_selection(self);
 
-  if (self->tools_lent)
-    waytator_window_video_tool_picked(self);
-  else
-    waytator_window_show_options(self);
+  waytator_window_tool_changed(self);
   waytator_window_update_tool_ui(self);
   waytator_window_report_tool(self);
   waytator_window_update_canvas_cursor(self);
@@ -499,7 +496,7 @@ waytator_window_select_tool(WaytatorWindow *self,
 
   //a button that is hidden is one of a tool there is nothing here to use on
   if (button == NULL
-      || !(self->tools_lent ? waytator_tool_works_on_videos(tool) : waytator_tool_works_on_images(tool)))
+      || (waytator_tool_get_places(tool) & (self->tools_lent ? WAYTATOR_TOOL_PLACE_VIDEOS : WAYTATOR_TOOL_PLACE_IMAGES)) == 0)
     return;
 
   //already active, the button won't toggle

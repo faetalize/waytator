@@ -53,10 +53,14 @@ WaytatorToolBehaviour waytator_tool_behaviour(WaytatorTool tool);
 //work of the tools it doesn't, so its handlers leave their state alone
 gboolean waytator_tool_uses_draw_gesture(WaytatorTool tool);
 
-//whether a tool is there for images, and for videos. one that isn't has no button, and its key does whatever it would
-//do without the tool
-gboolean waytator_tool_works_on_images(WaytatorTool tool);
-gboolean waytator_tool_works_on_videos(WaytatorTool tool);
+typedef enum {
+  WAYTATOR_TOOL_PLACE_IMAGES = 1 << 0,
+  WAYTATOR_TOOL_PLACE_VIDEOS = 1 << 1,
+  WAYTATOR_TOOL_PLACE_ANY = WAYTATOR_TOOL_PLACE_IMAGES | WAYTATOR_TOOL_PLACE_VIDEOS,
+} WaytatorToolPlaces;
+
+//what a tool is there for. where it isn't it has no button, and its key does whatever it would do without the tool
+WaytatorToolPlaces waytator_tool_get_places(WaytatorTool tool);
 
 //the pressure a tool draws with from one event, or -1 for none. has_axis and value are what gdk_event_get_axis
 //gave, tool_axes the axes the pen says it has, or GDK_AXIS_FLAG_PRESSURE when there is no pen to ask

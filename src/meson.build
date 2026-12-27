@@ -156,6 +156,7 @@ waytator_sources = files(
   'waytator-video-blur.h',
   'waytator-video-cache.c',
   'waytator-video-cache.h',
+  'waytator-video-colors.h',
   'waytator-video-compose.h',
   'waytator-video-copy.c',
   'waytator-video-copy.h',

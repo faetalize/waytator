@@ -135,48 +135,23 @@ waytator_tool_uses_draw_gesture(WaytatorTool tool)
   g_return_val_if_reached(TRUE);
 }
 
-gboolean
-waytator_tool_works_on_images(WaytatorTool tool)
+WaytatorToolPlaces
+waytator_tool_get_places(WaytatorTool tool)
 {
   switch (tool) {
-  case WAYTATOR_TOOL_PAN:
   case WAYTATOR_TOOL_SELECT:
-  case WAYTATOR_TOOL_CROP:
   case WAYTATOR_TOOL_BRUSH:
   case WAYTATOR_TOOL_MARKER:
-  case WAYTATOR_TOOL_ERASER:
   case WAYTATOR_TOOL_RECTANGLE:
   case WAYTATOR_TOOL_CIRCLE:
   case WAYTATOR_TOOL_LINE:
   case WAYTATOR_TOOL_ARROW:
-  case WAYTATOR_TOOL_OCR:
   case WAYTATOR_TOOL_TEXT:
   case WAYTATOR_TOOL_BLUR:
-  case WAYTATOR_TOOL_COLOR:
-    return TRUE;
+    return WAYTATOR_TOOL_PLACE_ANY;
   //shows which keys are pressed as a video goes along, a picture has no such moment
   case WAYTATOR_TOOL_KEYS:
-    return FALSE;
-  }
-
-  g_return_val_if_reached(FALSE);
-}
-
-gboolean
-waytator_tool_works_on_videos(WaytatorTool tool)
-{
-  switch (tool) {
-  case WAYTATOR_TOOL_SELECT:
-  case WAYTATOR_TOOL_BRUSH:
-  case WAYTATOR_TOOL_MARKER:
-  case WAYTATOR_TOOL_RECTANGLE:
-  case WAYTATOR_TOOL_CIRCLE:
-  case WAYTATOR_TOOL_LINE:
-  case WAYTATOR_TOOL_ARROW:
-  case WAYTATOR_TOOL_TEXT:
-  case WAYTATOR_TOOL_BLUR:
-  case WAYTATOR_TOOL_KEYS:
-    return TRUE;
+    return WAYTATOR_TOOL_PLACE_VIDEOS;
   //the video editor fits the picture to its view and crops and turns it itself. an eraser would take out an annotation
   //for all of its time, which Delete does where it can be seen
   case WAYTATOR_TOOL_PAN:
@@ -184,8 +159,8 @@ waytator_tool_works_on_videos(WaytatorTool tool)
   case WAYTATOR_TOOL_ERASER:
   case WAYTATOR_TOOL_OCR:
   case WAYTATOR_TOOL_COLOR:
-    return FALSE;
+    return WAYTATOR_TOOL_PLACE_IMAGES;
   }
 
-  g_return_val_if_reached(FALSE);
+  g_return_val_if_reached(0);
 }

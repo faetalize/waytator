@@ -91,4 +91,13 @@ gboolean waytator_annotate_get_group_area(const WaytatorStroke *const *strokes,
 void waytator_annotate_draw_group(cairo_t                  *cr,
                                   const WaytatorSelectArea *area);
 
+//the buttons beside what is selected, hidden at first
+GtkWidget *waytator_annotate_new_selection_actions(void);
+//adds one to them, which leaves the keyboard with the picture: Delete, Escape and Enter go on working after a click
+GtkWidget *waytator_annotate_add_selection_action(GtkWidget  *actions,
+                                                  const char *icon_name,
+                                                  const char *tooltip,
+                                                  GCallback   clicked,
+                                                  gpointer    user_data);
+
 G_END_DECLS
