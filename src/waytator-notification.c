@@ -338,11 +338,16 @@ waytator_notification_show(WaytatorNotification *notification,
 void
 waytator_notification_post(WaytatorNotification *notification,
                            const char           *summary,
-                           const char           *body)
+                           const char           *body,
+                           gboolean              passing)
 {
+  GVariantBuilder hints;
   g_autofree char *body_text = waytator_notification_body_text(body,
                                                                waytator_notification_body_markup(notification->connection));
 
+  g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+  if (passing)
+    g_variant_builder_add(&hints, "{sv}", "transient", g_variant_new_boolean(TRUE));
   g_dbus_connection_call(notification->connection,
                          WAYTATOR_NOTIFICATIONS_NAME,
                          WAYTATOR_NOTIFICATIONS_PATH,
@@ -355,7 +360,7 @@ waytator_notification_post(WaytatorNotification *notification,
                                        summary,
                                        body_text,
                                        NULL,
-                                       NULL,
+                                       &hints,
                                        -1),
                          NULL,
                          G_DBUS_CALL_FLAGS_NONE,

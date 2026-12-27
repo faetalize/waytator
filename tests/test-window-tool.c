@@ -137,6 +137,34 @@ test_button_mid_stroke_asks_for_text(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//the fill picked for the shapes is no plate under a text on an image, which has none
+static void
+test_a_text_has_no_plate(void)
+{
+  WaytatorWindow *window = test_window_with_image();
+  const GdkRGBA blue = { 0.0f, 0.0f, 1.0f, 1.0f };
+
+  test_show(window);
+  gtk_toggle_button_set_active(window->rectangle_tool_button, TRUE);
+  gtk_color_dialog_button_set_rgba(window->fill_color_button, &blue);
+  gtk_toggle_button_set_active(window->text_tool_button, TRUE);
+  g_assert_false(gtk_widget_get_visible(GTK_WIDGET(window->fill_color_button)));
+  test_begin_drag(window);
+  g_assert_nonnull(window->current_stroke);
+  g_assert_cmpint(window->current_stroke->tool, ==, WAYTATOR_TOOL_TEXT);
+  g_assert_cmpfloat(window->current_stroke->fill_a, ==, 0.0);
+  test_end_without_point(window->draw_gesture);
+  gtk_popover_popdown(GTK_POPOVER(test_find_popover(window)));
+  while (test_find_popover(window) != NULL)
+    g_main_context_iteration(NULL, TRUE);
+
+  gtk_toggle_button_set_active(window->rectangle_tool_button, TRUE);
+  test_begin_drag(window);
+  g_assert_cmpfloat(window->current_stroke->fill_a, ==, 1.0);
+  test_end_without_point(window->draw_gesture);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 //a finger's end reaches the pan gestures too, whatever the tool. called off, its blur takes its undo step along
 static void
 test_finger_blur_called_off_leaves_no_step(void)
@@ -980,6 +1008,63 @@ test_autosave_needs_a_folder(void)
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+//Keys is a tool for videos. an image has no button for it and leaves its key to whatever else is on it, also when it
+//was the last tool of a window with a video
+static void
+test_keys_is_not_for_images(void)
+{
+  g_autofree char *path = waytator_settings_path();
+  g_autofree char *folder = g_path_get_dirname(path);
+  const WaytatorShortcut keys = WAYTATOR_SHORTCUT_TOOL_FIRST + WAYTATOR_TOOL_KEYS;
+  const WaytatorShortcut color = WAYTATOR_SHORTCUT_COLOR_FIRST + 2;
+  WaytatorWindow *window;
+  GtkWidget *dialog;
+  GtkWidget *row;
+
+  g_assert_cmpint(g_mkdir_with_parents(folder, 0700), ==, 0);
+  g_assert_true(g_file_set_contents(path,
+                                    "[preferences]\nremember_last_tool=true\n\n"
+                                    "[" WAYTATOR_LAST_TOOL_GROUP "]\ntool=keys\nkeys_width=60\n",
+                                    -1,
+                                    NULL));
+  window = test_window_with_image();
+  g_assert_cmpfloat(window->tool_widths[WAYTATOR_TOOL_KEYS], ==, 60.0);
+
+  g_assert_cmpstr(waytator_window_shortcut_accel(window, keys), ==, "y");
+  g_assert_false(test_key(window, "key-pressed", GDK_KEY_y, 29, 0));
+  waytator_window_select_tool(window, WAYTATOR_TOOL_KEYS);
+  g_assert_cmpint(window->active_tool, ==, WAYTATOR_TOOL_BRUSH);
+
+  g_free(window->shortcut_accels[color]);
+  window->shortcut_accels[color] = g_strdup("y");
+  g_assert_true(test_key(window, "key-pressed", GDK_KEY_y, 29, 0));
+  g_assert_true(waytator_window_same_color(&window->tool_colors[WAYTATOR_TOOL_BRUSH], &window->palette_colors[2]));
+
+  //so nothing holds that key here, and the color's button still says it works
+  g_assert_cmpint(waytator_window_shortcut_conflict(window, color, TRUE), ==, -1);
+  waytator_window_update_tool_shortcut_hints(window);
+  g_assert_cmpstr(gtk_widget_get_tooltip_text(window->palette_buttons[2]), ==, "Pinned color 3 (Y)");
+
+  //its key is set with the others, and the rows say where it works and where it takes a key from something else
+  gtk_widget_activate_action(GTK_WIDGET(window), "win.preferences", NULL);
+  dialog = GTK_WIDGET(adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(window)));
+  row = test_find_row(dialog, "Keys");
+  g_assert_nonnull(row);
+  g_assert_cmpstr(adw_action_row_get_subtitle(ADW_ACTION_ROW(row)), ==, "Only in videos");
+  row = test_find_row(dialog, "Color 3");
+  g_assert_nonnull(row);
+  g_assert_cmpstr(adw_action_row_get_subtitle(ADW_ACTION_ROW(row)), ==, "Already used by Keys in videos");
+
+  //one that has the key everywhere comes before it, though it is later in the list
+  g_free(window->shortcut_accels[WAYTATOR_SHORTCUT_SIZE_DECREASE]);
+  window->shortcut_accels[WAYTATOR_SHORTCUT_SIZE_DECREASE] = g_strdup("y");
+  g_assert_cmpint(waytator_window_shortcut_conflict(window, color, TRUE), ==, WAYTATOR_SHORTCUT_SIZE_DECREASE);
+  g_assert_cmpint(waytator_window_shortcut_conflict(window, color, FALSE), ==, WAYTATOR_SHORTCUT_SIZE_DECREASE);
+
+  gtk_window_destroy(GTK_WINDOW(window));
+  test_forget_settings();
+}
+
 //a pinned color's dot is edged in the color of the text around it, so a white one still shows on the light
 //Preferences page as a black one does on the dark toolbar
 static void
@@ -1044,6 +1129,7 @@ test_add_all(void)
   g_test_add_func("/window-tool/button-mid-stroke-finishes-brush", test_button_mid_stroke_finishes_brush);
   g_test_add_func("/window-tool/button-mid-stroke-merges-blur", test_button_mid_stroke_merges_blur);
   g_test_add_func("/window-tool/button-mid-stroke-asks-for-text", test_button_mid_stroke_asks_for_text);
+  g_test_add_func("/window-tool/a-text-has-no-plate", test_a_text_has_no_plate);
   g_test_add_func("/window-tool/finger-blur-called-off-leaves-no-step", test_finger_blur_called_off_leaves_no_step);
   g_test_add_func("/window-tool/finger-select-back-leaves-no-step", test_finger_select_back_leaves_no_step);
   g_test_add_func("/window-tool/pen-calls-off-select-drag-beside-image", test_pen_calls_off_select_drag_beside_image);
@@ -1072,6 +1158,7 @@ test_add_all(void)
   g_test_add_func("/window-tool/palette-fit", test_palette_fit);
   g_test_add_func("/window-tool/palette-takes-over-primary", test_palette_takes_over_primary);
   g_test_add_func("/window-tool/autosave-needs-a-folder", test_autosave_needs_a_folder);
+  g_test_add_func("/window-tool/keys-is-not-for-images", test_keys_is_not_for_images);
   g_test_add_func("/window-tool/swatch-edge-follows-text", test_swatch_edge_follows_text);
 }
 

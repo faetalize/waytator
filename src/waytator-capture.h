@@ -33,6 +33,7 @@ void waytator_capture_early_take_async(WaytatorCaptureEarly *early,
 //one nobody takes is let go, whatever it captures is thrown away
 void waytator_capture_early_unref(WaytatorCaptureEarly *early);
 
+gboolean waytator_capture_is_on_gnome(void);
 //true on GNOME, where a capture is taken in GNOME's own screenshot UI rather than waytator's overlay
 gboolean waytator_capture_uses_gnome_ui(void);
 //opens GNOME's screenshot UI, the result is what was taken there and the file GNOME saved it to.

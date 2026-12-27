@@ -36,6 +36,11 @@ typedef struct {
   //the most pictures a second a recording has, 30 or 60
   int recording_rate;
   gboolean recording_show_pointer;
+  //the shortcuts below go on a recording when they are pressed, which asks for the password at its start
+  gboolean recording_show_shortcuts;
+  //the user's own shortcuts, ended by NULL, each as waytator_keys_print_with_label writes it. never NULL. the file can be
+  //written by hand, so what is in them is only known once waytator_shortcut_listener_check took it
+  char **recording_shortcuts;
   //how fast the pointer goes in the capture overlay while shift is held, 1 being its usual speed
   double capture_brake_speed;
   gboolean floating_controls_blur;
@@ -48,6 +53,8 @@ typedef struct {
 
 //whether a capture is written to the screenshot folder as soon as it is taken
 gboolean waytator_settings_screenshot_autosaves(const WaytatorSettings *settings);
+//whether a recording has the shortcuts on it that are pressed meanwhile, which takes a list of them
+gboolean waytator_settings_recording_shows_shortcuts(const WaytatorSettings *settings);
 char *waytator_settings_path(void);
 void waytator_settings_init(WaytatorSettings *settings);
 void waytator_settings_clear(WaytatorSettings *settings);

@@ -30,6 +30,9 @@ WaytatorPenInput waytator_pen_input_classify(gboolean          has_tool,
                                              gboolean          pointer_emulated,
                                              guint32           time);
 
+//the same from what an event says
+WaytatorPenInput waytator_pen_input_classify_event(GdkEvent *event);
+
 //TRUE when the window should switch to *tool
 gboolean waytator_pen_eraser_step(WaytatorPenEraser *pen,
                                   WaytatorPenInput   input,

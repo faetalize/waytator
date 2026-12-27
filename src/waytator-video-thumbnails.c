@@ -5,6 +5,8 @@
 #include <libswscale/swscale.h>
 #include <math.h>
 
+#include "waytator-video-colors.h"
+
 //what the thumbnails may take, the ones looked at least recently go first
 #define WAYTATOR_VIDEO_THUMBNAILS_BUDGET ((gsize) 64 * 1024 * 1024)
 //"updated" comes at most this often
@@ -186,14 +188,11 @@ waytator_video_thumbnails_make(WaytatorVideoThumbnails *self,
   //scaled the way it was decoded, then turned upright
   const int scaled_width = turns % 2 ? self->height : self->width;
   const int scaled_height = turns % 2 ? self->width : self->height;
-  const gboolean hd = picture->width >= 1280 || picture->height > 576;
+  const gboolean hd = waytator_video_frame_is_hd(picture);
   const int colorspace = picture->colorspace != AVCOL_SPC_UNSPECIFIED
                        ? picture->colorspace
                        : (hd ? SWS_CS_ITU709 : SWS_CS_ITU601);
-  const gboolean full_range = picture->color_range == AVCOL_RANGE_JPEG
-                           || picture->format == AV_PIX_FMT_YUVJ420P
-                           || picture->format == AV_PIX_FMT_YUVJ422P
-                           || picture->format == AV_PIX_FMT_YUVJ444P;
+  const gboolean full_range = waytator_video_frame_is_full_range(picture);
   g_autoptr(GBytes) bytes = NULL;
   int stride = scaled_width * 4;
   guint8 *pixels;

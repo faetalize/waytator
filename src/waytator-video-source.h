@@ -39,6 +39,9 @@ gint64 waytator_video_source_get_audio_offset(WaytatorVideoSource *source);
 gint64 waytator_video_source_get_start_time(WaytatorVideoSource *source);
 //e.g. "h264", for the export to tell what it is starting from
 const char *waytator_video_source_get_codec_name(WaytatorVideoSource *source);
+//the shortcuts pressed while the video was recorded, a list of waytator-recorded-keys.h in source times, sorted and all inside
+//the video. empty for a video without any, never NULL. stays the source's
+const GArray *waytator_video_source_get_recorded_keys(WaytatorVideoSource *source);
 
 //one decoded frame. holds the picture for as long as anything holds the frame
 typedef struct _WaytatorVideoFrame WaytatorVideoFrame;
@@ -50,6 +53,9 @@ guint waytator_video_frame_get_index(WaytatorVideoFrame *frame);
 //gpu when it was decoded there and gtk can take it from there, otherwise it goes through memory. main
 //thread only, the texture is kept for next time
 GdkTexture *waytator_video_frame_get_texture(WaytatorVideoFrame *frame);
+//lets go of the texture of a frame that no longer shows, and with it of the copies GTK keeps on the gpu for as long as a
+//texture lasts. the frame itself can stay with the decoder and get another one. main thread only
+void waytator_video_frame_drop_texture(WaytatorVideoFrame *frame);
 //the decoded picture as ffmpeg has it, for the export
 AVFrame *waytator_video_frame_get_av_frame(WaytatorVideoFrame *frame);
 //quarter turns clockwise a decoded picture needs to be upright

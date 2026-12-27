@@ -45,6 +45,19 @@ waytator_pen_input_classify(gboolean          has_tool,
   }
 }
 
+WaytatorPenInput
+waytator_pen_input_classify_event(GdkEvent *event)
+{
+  GdkDeviceTool *tool = gdk_event_get_device_tool(event);
+  GdkDevice *device = gdk_event_get_device(event);
+
+  return waytator_pen_input_classify(tool != NULL,
+                                     tool != NULL ? gdk_device_tool_get_tool_type(tool) : GDK_DEVICE_TOOL_TYPE_UNKNOWN,
+                                     device != NULL ? gdk_device_get_source(device) : GDK_SOURCE_KEYBOARD,
+                                     gdk_event_get_pointer_emulated(event),
+                                     gdk_event_get_time(event));
+}
+
 gboolean
 waytator_pen_eraser_step(WaytatorPenEraser *pen,
                          WaytatorPenInput   input,

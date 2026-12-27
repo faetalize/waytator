@@ -32,10 +32,12 @@ void waytator_notification_show(WaytatorNotification *notification,
                                 const char           *body,
                                 const char *const    *actions,
                                 const char           *image_path);
-//a notification nobody answers, for a failure. it is neither listened to nor waited for
+//a notification nobody answers, for a failure or, with passing, for something under way, which the desktop doesn't keep to
+//be read later. it is neither listened to nor waited for
 void waytator_notification_post(WaytatorNotification *notification,
                                 const char           *summary,
-                                const char           *body);
+                                const char           *body,
+                                gboolean              passing);
 //for an action that takes a moment to finish: the notification is no longer listened to and nothing times it
 //out, gone is not called
 void waytator_notification_stop_listening(WaytatorNotification *notification);

@@ -13,6 +13,7 @@
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/opt.h>
+#include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 #include <math.h>
 #include <sys/stat.h>
@@ -20,7 +21,9 @@
 
 #include "waytator-video-audio.h"
 #include "waytator-video-cache.h"
+#include "waytator-video-compose.h"
 #include "waytator-video-encoder.h"
+#include "waytator-video-place.h"
 
 //room left under a size limit for what the container adds
 #define WAYTATOR_EXPORT_SIZE_MARGIN 0.94
@@ -28,6 +31,8 @@
 #define WAYTATOR_EXPORT_MIN_BITS_PER_PIXEL 0.04
 //a keyframe every this many seconds, so players can seek the result quickly
 #define WAYTATOR_EXPORT_KEYFRAME_SECONDS 2
+//more than this makes 4K no faster, and each takes up its own memory on the gpu
+#define WAYTATOR_EXPORT_PICTURES_AHEAD 4
 //one graph per way a frame can be turned and flipped, and per kind of frame coming in
 #define WAYTATOR_EXPORT_MAX_GRAPHS 16
 
@@ -57,13 +62,20 @@ typedef struct {
 typedef struct {
   AVFilterGraph *graph;
   AVFilterContext *source;
-  AVFilterContext *palette_source;
   AVFilterContext *sink;
   const char *direction;
   enum AVPixelFormat format;
   int width;
   int height;
 } WaytatorExportGraph;
+
+//what finds the colours of a GIF made without gifski, or what puts its pictures in them. one for the whole video, after
+//the graphs above, so the colours are those of every segment however it is flipped
+typedef struct {
+  AVFilterGraph *graph;
+  AVFilterContext *source;
+  AVFilterContext *sink;
+} WaytatorExportPaletteGraph;
 
 typedef enum {
   //what the encoder writes
@@ -90,12 +102,20 @@ typedef struct {
   WaytatorVideoDecoder *decoder;
   WaytatorExportGraph graphs[WAYTATOR_EXPORT_MAX_GRAPHS];
   guint n_graphs;
-  char *graph_tail;
+  WaytatorExportPaletteGraph palette_graph;
   AVFrame *palette;
-  //the last frame out of the filters, for slow motion that shows a source frame more than once
+  //pictures on the gpu for frames that are finished in memory while va-api encodes
+  AVBufferRef *uploads;
+  //what draws the annotations, once there are any to draw
+  WaytatorVideoComposer *composer;
+  //where a frame on the gpu is copied to be drawn on
+  AVFrame *memory;
+  //the last finished picture, for slow motion that shows a source frame more than once. it has the annotations on it, so
+  //it is only good for as long as the same ones show
   AVFrame *repeat_frame;
   guint repeat_index;
   const char *repeat_direction;
+  GArray *repeat_objects;
 
   AVFormatContext *muxer;
   AVCodecContext *video_encoder;
@@ -419,14 +439,30 @@ waytator_export_clear_graphs(WaytatorExporter *exporter)
     waytator_export_graph_clear(&exporter->graphs[i]);
   exporter->n_graphs = 0;
   av_frame_free(&exporter->repeat_frame);
+  g_clear_pointer(&exporter->repeat_objects, g_array_unref);
 }
 
-//the filters a frame goes through: crop, scale, turn and flip, and whatever the encoder needs after
+static void
+waytator_export_clear_palette_graph(WaytatorExporter *exporter)
+{
+  avfilter_graph_free(&exporter->palette_graph.graph);
+  memset(&exporter->palette_graph, 0, sizeof exporter->palette_graph);
+}
+
+//whether the gpu turns and flips a picture right. its pictures are padded to whole blocks of 16 pixels, and Mesa turns
+//one over with the padding, so the picture moves by as much and a strip of the padding shows. that is so for a 1080p
+//video
+static gboolean
+waytator_export_turns_on_gpu(const WaytatorExportPlan *plan)
+{
+  return plan->scaled_width % 16 == 0 && plan->scaled_height % 16 == 0;
+}
+
+//the filters a frame goes through: crop, scale, turn and flip, and the format the picture is finished in
 static char *
 waytator_export_graph_description(WaytatorExporter  *exporter,
                                   const char        *direction,
-                                  enum AVPixelFormat format,
-                                  WaytatorExportPass pass)
+                                  enum AVPixelFormat format)
 {
   const WaytatorExportPlan *plan = &exporter->plan;
   const char *software = waytator_export_software_direction(direction);
@@ -436,8 +472,10 @@ waytator_export_graph_description(WaytatorExporter  *exporter,
     //the crop rides along on the frame, and scaling on the gpu is what applies it
     g_string_append_printf(description, "scale_vaapi=w=%d:h=%d:format=nv12",
                            plan->scaled_width, plan->scaled_height);
-    if (direction != NULL)
+    if (direction != NULL && waytator_export_turns_on_gpu(plan))
       g_string_append_printf(description, ",transpose_vaapi=dir=%s", direction);
+    else if (direction != NULL)
+      g_string_append_printf(description, ",hwdownload,format=nv12,%s", software);
     return g_string_free(g_steal_pointer(&description), FALSE);
   }
 
@@ -446,15 +484,10 @@ waytator_export_graph_description(WaytatorExporter  *exporter,
     g_string_append_printf(description, ",%s", software);
 
   if (exporter->profile->codec == WAYTATOR_VIDEO_CODEC_GIF) {
-    if (exporter->gif_folder != NULL)
-      g_string_append(description, ",format=rgba");
-    else if (pass == WAYTATOR_EXPORT_PASS_PALETTE)
-      g_string_append(description, ",format=rgb24,palettegen=stats_mode=diff");
-    else
-      g_string_append(description, ",format=rgb24[picture];[picture][palette]paletteuse=dither=sierra2_4a:diff_mode=rectangle");
-  } else if (plan->vaapi_encode) {
-    g_string_append(description, ",format=nv12,hwupload");
+    //gifski keeps what is see-through, ffmpeg's palettes don't
+    g_string_append(description, exporter->gif_folder != NULL ? ",format=rgba" : ",format=rgb24");
   } else if (exporter->choice.device != NULL) {
+    //va-api gets it on the gpu after the filters, see waytator_export_finish_picture
     g_string_append(description, ",format=nv12");
   } else {
     g_string_append(description, ",format=yuv420p");
@@ -463,18 +496,31 @@ waytator_export_graph_description(WaytatorExporter  *exporter,
   return g_string_free(g_steal_pointer(&description), FALSE);
 }
 
+//takes the parameters over
+static int
+waytator_export_add_source(AVFilterGraph         *graph,
+                           const char            *name,
+                           AVBufferSrcParameters *parameters,
+                           AVFilterContext      **source)
+{
+  int code;
+
+  *source = avfilter_graph_alloc_filter(graph, avfilter_get_by_name("buffer"), name);
+  code = *source != NULL ? av_buffersrc_parameters_set(*source, parameters) : AVERROR(ENOMEM);
+  av_free(parameters);
+  return code >= 0 ? avfilter_init_str(*source, NULL) : code;
+}
+
 static WaytatorExportGraph *
-waytator_export_get_graph(WaytatorExporter  *exporter,
-                          const AVFrame     *frame,
-                          const char        *direction,
-                          WaytatorExportPass pass,
-                          GError           **error)
+waytator_export_get_graph(WaytatorExporter *exporter,
+                          const AVFrame    *frame,
+                          const char       *direction,
+                          GError          **error)
 {
   WaytatorExportGraph *graph;
   AVBufferSrcParameters *parameters;
   AVFilterInOut *inputs = NULL;
   AVFilterInOut *outputs = NULL;
-  AVFilterInOut *palette_output = NULL;
   g_autofree char *description = NULL;
   int code;
 
@@ -498,7 +544,6 @@ waytator_export_get_graph(WaytatorExporter  *exporter,
   graph->graph = avfilter_graph_alloc();
 
   //everything at once, a frame on the gpu can't be described without its frames context
-  graph->source = avfilter_graph_alloc_filter(graph->graph, avfilter_get_by_name("buffer"), "in");
   parameters = av_buffersrc_parameters_alloc();
   parameters->format = frame->format;
   parameters->width = frame->width;
@@ -510,10 +555,7 @@ waytator_export_get_graph(WaytatorExporter  *exporter,
   parameters->color_space = frame->colorspace;
   parameters->color_range = frame->color_range;
 #endif
-  code = graph->source != NULL ? av_buffersrc_parameters_set(graph->source, parameters) : AVERROR(ENOMEM);
-  av_free(parameters);
-  if (code >= 0)
-    code = avfilter_init_str(graph->source, NULL);
+  code = waytator_export_add_source(graph->graph, "in", parameters, &graph->source);
   if (code < 0)
     goto failed;
 
@@ -522,7 +564,7 @@ waytator_export_get_graph(WaytatorExporter  *exporter,
   if (code < 0)
     goto failed;
 
-  description = waytator_export_graph_description(exporter, direction, frame->format, pass);
+  description = waytator_export_graph_description(exporter, direction, frame->format);
   outputs = avfilter_inout_alloc();
   inputs = avfilter_inout_alloc();
   outputs->name = av_strdup("in");
@@ -530,50 +572,15 @@ waytator_export_get_graph(WaytatorExporter  *exporter,
   inputs->name = av_strdup("out");
   inputs->filter_ctx = graph->sink;
 
-  //a GIF made without gifski gets its colours from the palette found in the first pass
-  if (exporter->palette != NULL && pass == WAYTATOR_EXPORT_PASS_FINAL) {
-    g_autofree char *palette_arguments = g_strdup_printf("video_size=%dx%d:pix_fmt=%d:time_base=1/1",
-                                                         exporter->palette->width,
-                                                         exporter->palette->height,
-                                                         exporter->palette->format);
-
-    code = avfilter_graph_create_filter(&graph->palette_source, avfilter_get_by_name("buffer"), "palette",
-                                        palette_arguments, NULL, graph->graph);
-    if (code < 0)
-      goto failed;
-
-    palette_output = avfilter_inout_alloc();
-    palette_output->name = av_strdup("palette");
-    palette_output->filter_ctx = graph->palette_source;
-    outputs->next = palette_output;
-  }
-
   code = avfilter_graph_parse_ptr(graph->graph, description, &inputs, &outputs, NULL);
   avfilter_inout_free(&inputs);
   avfilter_inout_free(&outputs);
   if (code < 0)
     goto failed;
 
-  //hwupload takes the encoder's device
-  if (exporter->plan.vaapi_encode) {
-    for (unsigned i = 0; i < graph->graph->nb_filters; i++)
-      graph->graph->filters[i]->hw_device_ctx = av_buffer_ref(exporter->choice.device);
-  }
-
   code = avfilter_graph_config(graph->graph, NULL);
   if (code < 0)
     goto failed;
-
-  if (graph->palette_source != NULL) {
-    AVFrame *palette = av_frame_clone(exporter->palette);
-
-    code = av_buffersrc_add_frame(graph->palette_source, palette);
-    av_frame_free(&palette);
-    if (code >= 0)
-      code = av_buffersrc_add_frame(graph->palette_source, NULL);
-    if (code < 0)
-      goto failed;
-  }
 
   return graph;
 
@@ -586,6 +593,188 @@ failed:
   return NULL;
 }
 
+//sets up what takes the pictures of a GIF from pictures, the end of the filters they come out of: with no palette yet
+//it finds one in them, and with one it puts them in its colours
+static gboolean
+waytator_export_open_palette_graph(WaytatorExporter *exporter,
+                                   AVFilterContext  *pictures,
+                                   GError          **error)
+{
+  WaytatorExportPaletteGraph *graph = &exporter->palette_graph;
+  AVBufferSrcParameters *parameters = av_buffersrc_parameters_alloc();
+  AVFilterContext *palette_source = NULL;
+  AVFilterInOut *inputs = NULL;
+  AVFilterInOut *outputs = NULL;
+  AVFrame *palette;
+  int code;
+
+  graph->graph = avfilter_graph_alloc();
+  parameters->format = av_buffersink_get_format(pictures);
+  parameters->width = av_buffersink_get_w(pictures);
+  parameters->height = av_buffersink_get_h(pictures);
+  parameters->time_base = av_inv_q(exporter->plan.rate);
+  parameters->sample_aspect_ratio = (AVRational) { 1, 1 };
+#if LIBAVFILTER_VERSION_INT >= AV_VERSION_INT(10, 4, 100)
+  parameters->color_space = av_buffersink_get_colorspace(pictures);
+  parameters->color_range = av_buffersink_get_color_range(pictures);
+#endif
+  code = waytator_export_add_source(graph->graph, "picture", parameters, &graph->source);
+  if (code >= 0)
+    code = avfilter_graph_create_filter(&graph->sink, avfilter_get_by_name("buffersink"), "out",
+                                        NULL, NULL, graph->graph);
+  if (code < 0)
+    goto done;
+
+  outputs = avfilter_inout_alloc();
+  inputs = avfilter_inout_alloc();
+  outputs->name = av_strdup("picture");
+  outputs->filter_ctx = graph->source;
+  inputs->name = av_strdup("out");
+  inputs->filter_ctx = graph->sink;
+
+  if (exporter->palette != NULL) {
+    parameters = av_buffersrc_parameters_alloc();
+    parameters->format = exporter->palette->format;
+    parameters->width = exporter->palette->width;
+    parameters->height = exporter->palette->height;
+    parameters->time_base = (AVRational) { 1, 1 };
+#if LIBAVFILTER_VERSION_INT >= AV_VERSION_INT(10, 4, 100)
+    parameters->color_space = exporter->palette->colorspace;
+    parameters->color_range = exporter->palette->color_range;
+#endif
+    code = waytator_export_add_source(graph->graph, "palette", parameters, &palette_source);
+    if (code < 0)
+      goto done;
+
+    outputs->next = avfilter_inout_alloc();
+    outputs->next->name = av_strdup("palette");
+    outputs->next->filter_ctx = palette_source;
+  }
+
+  //every pixel of every picture counts. by default the filter does that too, but its other mode, which only counts the
+  //ones that change, is the one people suggest for a GIF: it takes an annotation, or a scene that stands still, for next
+  //to nothing and leaves it without colours of its own
+  code = avfilter_graph_parse_ptr(graph->graph,
+                                  exporter->palette != NULL
+                                  ? "[picture][palette]paletteuse=dither=sierra2_4a:diff_mode=rectangle[out]"
+                                  : "[picture]palettegen=stats_mode=full[out]",
+                                  &inputs, &outputs, NULL);
+  if (code >= 0)
+    code = avfilter_graph_config(graph->graph, NULL);
+  if (code < 0 || palette_source == NULL)
+    goto done;
+
+  palette = av_frame_clone(exporter->palette);
+  code = av_buffersrc_add_frame(palette_source, palette);
+  av_frame_free(&palette);
+  if (code >= 0)
+    code = av_buffersrc_add_frame(palette_source, NULL);
+
+done:
+  avfilter_inout_free(&inputs);
+  avfilter_inout_free(&outputs);
+  if (code < 0) {
+    waytator_export_clear_palette_graph(exporter);
+    return waytator_video_encoder_fail(error, code, "Could not set up the GIF's colours");
+  }
+  return TRUE;
+}
+
+//has the encoder work on the device the decoder leaves its frames on. each opens one of its own, and a picture on one is
+//nothing to the other even on the same gpu
+static void
+waytator_export_share_device(WaytatorExporter *exporter,
+                             const AVFrame    *decoded)
+{
+  if (exporter->plan.vaapi_encode && decoded->hw_frames_ctx != NULL)
+    av_buffer_replace(&exporter->choice.device, ((AVHWFramesContext *) decoded->hw_frames_ctx->data)->device_ref);
+}
+
+//the pool pictures in memory are copied to for a va-api encoder, NULL when the gpu can't hold them
+static AVBufferRef *
+waytator_export_get_uploads(WaytatorExporter *exporter)
+{
+  //grows as the encoder holds on to pictures, how many it does is up to the driver
+  if (exporter->uploads == NULL)
+    exporter->uploads = waytator_video_encoder_new_frames(exporter->choice.device, AV_PIX_FMT_NV12,
+                                                          exporter->plan.width, exporter->plan.height, 0);
+  return exporter->uploads;
+}
+
+//puts a picture in memory on the gpu, as frame, which can be the picture itself and keeps what it says about itself. an
+//hwupload filter could do this only if it was made by hand, it wants its device before a parsed description can be
+//given one
+static gboolean
+waytator_export_upload(WaytatorExporter *exporter,
+                       const AVFrame    *picture,
+                       AVFrame          *frame,
+                       GError          **error)
+{
+  AVBufferRef *uploads = waytator_export_get_uploads(exporter);
+  AVFrame *uploaded = av_frame_alloc();
+  int code;
+
+  code = uploads != NULL && uploaded != NULL ? av_hwframe_get_buffer(uploads, uploaded, 0) : AVERROR(ENOMEM);
+  if (code >= 0)
+    code = av_hwframe_transfer_data(uploaded, picture, 0);
+  if (code >= 0)
+    code = av_frame_copy_props(uploaded, frame);
+  if (code >= 0) {
+    av_frame_unref(frame);
+    av_frame_move_ref(frame, uploaded);
+  }
+  av_frame_free(&uploaded);
+  if (code < 0)
+    return waytator_video_encoder_fail(error, code, "Could not copy the picture to the GPU");
+  return TRUE;
+}
+
+//makes a filtered frame what the encoder takes: with the annotations on it, and on the gpu for va-api. a frame that is
+//there already and has none on it goes straight through
+static gboolean
+waytator_export_finish_picture(WaytatorExporter           *exporter,
+                               AVFrame                    *frame,
+                               const AVFrame              *decoded,
+                               const WaytatorVideoSegment *segment,
+                               const GArray               *objects,
+                               GError                    **error)
+{
+  const gboolean on_gpu = frame->format == AV_PIX_FMT_VAAPI;
+  AVFrame *picture = frame;
+  int code;
+
+  if (objects->len > 0) {
+    const WaytatorVideoPlace place = waytator_video_place_new_output(exporter->state, segment, 0.0, 0.0,
+                                                                     exporter->plan.width, exporter->plan.height);
+
+    if (on_gpu) {
+      //the same memory every time, nothing holds on to it once it is copied back
+      if (exporter->memory == NULL) {
+        exporter->memory = av_frame_alloc();
+        exporter->memory->format = AV_PIX_FMT_NV12;
+      }
+      picture = exporter->memory;
+      code = av_hwframe_transfer_data(picture, frame, 0);
+      if (code < 0)
+        return waytator_video_encoder_fail(error, code, "Could not copy the picture off the GPU");
+    } else {
+      //a filter with nothing to do hands out the decoder's own picture, which is shown again in slow motion
+      code = av_frame_make_writable(frame);
+      if (code < 0)
+        return waytator_video_encoder_fail(error, code, "Could not draw the annotations");
+    }
+
+    if (exporter->composer == NULL)
+      exporter->composer = waytator_video_composer_new();
+    if (!waytator_video_composer_draw(exporter->composer, picture, decoded, &place, objects, error))
+      return FALSE;
+  }
+
+  if (exporter->plan.vaapi_encode && (picture != frame || !on_gpu))
+    return waytator_export_upload(exporter, picture, frame, error);
+  return TRUE;
+}
+
 //codec set up for the export, not yet open
 static AVCodecContext *
 waytator_export_new_video_encoder(WaytatorExporter  *exporter,
@@ -596,13 +785,19 @@ waytator_export_new_video_encoder(WaytatorExporter  *exporter,
 {
   const WaytatorExportPlan *plan = &exporter->plan;
   const WaytatorVideoProfile *profile = exporter->profile;
+  const AVPixFmtDescriptor *format = av_pix_fmt_desc_get(source_frame->format);
   AVCodecContext *encoder = avcodec_alloc_context3(codec);
   AVBufferRef *frames;
 
   encoder->width = av_buffersink_get_w(sink);
   encoder->height = av_buffersink_get_h(sink);
   encoder->pix_fmt = av_buffersink_get_format(sink);
+  //the first frame can come out of the filters in memory when it was decoded there, and is uploaded then
   frames = av_buffersink_get_hw_frames_ctx(sink);
+  if (frames == NULL && plan->vaapi_encode) {
+    frames = waytator_export_get_uploads(exporter);
+    encoder->pix_fmt = AV_PIX_FMT_VAAPI;
+  }
   if (frames != NULL)
     encoder->hw_frames_ctx = av_buffer_ref(frames);
   else if (exporter->choice.device != NULL)
@@ -614,6 +809,13 @@ waytator_export_new_video_encoder(WaytatorExporter  *exporter,
   encoder->color_primaries = source_frame->color_primaries;
   encoder->color_trc = source_frame->color_trc;
   encoder->colorspace = source_frame->colorspace;
+  //a source in red, green and blue, like a GIF, is made this by the scale filter, whatever the source says of itself
+  if (profile->codec != WAYTATOR_VIDEO_CODEC_GIF
+      && format != NULL
+      && (format->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)) != 0) {
+    encoder->color_range = AVCOL_RANGE_MPEG;
+    encoder->colorspace = AVCOL_SPC_SMPTE170M;
+  }
   //older Mesa hangs on B-frames from h264_vaapi
   if (g_str_equal(codec->name, "h264_vaapi") && waytator_video_encoder_device_hangs_on_b_frames(exporter->choice.device))
     encoder->max_b_frames = 0;
@@ -636,6 +838,10 @@ waytator_export_new_video_encoder(WaytatorExporter  *exporter,
   if (profile->codec != WAYTATOR_VIDEO_CODEC_GIF)
     waytator_video_encoder_configure(encoder, plan->video_bitrate > 0 ? -1 : profile->quality,
                                      WAYTATOR_EXPORT_KEYFRAME_SECONDS, WAYTATOR_VIDEO_ENCODE_SAVE);
+  //how many pictures the gpu is given before the first of them has to be done. with the 2 it has by default, it runs out
+  //of them while annotations are put on the next one
+  if (plan->vaapi_encode)
+    av_opt_set_int(encoder->priv_data, "async_depth", WAYTATOR_EXPORT_PICTURES_AHEAD, 0);
   return encoder;
 }
 
@@ -906,21 +1112,13 @@ waytator_export_copy_rows_downward(const AVFrame *frame)
   return copy;
 }
 
-//hands a filtered frame to whatever the pass makes of it
 static gboolean
-waytator_export_take_filtered(WaytatorExporter  *exporter,
-                              AVFrame           *frame,
-                              gint64             index,
-                              WaytatorExportPass pass,
-                              GError           **error)
+waytator_export_encode(WaytatorExporter *exporter,
+                       AVFrame          *frame,
+                       gint64            index,
+                       GError          **error)
 {
   int code;
-
-  if (pass == WAYTATOR_EXPORT_PASS_PALETTE)
-    return TRUE;
-
-  if (exporter->gif_folder != NULL)
-    return waytator_export_write_png(exporter, frame, index, error);
 
   frame->pts = index;
   frame->pict_type = AV_PICTURE_TYPE_NONE;
@@ -937,6 +1135,64 @@ waytator_export_take_filtered(WaytatorExporter  *exporter,
   if (code < 0)
     return waytator_video_encoder_fail(error, code, "Could not encode the video");
   return waytator_export_write_packets(exporter, exporter->video_encoder, exporter->video_stream, error);
+}
+
+//hands a finished picture to whatever the pass makes of it
+static gboolean
+waytator_export_take_picture(WaytatorExporter  *exporter,
+                             AVFrame           *frame,
+                             gint64             index,
+                             WaytatorExportPass pass,
+                             GError           **error)
+{
+  AVFrame *paletted;
+  gboolean ok = TRUE;
+  int code;
+
+  if (exporter->gif_folder != NULL)
+    return waytator_export_write_png(exporter, frame, index, error);
+  if (exporter->palette_graph.graph == NULL)
+    return waytator_export_encode(exporter, frame, index, error);
+
+  frame->pts = index;
+  code = av_buffersrc_add_frame_flags(exporter->palette_graph.source, frame, AV_BUFFERSRC_FLAG_KEEP_REF);
+  if (code < 0)
+    return waytator_video_encoder_fail(error, code, "Could not find the GIF's colours");
+  //it only comes out at the end, see waytator_export_finish_palette
+  if (pass == WAYTATOR_EXPORT_PASS_PALETTE)
+    return TRUE;
+
+  paletted = av_frame_alloc();
+  while (ok && (code = av_buffersink_get_frame(exporter->palette_graph.sink, paletted)) >= 0) {
+    ok = waytator_export_encode(exporter, paletted, index, error);
+    av_frame_unref(paletted);
+  }
+  av_frame_free(&paletted);
+  if (ok && code != AVERROR(EAGAIN) && code != AVERROR_EOF)
+    return waytator_video_encoder_fail(error, code, "Could not put the GIF in its colours");
+  return ok;
+}
+
+//takes the palette out of the filters once every picture of the video went in
+static gboolean
+waytator_export_finish_palette(WaytatorExporter *exporter,
+                               GError          **error)
+{
+  AVFrame *palette = av_frame_alloc();
+  int code;
+
+  code = av_buffersrc_add_frame(exporter->palette_graph.source, NULL);
+  if (code >= 0)
+    code = av_buffersink_get_frame(exporter->palette_graph.sink, palette);
+  if (code >= 0) {
+    av_frame_free(&exporter->palette);
+    exporter->palette = av_frame_clone(palette);
+  }
+
+  av_frame_free(&palette);
+  if (code < 0)
+    return waytator_video_encoder_fail(error, code, "Could not find the GIF's colours");
+  return TRUE;
 }
 
 //the decoded frame as the filters take it: on the gpu with the crop marked on it, or in memory cropped
@@ -973,7 +1229,9 @@ waytator_export_video_pass(WaytatorExporter  *exporter,
   for (gint64 index = 0; index < plan->n_frames; index++) {
     const gint64 time = waytator_export_frame_time(plan, index);
     g_autoptr(WaytatorVideoFrame) frame = NULL;
+    g_autoptr(GArray) objects = NULL;
     const WaytatorVideoSegment *segment;
+    const AVFrame *decoded;
     WaytatorExportGraph *graph;
     const char *direction;
     AVFrame *prepared;
@@ -986,14 +1244,16 @@ waytator_export_video_pass(WaytatorExporter  *exporter,
     waytator_video_state_frame_at(exporter->state, time, &segment_index, &source_index);
     segment = waytator_video_state_get_segment(exporter->state, segment_index);
     direction = waytator_export_direction(plan->turns, segment->flip_horizontal, segment->flip_vertical);
+    objects = waytator_video_state_objects_at(exporter->state, time);
 
-    //slow motion shows a frame more than once, and it only needs filtering the first time
+    //slow motion shows a frame more than once, and it only needs filtering the first time. it is filtered again when an
+    //annotation comes or goes in between
     if (exporter->repeat_frame != NULL
         && exporter->repeat_index == source_index
         && exporter->repeat_direction == direction
-        && pass != WAYTATOR_EXPORT_PASS_PALETTE) {
+        && waytator_video_objects_same(exporter->repeat_objects, objects)) {
       AVFrame *again = av_frame_clone(exporter->repeat_frame);
-      const gboolean taken = again != NULL && waytator_export_take_filtered(exporter, again, index, pass, error);
+      const gboolean taken = again != NULL && waytator_export_take_picture(exporter, again, index, pass, error);
 
       av_frame_free(&again);
       if (!taken
@@ -1008,8 +1268,9 @@ waytator_export_video_pass(WaytatorExporter  *exporter,
     if (frame == NULL)
       goto done;
 
-    prepared = waytator_export_prepare(exporter, waytator_video_frame_get_av_frame(frame));
-    graph = prepared != NULL ? waytator_export_get_graph(exporter, prepared, direction, pass, error) : NULL;
+    decoded = waytator_video_frame_get_av_frame(frame);
+    prepared = waytator_export_prepare(exporter, decoded);
+    graph = prepared != NULL ? waytator_export_get_graph(exporter, prepared, direction, error) : NULL;
     if (graph == NULL) {
       av_frame_free(&prepared);
       goto done;
@@ -1023,18 +1284,25 @@ waytator_export_video_pass(WaytatorExporter  *exporter,
     }
 
     while ((code = av_buffersink_get_frame(graph->sink, filtered)) >= 0) {
+      if (pass == WAYTATOR_EXPORT_PASS_PALETTE
+          && exporter->palette_graph.graph == NULL
+          && !waytator_export_open_palette_graph(exporter, graph->sink, error))
+        goto done;
       if (exporter->video_encoder == NULL
           && exporter->gif_folder == NULL
           && pass != WAYTATOR_EXPORT_PASS_PALETTE
-          && !waytator_export_open_video_encoder(exporter, graph->sink, waytator_video_frame_get_av_frame(frame),
-                                                 pass, error))
+          && !waytator_export_open_video_encoder(exporter, graph->sink, decoded, pass, error))
         goto done;
 
+      if (!waytator_export_finish_picture(exporter, filtered, decoded, segment, objects, error))
+        goto done;
       av_frame_free(&exporter->repeat_frame);
       exporter->repeat_frame = av_frame_clone(filtered);
       exporter->repeat_index = source_index;
       exporter->repeat_direction = direction;
-      if (!waytator_export_take_filtered(exporter, filtered, index, pass, error))
+      g_clear_pointer(&exporter->repeat_objects, g_array_unref);
+      exporter->repeat_objects = g_array_ref(objects);
+      if (!waytator_export_take_picture(exporter, filtered, index, pass, error))
         goto done;
       av_frame_unref(filtered);
     }
@@ -1050,22 +1318,8 @@ waytator_export_video_pass(WaytatorExporter  *exporter,
     waytator_export_report(exporter, index);
   }
 
-  //the palette only comes out once every frame went in
   if (pass == WAYTATOR_EXPORT_PASS_PALETTE) {
-    for (guint i = 0; i < exporter->n_graphs && exporter->palette == NULL; i++) {
-      WaytatorExportGraph *graph = &exporter->graphs[i];
-
-      if (av_buffersrc_add_frame(graph->source, NULL) >= 0
-          && av_buffersink_get_frame(graph->sink, filtered) >= 0) {
-        exporter->palette = av_frame_clone(filtered);
-        av_frame_unref(filtered);
-      }
-    }
-    if (exporter->palette == NULL) {
-      g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Could not find the GIF's colours");
-      goto done;
-    }
-    ok = TRUE;
+    ok = waytator_export_finish_palette(exporter, error);
     goto done;
   }
 
@@ -1167,6 +1421,7 @@ waytator_export_prime(WaytatorExporter *exporter,
   const WaytatorVideoSegment *segment;
   WaytatorExportGraph *graph;
   const char *direction;
+  AVFilterContext *sink;
   AVFrame *prepared;
   guint segment_index;
   guint source_index;
@@ -1178,13 +1433,21 @@ waytator_export_prime(WaytatorExporter *exporter,
   if (frame == NULL)
     return FALSE;
 
+  waytator_export_share_device(exporter, waytator_video_frame_get_av_frame(frame));
   prepared = waytator_export_prepare(exporter, waytator_video_frame_get_av_frame(frame));
-  graph = waytator_export_get_graph(exporter, prepared, direction, WAYTATOR_EXPORT_PASS_FINAL, error);
+  graph = waytator_export_get_graph(exporter, prepared, direction, error);
   av_frame_free(&prepared);
   if (graph == NULL)
     return FALSE;
 
-  return waytator_export_open_video_encoder(exporter, graph->sink, waytator_video_frame_get_av_frame(frame),
+  sink = graph->sink;
+  if (exporter->palette != NULL) {
+    if (!waytator_export_open_palette_graph(exporter, sink, error))
+      return FALSE;
+    sink = exporter->palette_graph.sink;
+  }
+
+  return waytator_export_open_video_encoder(exporter, sink, waytator_video_frame_get_av_frame(frame),
                                             WAYTATOR_EXPORT_PASS_FINAL, error)
       && waytator_export_open_audio(exporter, error)
       && waytator_export_start_muxer(exporter, error);
@@ -1271,6 +1534,7 @@ static void
 waytator_export_clear(WaytatorExporter *exporter)
 {
   waytator_export_clear_graphs(exporter);
+  waytator_export_clear_palette_graph(exporter);
   waytator_export_close_encoders(exporter);
   if (exporter->muxer != NULL) {
     avio_closep(&exporter->muxer->pb);
@@ -1281,6 +1545,9 @@ waytator_export_clear(WaytatorExporter *exporter)
   swr_free(&exporter->resampler);
   av_frame_free(&exporter->audio_frame);
   av_frame_free(&exporter->palette);
+  av_buffer_unref(&exporter->uploads);
+  av_frame_free(&exporter->memory);
+  g_clear_pointer(&exporter->composer, waytator_video_composer_free);
   g_clear_pointer(&exporter->audio_samples, g_free);
   g_clear_pointer(&exporter->decoder, waytator_video_decoder_free);
   waytator_video_encoder_choice_clear(&exporter->choice);
@@ -1336,6 +1603,7 @@ waytator_export_run(WaytatorExporter *exporter,
     if (!waytator_export_video_pass(exporter, WAYTATOR_EXPORT_PASS_PALETTE, error))
       return FALSE;
     waytator_export_clear_graphs(exporter);
+    waytator_export_clear_palette_graph(exporter);
     exporter->pass_index = 1;
   } else if (exporter->plan.two_pass) {
     int fd;
