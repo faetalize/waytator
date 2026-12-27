@@ -58,49 +58,14 @@ waytator_key_catcher_find_held(WaytatorKeyCatcher *catcher,
   return FALSE;
 }
 
-//what a modifier's own key adds to the state, which an event only has from before it, 0 for any other key
-static GdkModifierType
-waytator_key_catcher_get_modifier(guint keyval)
-{
-  switch (keyval) {
-  case GDK_KEY_Super_L:
-  case GDK_KEY_Super_R:
-    return GDK_SUPER_MASK;
-  case GDK_KEY_Control_L:
-  case GDK_KEY_Control_R:
-    return GDK_CONTROL_MASK;
-  //with Shift down Alt is Meta on many layouts
-  case GDK_KEY_Alt_L:
-  case GDK_KEY_Alt_R:
-  case GDK_KEY_Meta_L:
-  case GDK_KEY_Meta_R:
-    return GDK_ALT_MASK;
-  case GDK_KEY_Shift_L:
-  case GDK_KEY_Shift_R:
-    return GDK_SHIFT_MASK;
-  default:
-    return 0;
-  }
-}
-
 //the modifiers show as they go down and come up, before there is a whole shortcut
 static void
 waytator_key_catcher_show_modifiers(WaytatorKeyCatcher *catcher,
                                     GdkModifierType     state)
 {
-  static const struct {
-    GdkModifierType modifier;
-    const char *name;
-  } modifiers[] = {
-    { GDK_SUPER_MASK, "Super+" }, { GDK_CONTROL_MASK, "Ctrl+" }, { GDK_ALT_MASK, "Alt+" }, { GDK_SHIFT_MASK, "Shift+" },
-  };
-  g_autoptr(GString) text = g_string_new(NULL);
+  g_autofree char *text = waytator_keys_from_modifiers(state);
 
-  for (guint i = 0; i < G_N_ELEMENTS(modifiers); i++) {
-    if ((state & modifiers[i].modifier) != 0)
-      g_string_append(text, modifiers[i].name);
-  }
-  catcher->func(text->str, FALSE, catcher->user_data);
+  catcher->func(text, FALSE, catcher->user_data);
 }
 
 static void
@@ -145,7 +110,8 @@ waytator_key_catcher_pressed(GtkEventControllerKey *controller,
   if (catcher->caught != NULL)
     catcher->func(catcher->caught, FALSE, catcher->user_data);
   else
-    waytator_key_catcher_show_modifiers(catcher, state | waytator_key_catcher_get_modifier(keyval));
+    //the state is from before the key itself
+    waytator_key_catcher_show_modifiers(catcher, state | waytator_keyval_get_modifier(keyval));
   return TRUE;
 }
 
@@ -167,7 +133,7 @@ waytator_key_catcher_released(GtkEventControllerKey *controller,
 
   g_array_remove_index(catcher->held, index);
   if (catcher->caught == NULL)
-    waytator_key_catcher_show_modifiers(catcher, state & ~waytator_key_catcher_get_modifier(keyval));
+    waytator_key_catcher_show_modifiers(catcher, state & ~waytator_keyval_get_modifier(keyval));
   else if (catcher->held->len == 0)
     waytator_key_catcher_finish(catcher);
 }

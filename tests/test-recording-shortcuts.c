@@ -685,7 +685,7 @@ get_caps_box(const char                *text,
   double bottom;
 
   waytator_recorded_keys_add(keys, 0, text);
-  objects = waytator_recorded_objects_new(keys, frames, WIDTH, HEIGHT);
+  objects = waytator_recorded_objects_new(keys, frames, WIDTH, HEIGHT, NULL);
   g_assert_cmpuint(objects->len, ==, 1);
   g_assert_true(waytator_stroke_get_bounds(waytator_video_object_get_stroke(waytator_video_objects_get(objects, 0)->object),
                                            &left, &top, &right, &bottom));

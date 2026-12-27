@@ -42,7 +42,7 @@ test_shown(const TestPress *presses,
 
   for (guint i = 0; i < n_presses; i++)
     waytator_recorded_keys_add(keys, presses[i].time, presses[i].text);
-  objects = waytator_recorded_objects_new(keys, frames, 1920, 1080);
+  objects = waytator_recorded_objects_new(keys, frames, 1920, 1080, NULL);
 
   for (guint i = 0; i < objects->len; i++) {
     const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(objects, i);
@@ -106,7 +106,7 @@ test_none(void)
 {
   g_autoptr(WaytatorVideoFrames) frames = test_frames(60, MS(1000));
   g_autoptr(GArray) keys = waytator_recorded_keys_new();
-  g_autoptr(GArray) objects = waytator_recorded_objects_new(keys, frames, 1920, 1080);
+  g_autoptr(GArray) objects = waytator_recorded_objects_new(keys, frames, 1920, 1080, NULL);
 
   g_assert_nonnull(objects);
   g_assert_cmpuint(objects->len, ==, 0);
@@ -140,7 +140,7 @@ test_places(void)
       double bottom;
 
       waytator_recorded_keys_add(keys, 0, texts[j]);
-      objects = waytator_recorded_objects_new(keys, frames, width, height);
+      objects = waytator_recorded_objects_new(keys, frames, width, height, NULL);
       g_assert_cmpuint(objects->len, ==, 1);
       stroke = waytator_video_object_get_stroke(waytator_video_objects_get(objects, 0)->object);
       g_assert_true(waytator_stroke_get_bounds(stroke, &left, &top, &right, &bottom));
@@ -173,7 +173,7 @@ test_many(void)
 
     waytator_recorded_keys_add(keys, MS(1000) * i, text);
   }
-  objects = waytator_recorded_objects_new(keys, frames, 1920, 1080);
+  objects = waytator_recorded_objects_new(keys, frames, 1920, 1080, NULL);
   g_test_message("%u objects in %" G_GINT64_FORMAT " ms", objects->len, (g_get_monotonic_time() - started) / 1000);
   g_assert_cmpuint(objects->len, ==, WAYTATOR_RECORDED_KEYS_MAX);
   //one picture does for each time the same is pressed

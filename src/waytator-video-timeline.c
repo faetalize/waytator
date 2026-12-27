@@ -1950,13 +1950,11 @@ waytator_video_timeline_set_label(PangoLayout             *layout,
     text = waytator_video_timeline_chip_words(chip);
     if (text != NULL && waytator_video_object_get_stroke(chip->object)->tool == WAYTATOR_TOOL_KEYS) {
       g_autofree char *label = NULL;
-      g_autoptr(GArray) keys = waytator_keys_parse_with_label(text, &label);
+      g_autofree char *keys = waytator_keys_split(text, &label);
 
       if (label != NULL) {
-        g_autofree char *shortcut = waytator_keys_print(keys);
-
         g_free(text);
-        text = g_strdup_printf("%s, %s", label, shortcut);
+        text = g_strdup_printf("%s, %s", label, keys);
       }
     }
   }

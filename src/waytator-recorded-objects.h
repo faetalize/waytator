@@ -14,11 +14,13 @@ G_BEGIN_DECLS
 //they look the way the Keys tool does before anyone changed it, low in the middle, and one that is too wide for the picture
 //is made smaller until it fits. each shows for WAYTATOR_VIDEO_KEYS_LENGTH from the frame it was pressed on, or until the
 //next one is pressed, since they share a place. the same shortcut pressed again before it is gone is one object that lasts
-//that much longer. one that would be gone before a frame shows it is left out. any thread
+//that much longer. one that would be gone before a frame shows it is left out. any thread. cancellable cuts it short and can
+//be NULL
 GArray *waytator_recorded_objects_new(const GArray              *keys,
                                       const WaytatorVideoFrames *frames,
                                       int                        width,
-                                      int                        height);
+                                      int                        height,
+                                      GCancellable              *cancellable);
 
 //the same on a thread of its own, for a window that can't wait: a file can come from anyone, and measuring letters from all
 //over Unicode takes seconds. keys and frames are held on to and mustn't change. it fails when cancellable was cancelled

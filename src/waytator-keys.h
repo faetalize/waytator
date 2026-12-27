@@ -37,6 +37,10 @@ GArray *waytator_keys_parse_with_label(const char *text,
 char *waytator_keys_print_with_label(const GArray *keys,
                                      const char   *label);
 
+//both in one, for somewhere the keys and the label have a place each: the keys as waytator_keys_print writes them, or NULL
+char *waytator_keys_split(const char *text,
+                          char      **label);
+
 //what goes on the cap of a key: its name, or the character or arrow people know it by. belongs to the key or is static
 const char *waytator_key_get_label(const WaytatorKey *key);
 
@@ -50,6 +54,11 @@ char *waytator_keys_from_press(guint               keyval,
                                const GdkKeymapKey *keys,
                                const guint        *keyvals,
                                int                 n_entries);
+
+//the modifier a key press is, one of the four that waytator_key_get_modifier gives, or 0 for any other key
+GdkModifierType waytator_keyval_get_modifier(guint keyval);
+//those of the four that are held, each with a + after it, "Super+Ctrl+", as they begin a shortcut
+char *waytator_keys_from_modifiers(GdkModifierType state);
 
 //the other way round, for looking up which keys to press for what was written down
 

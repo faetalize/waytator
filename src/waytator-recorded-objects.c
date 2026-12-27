@@ -52,12 +52,12 @@ waytator_recorded_objects_find(GHashTable *made,
   return object;
 }
 
-static GArray *
-waytator_recorded_objects_make(const GArray              *keys,
-                               const WaytatorVideoFrames *frames,
-                               int                        width,
-                               int                        height,
-                               GCancellable              *cancellable)
+GArray *
+waytator_recorded_objects_new(const GArray              *keys,
+                              const WaytatorVideoFrames *frames,
+                              int                        width,
+                              int                        height,
+                              GCancellable              *cancellable)
 {
   GArray *objects = waytator_video_objects_new();
   g_autoptr(GHashTable) made = g_hash_table_new_full(g_str_hash,
@@ -100,15 +100,6 @@ waytator_recorded_objects_make(const GArray              *keys,
   return objects;
 }
 
-GArray *
-waytator_recorded_objects_new(const GArray              *keys,
-                              const WaytatorVideoFrames *frames,
-                              int                        width,
-                              int                        height)
-{
-  return waytator_recorded_objects_make(keys, frames, width, height, NULL);
-}
-
 typedef struct {
   GArray *keys;
   WaytatorVideoFrames *frames;
@@ -137,7 +128,7 @@ waytator_recorded_objects_thread(GTask        *task,
   (void) source_object;
 
   g_task_return_pointer(task,
-                        waytator_recorded_objects_make(job->keys, job->frames, job->width, job->height, cancellable),
+                        waytator_recorded_objects_new(job->keys, job->frames, job->width, job->height, cancellable),
                         (GDestroyNotify) g_array_unref);
 }
 

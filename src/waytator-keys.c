@@ -513,6 +513,15 @@ waytator_keys_print_with_label(const GArray *keys,
   return g_strconcat(shortcut, ": ", tidy, NULL);
 }
 
+char *
+waytator_keys_split(const char *text,
+                    char      **label)
+{
+  g_autoptr(GArray) keys = waytator_keys_parse_with_label(text, label);
+
+  return waytator_keys_print(keys);
+}
+
 //the words that are run together in the name of a key with a picture on it, "ScreenSaver", or name itself for any other key
 static const char *
 waytator_key_label_media(const char *name)
@@ -734,6 +743,47 @@ waytator_press_get_name(guint                   keyval,
   return waytator_char_spell(cap != 0 ? cap : g_unichar_toupper(c));
 }
 
+//in the order they are written in
+static const struct {
+  const char *name;
+  GdkModifierType modifier;
+  guint left;
+  guint right;
+} modifier_keys[] = {
+  { "Super", GDK_SUPER_MASK, GDK_KEY_Super_L, GDK_KEY_Super_R },
+  { "Ctrl", GDK_CONTROL_MASK, GDK_KEY_Control_L, GDK_KEY_Control_R },
+  { "Alt", GDK_ALT_MASK, GDK_KEY_Alt_L, GDK_KEY_Alt_R },
+  { "Shift", GDK_SHIFT_MASK, GDK_KEY_Shift_L, GDK_KEY_Shift_R },
+};
+
+GdkModifierType
+waytator_keyval_get_modifier(guint keyval)
+{
+  //with Shift down Alt is Meta on many layouts
+  if (keyval == GDK_KEY_Meta_L || keyval == GDK_KEY_Meta_R)
+    return GDK_ALT_MASK;
+
+  for (guint i = 0; i < G_N_ELEMENTS(modifier_keys); i++) {
+    if (keyval == modifier_keys[i].left || keyval == modifier_keys[i].right)
+      return modifier_keys[i].modifier;
+  }
+
+  return 0;
+}
+
+char *
+waytator_keys_from_modifiers(GdkModifierType state)
+{
+  GString *text = g_string_new(NULL);
+
+  for (guint i = 0; i < G_N_ELEMENTS(modifier_keys); i++) {
+    if ((state & modifier_keys[i].modifier) != 0)
+      g_string_append_printf(text, "%s+", modifier_keys[i].name);
+  }
+
+  return g_string_free_and_steal(text);
+}
+
 char *
 waytator_keys_from_press(guint               keyval,
                          GdkModifierType     state,
@@ -742,6 +792,7 @@ waytator_keys_from_press(guint               keyval,
                          const guint        *keyvals,
                          int                 n_entries)
 {
+  g_autofree char *before = NULL;
   const WaytatorKeyTable table = { keys, keyvals, keys != NULL && keyvals != NULL ? n_entries : 0 };
   gboolean with_shift = (state & GDK_SHIFT_MASK) != 0;
   g_autofree char *name = NULL;
@@ -754,13 +805,8 @@ waytator_keys_from_press(guint               keyval,
   if (name == NULL)
     return NULL;
 
-  text = g_string_new(NULL);
-  if (state & GDK_SUPER_MASK)
-    g_string_append(text, "Super+");
-  if (state & GDK_CONTROL_MASK)
-    g_string_append(text, "Ctrl+");
-  if (state & GDK_ALT_MASK)
-    g_string_append(text, "Alt+");
+  before = waytator_keys_from_modifiers(state & (GDK_SUPER_MASK | GDK_CONTROL_MASK | GDK_ALT_MASK));
+  text = g_string_new(before);
   //most layouts have these two on the keys of Alt and Super as well, and set both
   if ((state & GDK_META_MASK) && !(state & (GDK_ALT_MASK | GDK_SUPER_MASK)))
     g_string_append(text, "Meta+");
@@ -772,18 +818,6 @@ waytator_keys_from_press(guint               keyval,
 
   return g_string_free_and_steal(text);
 }
-
-static const struct {
-  const char *name;
-  GdkModifierType modifier;
-  guint left;
-  guint right;
-} modifier_keys[] = {
-  { "Ctrl", GDK_CONTROL_MASK, GDK_KEY_Control_L, GDK_KEY_Control_R },
-  { "Shift", GDK_SHIFT_MASK, GDK_KEY_Shift_L, GDK_KEY_Shift_R },
-  { "Alt", GDK_ALT_MASK, GDK_KEY_Alt_L, GDK_KEY_Alt_R },
-  { "Super", GDK_SUPER_MASK, GDK_KEY_Super_L, GDK_KEY_Super_R },
-};
 
 GdkModifierType
 waytator_key_get_modifier(const WaytatorKey *key)

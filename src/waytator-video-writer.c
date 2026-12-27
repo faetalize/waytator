@@ -149,7 +149,7 @@ waytator_video_writer_changed(GtkEditable *entry,
 {
   WaytatorVideoWriter *self = user_data;
   g_autofree char *label = NULL;
-  g_autoptr(GArray) keys = NULL;
+  g_autofree char *keys = NULL;
 
   if (self->filling)
     return;
@@ -162,11 +162,9 @@ waytator_video_writer_changed(GtkEditable *entry,
 
   //"Super+T: Open terminal", typed or pasted in one, fills both, and the typing goes on in the one for the label
   if (entry == self->entry && waytator_video_writer_is_writing_keys(self))
-    keys = waytator_keys_parse_with_label(gtk_editable_get_text(entry), &label);
+    keys = waytator_keys_split(gtk_editable_get_text(entry), &label);
   if (label != NULL) {
-    g_autofree char *text = waytator_keys_print(keys);
-
-    waytator_video_writer_fill(self, self->entry, text);
+    waytator_video_writer_fill(self, self->entry, keys);
     waytator_video_writer_fill(self, self->label, label);
     gtk_widget_grab_focus(GTK_WIDGET(self->label));
     //not all of it selected, for the next letter to replace
@@ -294,10 +292,9 @@ waytator_video_writer_fill_keys(WaytatorVideoWriter *self,
                                 const char          *text)
 {
   g_autofree char *label = NULL;
-  g_autoptr(GArray) keys = waytator_keys_parse_with_label(text, &label);
-  g_autofree char *shortcut = waytator_keys_print(keys);
+  g_autofree char *keys = waytator_keys_split(text, &label);
 
-  waytator_video_writer_fill(self, self->entry, shortcut != NULL ? shortcut : "");
+  waytator_video_writer_fill(self, self->entry, keys != NULL ? keys : "");
   waytator_video_writer_fill(self, self->label, label != NULL ? label : "");
 }
 

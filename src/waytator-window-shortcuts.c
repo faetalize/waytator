@@ -111,7 +111,7 @@ waytator_shortcut_dialog_show_hint(WaytatorShortcutDialog *self,
   }
 }
 
-//says what is wrong now, if anything
+//says what is wrong now, if anything, and whether it can be added
 static void
 waytator_shortcut_dialog_complain(WaytatorShortcutDialog *self)
 {
@@ -121,6 +121,7 @@ waytator_shortcut_dialog_complain(WaytatorShortcutDialog *self)
                       == strlen(gtk_editable_get_text(GTK_EDITABLE(self->keys_row)));
 
   g_clear_handle_id(&self->complain_id, g_source_remove);
+  gtk_widget_set_sensitive(self->accept_button, text != NULL);
   waytator_shortcut_dialog_show_hint(self, text == NULL && !empty ? error->message : NULL);
 }
 
@@ -134,13 +135,11 @@ waytator_shortcut_dialog_rested(gpointer user_data)
   return G_SOURCE_REMOVE;
 }
 
+//typed, so what is wrong with it can wait
 static void
-waytator_shortcut_dialog_changed(GtkEditable            *editable,
-                                 WaytatorShortcutDialog *self)
+waytator_shortcut_dialog_changed(WaytatorShortcutDialog *self)
 {
   g_autofree char *text = NULL;
-
-  (void) editable;
 
   if (self->filling)
     return;
@@ -171,21 +170,19 @@ waytator_shortcut_dialog_keys_changed(GtkEditable            *editable,
                                       WaytatorShortcutDialog *self)
 {
   g_autofree char *label = NULL;
-  g_autoptr(GArray) keys = NULL;
+  g_autofree char *keys = NULL;
 
   if (!self->filling)
-    keys = waytator_keys_parse_with_label(gtk_editable_get_text(editable), &label);
+    keys = waytator_keys_split(gtk_editable_get_text(editable), &label);
   if (label != NULL) {
-    g_autofree char *text = waytator_keys_print(keys);
-
-    waytator_shortcut_dialog_fill(self, text);
+    waytator_shortcut_dialog_fill(self, keys);
     gtk_editable_set_text(GTK_EDITABLE(self->label_row), label);
     gtk_widget_grab_focus(GTK_WIDGET(self->label_row));
     //not all of it selected, for the next letter to replace
     gtk_editable_set_position(GTK_EDITABLE(self->label_row), -1);
   }
 
-  waytator_shortcut_dialog_changed(editable, self);
+  waytator_shortcut_dialog_changed(self);
 }
 
 //the field shows what it is listening for, and is what it was again afterwards
@@ -207,7 +204,6 @@ waytator_shortcut_dialog_stop_listening(WaytatorShortcutDialog *self)
   waytator_key_catcher_stop(self->catcher);
   waytator_shortcut_dialog_fill(self, self->before);
   waytator_shortcut_dialog_show_listening(self);
-  waytator_shortcut_dialog_changed(NULL, self);
   waytator_shortcut_dialog_complain(self);
 }
 
@@ -223,7 +219,6 @@ waytator_shortcut_dialog_caught(const char *text,
     return;
 
   waytator_shortcut_dialog_show_listening(self);
-  waytator_shortcut_dialog_changed(NULL, self);
   //it is whole, so what is wrong with it is said right away
   waytator_shortcut_dialog_complain(self);
   gtk_widget_grab_focus(GTK_WIDGET(gtk_widget_get_sensitive(self->accept_button) ? self->label_row : self->keys_row));
@@ -451,21 +446,19 @@ waytator_shortcut_dialog_open(WaytatorShortcutList *list,
 
   if (original != NULL) {
     g_autofree char *label = NULL;
-    g_autoptr(GArray) keys = waytator_keys_parse_with_label(original, &label);
-    g_autofree char *text = waytator_keys_print(keys);
+    g_autofree char *keys = waytator_keys_split(original, &label);
 
-    waytator_shortcut_dialog_fill(self, text != NULL ? text : "");
+    waytator_shortcut_dialog_fill(self, keys != NULL ? keys : "");
     gtk_editable_set_text(GTK_EDITABLE(self->label_row), label != NULL ? label : "");
   }
   waytator_shortcut_dialog_show_listening(self);
-  waytator_shortcut_dialog_changed(NULL, self);
   waytator_shortcut_dialog_complain(self);
 
   g_signal_connect_swapped(cancel_button, "clicked", G_CALLBACK(adw_dialog_close), self->dialog);
   g_signal_connect_swapped(self->accept_button, "clicked", G_CALLBACK(waytator_shortcut_dialog_accept), self);
   g_signal_connect(self->catch_button, "toggled", G_CALLBACK(waytator_shortcut_dialog_catch_toggled), self);
   g_signal_connect(self->keys_row, "changed", G_CALLBACK(waytator_shortcut_dialog_keys_changed), self);
-  g_signal_connect(self->label_row, "changed", G_CALLBACK(waytator_shortcut_dialog_changed), self);
+  g_signal_connect_swapped(self->label_row, "changed", G_CALLBACK(waytator_shortcut_dialog_changed), self);
   gtk_widget_add_controller(GTK_WIDGET(gtk_editable_get_delegate(GTK_EDITABLE(self->keys_row))),
                             waytator_shortcut_dialog_watch_field(self));
   gtk_widget_add_controller(GTK_WIDGET(gtk_editable_get_delegate(GTK_EDITABLE(self->label_row))),
@@ -534,12 +527,11 @@ waytator_shortcut_list_fill_row(GtkWidget  *row,
                                 const char *shortcut)
 {
   g_autofree char *label = NULL;
-  g_autoptr(GArray) keys = waytator_keys_parse_with_label(shortcut, &label);
-  g_autofree char *text = waytator_keys_print(keys);
-  const char *title = label != NULL ? label : text != NULL ? text : shortcut;
+  g_autofree char *keys = waytator_keys_split(shortcut, &label);
+  const char *title = label != NULL ? label : keys != NULL ? keys : shortcut;
 
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
-  adw_action_row_set_subtitle(ADW_ACTION_ROW(row), label != NULL && text != NULL ? text : "");
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(row), label != NULL && keys != NULL ? keys : "");
   g_object_set_data_full(G_OBJECT(row), "shortcut", g_strdup(shortcut), g_free);
   waytator_shortcut_list_name_button(g_object_get_data(G_OBJECT(row), "change-button"), title);
   waytator_shortcut_list_name_button(g_object_get_data(G_OBJECT(row), "remove-button"), title);

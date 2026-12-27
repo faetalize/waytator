@@ -87,6 +87,19 @@ waytator_shortcut_is_mouse(const char *name)
       || (strstr(name, "Scroll") != NULL && !g_str_equal(name, "ScrollLock"));
 }
 
+//the modifiers, as the helper calls them, and the keys they are on
+static const struct {
+  WaytatorShortcutModifier modifier;
+  GdkModifierType mask;
+  const char *word;
+  guint keyvals[2];
+} waytator_shortcut_modifiers[] = {
+  { WAYTATOR_SHORTCUT_CTRL, GDK_CONTROL_MASK, "ctrl", { GDK_KEY_Control_L, GDK_KEY_Control_R } },
+  { WAYTATOR_SHORTCUT_ALT, GDK_ALT_MASK, "alt", { GDK_KEY_Alt_L, GDK_KEY_Alt_R } },
+  { WAYTATOR_SHORTCUT_SHIFT, GDK_SHIFT_MASK, "shift", { GDK_KEY_Shift_L, GDK_KEY_Shift_R } },
+  { WAYTATOR_SHORTCUT_SUPER, GDK_SUPER_MASK, "super", { GDK_KEY_Super_L, GDK_KEY_Super_R } },
+};
+
 //the modifiers, all WaytatorShortcutModifier that apply, and the one other key of a shortcut, which stays in keys
 static gboolean
 waytator_shortcut_split(const GArray       *keys,
@@ -102,30 +115,21 @@ waytator_shortcut_split(const GArray       *keys,
 
   for (guint i = 0; i < keys->len; i++) {
     const WaytatorKey *each = &g_array_index(keys, WaytatorKey, i);
+    const GdkModifierType mask = waytator_key_get_modifier(each);
 
     if (waytator_shortcut_is_mouse(each->name))
       return waytator_shortcut_unusable(error, "waytator only hears the keyboard here, not the mouse");
     if (i > 0 && !each->joined)
       return waytator_shortcut_unusable(error, "Keys pressed one after the other can't be listened for, only together");
 
-    switch ((guint) waytator_key_get_modifier(each)) {
-    case GDK_CONTROL_MASK:
-      *modifiers |= WAYTATOR_SHORTCUT_CTRL;
-      break;
-    case GDK_ALT_MASK:
-      *modifiers |= WAYTATOR_SHORTCUT_ALT;
-      break;
-    case GDK_SHIFT_MASK:
-      *modifiers |= WAYTATOR_SHORTCUT_SHIFT;
-      break;
-    case GDK_SUPER_MASK:
-      *modifiers |= WAYTATOR_SHORTCUT_SUPER;
-      break;
-    default:
+    if (mask == 0) {
       if (*key != NULL)
         return waytator_shortcut_unusable(error, "Only one key can go with Ctrl, Alt, Shift and Super");
       *key = each;
-      break;
+    }
+    for (guint j = 0; j < G_N_ELEMENTS(waytator_shortcut_modifiers); j++) {
+      if (waytator_shortcut_modifiers[j].mask == mask)
+        *modifiers |= waytator_shortcut_modifiers[j].modifier;
     }
   }
 
@@ -232,17 +236,6 @@ waytator_shortcut_find_places(const WaytatorKey *key,
   return found;
 }
 
-//the modifiers as the helper calls them
-static const struct {
-  WaytatorShortcutModifier modifier;
-  const char *word;
-} waytator_shortcut_words[] = {
-  { WAYTATOR_SHORTCUT_CTRL, "ctrl" },
-  { WAYTATOR_SHORTCUT_ALT, "alt" },
-  { WAYTATOR_SHORTCUT_SHIFT, "shift" },
-  { WAYTATOR_SHORTCUT_SUPER, "super" },
-};
-
 static void
 waytator_shortcut_append_codes(GString        *lines,
                                const uint16_t *codes,
@@ -261,10 +254,10 @@ waytator_shortcut_append_order(GString                     *lines,
   const char *separator = "";
 
   g_string_append_printf(lines, "shortcut %u ", order->index);
-  for (guint i = 0; i < G_N_ELEMENTS(waytator_shortcut_words); i++) {
-    if ((order->modifiers & waytator_shortcut_words[i].modifier) == 0)
+  for (guint i = 0; i < G_N_ELEMENTS(waytator_shortcut_modifiers); i++) {
+    if ((order->modifiers & waytator_shortcut_modifiers[i].modifier) == 0)
       continue;
-    g_string_append_printf(lines, "%s%s", separator, waytator_shortcut_words[i].word);
+    g_string_append_printf(lines, "%s%s", separator, waytator_shortcut_modifiers[i].word);
     separator = "+";
   }
   if (order->modifiers == 0)
@@ -303,23 +296,17 @@ static void
 waytator_shortcut_add_modifiers(WaytatorShortcutOrders *orders,
                                 GString                *lines)
 {
-  static const guint modifiers[G_N_ELEMENTS(waytator_shortcut_words)][2] = {
-    { GDK_KEY_Control_L, GDK_KEY_Control_R },
-    { GDK_KEY_Alt_L, GDK_KEY_Alt_R },
-    { GDK_KEY_Shift_L, GDK_KEY_Shift_R },
-    { GDK_KEY_Super_L, GDK_KEY_Super_R },
-  };
-
-  for (guint i = 0; i < G_N_ELEMENTS(modifiers); i++) {
-    const WaytatorShortcutModifier modifier = waytator_shortcut_words[i].modifier;
+  for (guint i = 0; i < G_N_ELEMENTS(waytator_shortcut_modifiers); i++) {
+    const guint *keyvals = waytator_shortcut_modifiers[i].keyvals;
+    const WaytatorShortcutModifier modifier = waytator_shortcut_modifiers[i].modifier;
     uint16_t codes[WAYTATOR_SHORTCUT_N_MODIFIER_KEYS];
     size_t n_codes = 0;
 
-    for (guint j = 0; j < G_N_ELEMENTS(modifiers[i]); j++) {
+    for (guint j = 0; j < G_N_ELEMENTS(waytator_shortcut_modifiers[i].keyvals); j++) {
       g_autofree GdkKeymapKey *places = NULL;
       int n_places = 0;
 
-      if (!gdk_display_map_keyval(gdk_display_get_default(), modifiers[i][j], &places, &n_places))
+      if (!gdk_display_map_keyval(gdk_display_get_default(), keyvals[j], &places, &n_places))
         continue;
 
       for (int k = 0; k < n_places && n_codes < G_N_ELEMENTS(codes); k++) {
@@ -344,7 +331,7 @@ waytator_shortcut_add_modifiers(WaytatorShortcutOrders *orders,
 
     if (n_codes > 0
         && waytator_shortcut_orders_set_modifier(orders, modifier, codes, n_codes) == WAYTATOR_SHORTCUT_ALLOWED) {
-      g_string_append_printf(lines, "modifier %s", waytator_shortcut_words[i].word);
+      g_string_append_printf(lines, "modifier %s", waytator_shortcut_modifiers[i].word);
       waytator_shortcut_append_codes(lines, codes, n_codes);
     }
   }
