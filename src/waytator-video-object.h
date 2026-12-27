@@ -92,11 +92,6 @@ void waytator_video_objects_add_copies(GArray      *objects,
                                        const guint *new_ids,
                                        guint        n_ids,
                                        gint64       shift);
-//takes objects off their rows and adds them again in front of everything at their time, each above the last
-void waytator_video_objects_raise(GArray      *objects,
-                                  const guint *ids,
-                                  guint        n_ids);
-
 //where a drag up or down on the rail points, for a row of what is dragged
 typedef struct {
   //how many rows down, or up when it is negative

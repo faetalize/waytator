@@ -277,21 +277,12 @@ typedef struct {
   gint64 end;
 } WaytatorVideoObjectTimes;
 
-//moves the ends of objects, putting them where waytator_video_edit_add_object would. one change however many there are,
-//and an end that is left as it was stays exactly there. when both ends move by the same amount the object keeps its
-//length: an end within a hair of an edge goes there, or back where it was before the group when that is as near as a step,
-//or else the start goes on a step, and the other end follows. one that would reach out of the video stops at its end
-//instead of getting shorter. several objects moved alike are held back together. when only one end changes the other one
-//never moves, however far past it that goes. what comes to be on its row at the same time as something else goes to the
-//nearest row beneath that is free, or a new one there
-gboolean waytator_video_edit_set_objects_times(WaytatorVideoEdit              *self,
-                                               const WaytatorVideoObjectTimes *times,
-                                               guint                           n_times);
-gboolean waytator_video_edit_set_object_times(WaytatorVideoEdit *self,
-                                              guint              id,
-                                              gint64             start,
-                                              gint64             end);
-//the same for a drag, which also takes objects to other rows, see waytator_video_objects_drop. before is the state the drag
+//moves the ends of objects for a drag, putting them where waytator_video_edit_add_object would. one change however many
+//there are, and an end that is left as it was stays exactly there. when both ends move by the same amount the object keeps
+//its length: an end within a hair of an edge goes there, or back where it was when that is as near as a step, or else the
+//start goes on a step, and the other end follows. one that would reach out of the video stops at its end instead of getting
+//shorter. several objects moved alike are held back together. when only one end changes the other one never moves, however
+//far past it that goes. it also takes them to other rows, see waytator_video_objects_drop. before is the state the drag
 //began with, which nothing but the drag has changed since: every move of it goes by that, so what it pushed aside on the
 //way is back, and a drag that ends where it began has changed nothing. landings are filled in on a locked edit too
 gboolean waytator_video_edit_drag_objects(WaytatorVideoEdit              *self,
@@ -300,11 +291,8 @@ gboolean waytator_video_edit_drag_objects(WaytatorVideoEdit              *self,
                                           guint                           n_times,
                                           const WaytatorVideoRowAim      *aim,
                                           int                            *landings);
-//changes what is drawn and leaves the id, the times and the row. nothing changes when it is drawn the same
-gboolean waytator_video_edit_set_object(WaytatorVideoEdit   *self,
-                                        guint                id,
-                                        WaytatorVideoObject *object);
-//the same for several, as one change: objects[i] takes the place of what ids[i] has
+//changes what is drawn and leaves the ids, the times and the rows, as one change: objects[i] takes the place of what ids[i]
+//has. nothing changes for one that is drawn the same
 gboolean waytator_video_edit_set_objects(WaytatorVideoEdit          *self,
                                          const guint                *ids,
                                          WaytatorVideoObject *const *objects,
@@ -316,11 +304,6 @@ gboolean waytator_video_edit_duplicate_objects(WaytatorVideoEdit *self,
                                                const guint       *ids,
                                                guint              n_ids,
                                                guint             *new_ids);
-//brings objects to the front, in the order they are among each other, on the top row or on new ones above it
-gboolean waytator_video_edit_raise_objects(WaytatorVideoEdit *self,
-                                           const guint       *ids,
-                                           guint              n_ids);
-
 //changes made between these two undo as one, for drags that change the edit as they go. a group that ends as it began
 //leaves no step to undo, and what could be redone before it can be again. "changed" is emitted for that too, after the
 //group has ended, since what can be undone is then different

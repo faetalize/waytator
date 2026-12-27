@@ -160,6 +160,22 @@ annotate(Fixture *fixture,
   return waytator_video_edit_add_object(fixture->edit, object, MS(200), MS(500));
 }
 
+static gboolean
+set_times(Fixture *fixture,
+          guint    id,
+          gint64   start,
+          gint64   end)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(fixture->edit);
+
+  return waytator_video_edit_drag_objects(fixture->edit,
+                                          state,
+                                          &(WaytatorVideoObjectTimes) { id, start, end },
+                                          1,
+                                          NULL,
+                                          NULL);
+}
+
 //an annotation is in the file, so one that was drawn, moved or colored since needs another, and drawing the very same
 //again doesn't
 static void
@@ -177,9 +193,9 @@ test_annotations(Fixture       *fixture,
   copy = copy_now(fixture);
   g_assert_true(matches_now(fixture, copy));
 
-  g_assert_true(waytator_video_edit_set_object_times(fixture->edit, id, MS(300), MS(600)));
+  g_assert_true(set_times(fixture, id, MS(300), MS(600)));
   g_assert_false(matches_now(fixture, copy));
-  g_assert_true(waytator_video_edit_set_object_times(fixture->edit, id, MS(200), MS(500)));
+  g_assert_true(set_times(fixture, id, MS(200), MS(500)));
   g_assert_true(matches_now(fixture, copy));
 
   g_assert_true(waytator_video_edit_remove_objects(fixture->edit, &id, 1));

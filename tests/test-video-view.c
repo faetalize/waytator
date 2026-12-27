@@ -617,7 +617,7 @@ test_dragged_objects_move_at_once(void)
   g_assert_cmphex(test_source_pixel(&test, 28, 40), ==, TEST_RED);
   g_assert_cmphex(test_source_pixel(&test, 49, 29), ==, TEST_GREEN);
 
-  g_assert_true(waytator_video_edit_set_object(test.edit, id, moved));
+  g_assert_true(waytator_video_edit_set_objects(test.edit, &id, &moved, 1));
   waytator_video_view_set_dragged(test.view, NULL, FALSE);
   g_assert_cmphex(test_source_pixel(&test, 49, 29), ==, TEST_GREEN);
   g_assert_cmphex(test_source_pixel(&test, 9, 9), ==, TEST_RED);
@@ -650,7 +650,7 @@ test_the_old_picture_stands_in(void)
   g_assert_cmphex(test_source_pixel(&test, 9, 9), ==, TEST_GREEN);
   g_assert_cmphex(test_source_pixel(&test, 50, 30), ==, TEST_BLUE);
   waytator_video_view_set_annotating(test.view, FALSE, 0);
-  g_assert_true(waytator_video_edit_set_object(test.edit, id, recolored));
+  g_assert_true(waytator_video_edit_set_objects(test.edit, &id, &recolored, 1));
   g_assert_cmphex(test_source_pixel(&test, 9, 9), ==, TEST_GREEN);
   test_wait_pixel(&test, 50, 30, TEST_WHITE);
 
@@ -896,7 +896,7 @@ test_draft_of_a_line(void)
     waytator_stroke_move(stroke, 0, -32);
     g_clear_pointer(&object, waytator_video_object_unref);
     object = waytator_video_object_new(waytator_stroke_copy(stroke));
-    g_assert_true(waytator_video_edit_set_object(test.edit, id, object));
+    g_assert_true(waytator_video_edit_set_objects(test.edit, &id, &object, 1));
     g_assert_cmphex(test_source_pixel(&test, 11, 24), ==, TEST_RED);
     g_assert_cmphex(test_source_pixel(&test, 11, 8), !=, TEST_RED);
     g_assert_true(waytator_video_edit_undo(test.edit));
@@ -1394,9 +1394,15 @@ test_objects_leave_playback_alone(void)
   waytator_video_player_play(player);
   started = g_get_monotonic_time();
   for (guint i = 0; g_get_monotonic_time() < started + 1500000; i++) {
+    g_autoptr(WaytatorVideoState) now = waytator_video_edit_get_state(edit);
     g_autoptr(WaytatorVideoState) next = NULL;
 
-    waytator_video_edit_set_object_times(edit, id, 0, (1 + i % 5) * WAYTATOR_VIDEO_SECOND);
+    waytator_video_edit_drag_objects(edit,
+                                     now,
+                                     &(WaytatorVideoObjectTimes) { id, 0, (1 + i % 5) * WAYTATOR_VIDEO_SECOND },
+                                     1,
+                                     NULL,
+                                     NULL);
     next = waytator_video_edit_get_state(edit);
     waytator_video_player_set_state(player, next);
     test_run(1);

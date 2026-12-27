@@ -26,6 +26,34 @@ make_edit(void)
   return waytator_video_edit_new(frames, 1921, 1080, TRUE);
 }
 
+//a drag in time alone, from where everything is now
+static gboolean
+set_objects_times(WaytatorVideoEdit              *edit,
+                  const WaytatorVideoObjectTimes *times,
+                  guint                           n_times)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
+
+  return waytator_video_edit_drag_objects(edit, state, times, n_times, NULL, NULL);
+}
+
+static gboolean
+set_object_times(WaytatorVideoEdit *edit,
+                 guint              id,
+                 gint64             start,
+                 gint64             end)
+{
+  return set_objects_times(edit, &(WaytatorVideoObjectTimes) { id, start, end }, 1);
+}
+
+static gboolean
+set_object(WaytatorVideoEdit   *edit,
+           guint                id,
+           WaytatorVideoObject *object)
+{
+  return waytator_video_edit_set_objects(edit, &id, &object, 1);
+}
+
 static guint
 frame_at(WaytatorVideoEdit *edit,
          gint64             time)
@@ -518,18 +546,18 @@ test_group_came_to_nothing(void)
   //one that did something has a step, and nothing to redo any more
   g_assert_true(waytator_video_edit_undo(edit));
   waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(400), MS(600)));
+  g_assert_true(set_object_times(edit, line, MS(400), MS(600)));
   waytator_video_edit_end_group(edit);
   g_assert_true(waytator_video_edit_can_undo(edit));
   g_assert_false(waytator_video_edit_can_redo(edit));
 
   //a group inside another says nothing about the outer one, which is still one step
   waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(500), MS(700)));
+  g_assert_true(set_object_times(edit, line, MS(500), MS(700)));
   waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(400), MS(600)));
+  g_assert_true(set_object_times(edit, line, MS(400), MS(600)));
   waytator_video_edit_end_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(600), MS(800)));
+  g_assert_true(set_object_times(edit, line, MS(600), MS(800)));
   waytator_video_edit_end_group(edit);
   g_assert_true(waytator_video_edit_undo(edit));
   assert_object(edit, line, MS(400), MS(600));
@@ -557,7 +585,7 @@ test_cancel_group(void)
   g_signal_connect(edit, "changed", G_CALLBACK(heard_change), &heard);
 
   waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(400), MS(600)));
+  g_assert_true(set_object_times(edit, line, MS(400), MS(600)));
   g_assert_true(waytator_video_edit_remove(edit, MS(400), MS(800)));
   g_assert_cmpuint(n_objects(edit), ==, 0);
   g_assert_true(waytator_video_edit_cancel_group(edit));
@@ -577,9 +605,9 @@ test_cancel_group(void)
 
   //one inside another leaves it to the outer one
   waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(400), MS(600)));
+  g_assert_true(set_object_times(edit, line, MS(400), MS(600)));
   waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(500), MS(700)));
+  g_assert_true(set_object_times(edit, line, MS(500), MS(700)));
   g_assert_false(waytator_video_edit_cancel_group(edit));
   assert_object(edit, line, MS(500), MS(700));
   g_assert_true(waytator_video_edit_cancel_group(edit));
@@ -588,7 +616,7 @@ test_cancel_group(void)
 
   //undone in the middle, what was done is the undo's to give back. the step before the group isn't touched
   waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(400), MS(600)));
+  g_assert_true(set_object_times(edit, line, MS(400), MS(600)));
   g_assert_true(waytator_video_edit_undo(edit));
   g_assert_false(waytator_video_edit_cancel_group(edit));
   assert_object(edit, line, MS(100), MS(300));
@@ -598,7 +626,7 @@ test_cancel_group(void)
 
   //an export that started meanwhile writes what is there, so that has to stay
   waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(500), MS(700)));
+  g_assert_true(set_object_times(edit, line, MS(500), MS(700)));
   waytator_video_edit_set_locked(edit, TRUE);
   g_assert_false(waytator_video_edit_cancel_group(edit));
   waytator_video_edit_set_locked(edit, FALSE);
@@ -671,9 +699,8 @@ test_locked(void)
   g_assert_false(waytator_video_edit_set_rotation(edit, 1));
   g_assert_cmpuint(waytator_video_edit_add_object(edit, blur, 0, MS(500)), ==, 0);
   g_assert_false(waytator_video_edit_remove_objects(edit, &line, 1));
-  g_assert_false(waytator_video_edit_set_object_times(edit, line, MS(100), MS(200)));
-  g_assert_false(waytator_video_edit_set_object(edit, line, blur));
-  g_assert_false(waytator_video_edit_raise_objects(edit, &line, 1));
+  g_assert_false(set_object_times(edit, line, MS(100), MS(200)));
+  g_assert_false(set_object(edit, line, blur));
   g_assert_false(waytator_video_edit_duplicate_objects(edit, &line, 1, &copy));
   g_assert_cmpuint(copy, ==, 0);
   g_assert_false(waytator_video_edit_undo(edit));
@@ -1068,7 +1095,7 @@ test_object_add_at_edge(void)
   assert_object(edit, add_object(edit, WAYTATOR_TOOL_LINE, MS(9000), MS(90000)), MS(9000), end);
 
   //and so can another object, once moved up against that edge
-  g_assert_true(waytator_video_edit_set_object_times(edit, first, edge, edge + edge - MS(4000)));
+  g_assert_true(set_object_times(edit, first, edge, edge + edge - MS(4000)));
   assert_object(edit,
                 add_object(edit, WAYTATOR_TOOL_LINE, edge + edge - MS(4000) - 40, MS(9000)),
                 edge + edge - MS(4000),
@@ -1122,7 +1149,16 @@ test_objects_at(void)
   }
 
   //the blur lies beneath the lines, also from the top row
-  g_assert_true(waytator_video_edit_raise_objects(edit, &blur, 1));
+  {
+    const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(waytator_video_state_get_objects(state), blur);
+
+    g_assert_true(waytator_video_edit_drag_objects(edit,
+                                                   state,
+                                                   &(WaytatorVideoObjectTimes) { blur, placed->start, placed->end },
+                                                   1,
+                                                   &(WaytatorVideoRowAim) { .rows = -(int) placed->row, .between = TRUE, .above = TRUE },
+                                                   NULL));
+  }
   g_clear_pointer(&state, waytator_video_state_unref);
   state = waytator_video_edit_get_state(edit);
   {
@@ -1202,7 +1238,7 @@ test_duplicate_objects(void)
   g_assert_cmpuint(n_objects(edit), ==, 3);
 
   //with only 0.3 seconds left of the 0.4 it needs, then with none
-  g_assert_true(waytator_video_edit_set_object_times(edit, second, MS(300), MS(700)));
+  g_assert_true(set_object_times(edit, second, MS(300), MS(700)));
   g_assert_true(waytator_video_edit_duplicate_objects(edit, &second, 1, copies));
   assert_object(edit, copies[0], MS(600), MS(1000));
   g_assert_true(waytator_video_edit_duplicate_objects(edit, &middle, 1, copies));
@@ -1210,21 +1246,6 @@ test_duplicate_objects(void)
 
   g_assert_false(waytator_video_edit_duplicate_objects(edit, (guint[]) { 4000 }, 1, NULL));
   g_assert_true(waytator_video_edit_duplicate_objects(edit, &first, 1, NULL));
-}
-
-static void
-test_raise_objects(void)
-{
-  g_autoptr(WaytatorVideoEdit) edit = make_edit();
-  guint ids[4];
-
-  for (guint i = 0; i < G_N_ELEMENTS(ids); i++)
-    ids[i] = add_object(edit, WAYTATOR_TOOL_LINE, 0, MS(500));
-
-  g_assert_true(waytator_video_edit_raise_objects(edit, (guint[]) { ids[2], ids[0] }, 2));
-  assert_order(edit, (guint[]) { ids[1], ids[3], ids[0], ids[2] }, 4);
-  g_assert_false(waytator_video_edit_raise_objects(edit, &ids[2], 1));
-  g_assert_false(waytator_video_edit_raise_objects(edit, (guint[]) { 4000 }, 1));
 }
 
 //sets where the objects are before the edits below, so each of them is on its own like one drag is
@@ -1314,7 +1335,7 @@ test_object_beside_cut(void)
   //the second step is a microsecond longer than those around it, so moved to the first the object ends after the cut
   id = add_object(edit, WAYTATOR_TOOL_LINE, 33333, 66667);
   g_assert_true(waytator_video_edit_split(edit, 33333));
-  g_assert_true(waytator_video_edit_set_object_times(edit, id, 0, 33334));
+  g_assert_true(set_object_times(edit, id, 0, 33334));
   assert_object(edit, id, 0, 33334);
   g_assert_true(waytator_video_edit_remove(edit, 0, 33333));
   g_assert_cmpuint(n_objects(edit), ==, 0);
@@ -1324,7 +1345,7 @@ test_object_beside_cut(void)
   id = add_object(edit, WAYTATOR_TOOL_LINE, 0, 33333);
   g_assert_true(waytator_video_edit_split(edit, 33333));
   g_assert_true(waytator_video_edit_trim_end(edit, 1, 66667));
-  g_assert_true(waytator_video_edit_set_object_times(edit, id, 33333, 66666));
+  g_assert_true(set_object_times(edit, id, 33333, 66666));
   assert_object(edit, id, 33333, 66666);
   g_assert_true(waytator_video_edit_trim_end(edit, 1, MS(1000)));
   assert_object(edit, id, 33333, MS(1000));
@@ -1424,7 +1445,7 @@ test_objects_mixed_group(void)
   waytator_video_edit_begin_group(edit);
   g_assert_true(waytator_video_edit_trim_start(edit, 0, MS(1000)));
   assert_object(edit, id, MS(1000), MS(2000));
-  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(6000), MS(7000)));
+  g_assert_true(set_object_times(edit, id, MS(6000), MS(7000)));
   g_assert_true(waytator_video_edit_split(edit, MS(6500)));
   assert_object(edit, id, MS(6000), MS(7000));
   g_assert_true(waytator_video_edit_remove(edit, MS(1000), MS(2000)));
@@ -1935,7 +1956,7 @@ test_word_rows(void)
 
   //another row above has room at that time, and there is still nothing in front of the word
   add_object(edit, WAYTATOR_TOOL_LINE, 0, MS(2000));
-  g_assert_true(waytator_video_edit_set_object_times(edit, 11, MS(8000), MS(10000)));
+  g_assert_true(set_object_times(edit, 11, MS(8000), MS(10000)));
   assert_rows(edit, "11 / 6 7 / 5 / 2 3 4");
   add_object(edit, WAYTATOR_TOOL_BRUSH, MS(1000), MS(4000));
   assert_rows(edit, "11 / 6 7 12 / 5 / 2 3 4");
@@ -1948,18 +1969,18 @@ test_word_rows(void)
   assert_rows(edit, "16 17 18 11 / 6 7 12 / 5 / 2 3 4 13 14 15");
 
   //with no room after it in time either, it lies over what it is a copy of
-  g_assert_true(waytator_video_edit_set_objects_times(edit,
-                                                      (WaytatorVideoObjectTimes[]) {
-                                                        { 13, MS(17000), MS(20000) },
-                                                        { 14, MS(17000), MS(20000) },
-                                                        { 15, MS(17000), MS(20000) },
-                                                      },
-                                                      3));
+  g_assert_true(set_objects_times(edit,
+                                  (WaytatorVideoObjectTimes[]) {
+                                    { 13, MS(17000), MS(20000) },
+                                    { 14, MS(17000), MS(20000) },
+                                    { 15, MS(17000), MS(20000) },
+                                  },
+                                  3));
   g_assert_true(waytator_video_edit_duplicate_objects(edit, (guint[]) { 14, 13, 15 }, 3, copies));
   assert_rows(edit, "16 17 18 11 20 19 21 / 6 7 12 / 5 / 2 3 4 13 14 15");
 
   //a stroke that gets times of its own leaves the word
-  g_assert_true(waytator_video_edit_set_object_times(edit, 3, MS(1000), MS(3000)));
+  g_assert_true(set_object_times(edit, 3, MS(1000), MS(3000)));
   assert_rows(edit, "16 17 18 11 20 19 21 / 6 7 12 / 5 / 2 4 13 14 15 / 3");
 }
 
@@ -1993,7 +2014,7 @@ test_retimed_rows(void)
 
   add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(4000));
   add_object(edit, WAYTATOR_TOOL_LINE, MS(5000), MS(8000));
-  g_assert_true(waytator_video_edit_set_object_times(edit, 2, MS(1000), MS(6000)));
+  g_assert_true(set_object_times(edit, 2, MS(1000), MS(6000)));
   assert_rows(edit, "3 / 2");
   g_assert_true(waytator_video_edit_undo(edit));
   assert_rows(edit, "2 3");
@@ -2237,7 +2258,7 @@ test_rows_hold(void)
     for (guint i = 0; i < 40; i++) {
       WaytatorVideoState *before = waytator_video_edit_get_state(edit);
       const GArray *was = waytator_video_state_get_objects(before);
-      const int kind = g_rand_int_range(random, -3, was->len > 14 ? 9 : 12);
+      const int kind = g_rand_int_range(random, -3, was->len > 14 ? 8 : 11);
       const gint64 start = random_time(random, duration(edit));
       guint ids[4];
       guint n = 0;
@@ -2329,10 +2350,7 @@ test_rows_hold(void)
       } else if (kind == 7 && n > 0) {
         waytator_video_edit_duplicate_objects(edit, ids, n, NULL);
         g_assert_cmpuint(n_objects(edit), ==, was->len + n);
-      } else if (kind == 8 && n > 0) {
-        waytator_video_edit_raise_objects(edit, ids, n);
-        g_assert_cmpuint(n_objects(edit), ==, was->len);
-      } else if (kind > 8) {
+      } else if (kind > 7) {
         const WaytatorTool tool = tools[g_rand_int_range(random, 0, G_N_ELEMENTS(tools))];
         const guint id = add_object(edit, tool, start, start + random_time(random, MS(3000)));
         g_autoptr(WaytatorVideoState) after = waytator_video_edit_get_state(edit);
@@ -2567,24 +2585,24 @@ test_object_times(void)
   g_autoptr(WaytatorVideoEdit) edit = make_long_edit(10, MS(8000));
   const guint id = add_object(edit, WAYTATOR_TOOL_LINE, MS(1000), MS(2000));
 
-  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(1000), MS(2570)));
+  g_assert_true(set_object_times(edit, id, MS(1000), MS(2570)));
   assert_object(edit, id, MS(1000), MS(2600));
-  g_assert_false(waytator_video_edit_set_object_times(edit, id, MS(1000), MS(2600)));
-  g_assert_false(waytator_video_edit_set_object_times(edit, id + 100, MS(1000), MS(2700)));
+  g_assert_false(set_object_times(edit, id, MS(1000), MS(2600)));
+  g_assert_false(set_object_times(edit, id + 100, MS(1000), MS(2700)));
 
   //an end dragged past the other stops a step before it
-  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(4000), MS(2600)));
+  g_assert_true(set_object_times(edit, id, MS(4000), MS(2600)));
   assert_object(edit, id, MS(2500), MS(2600));
-  g_assert_false(waytator_video_edit_set_object_times(edit, id, MS(2500), 0));
+  g_assert_false(set_object_times(edit, id, MS(2500), 0));
   assert_object(edit, id, MS(2500), MS(2600));
-  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(1000), MS(2600)));
+  g_assert_true(set_object_times(edit, id, MS(1000), MS(2600)));
 
   //moved whole it keeps its length, also against the ends of the video
-  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(1230), MS(2830)));
+  g_assert_true(set_object_times(edit, id, MS(1230), MS(2830)));
   assert_object(edit, id, MS(1200), MS(2800));
-  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(7000), MS(8600)));
+  g_assert_true(set_object_times(edit, id, MS(7000), MS(8600)));
   assert_object(edit, id, MS(6400), MS(8000));
-  g_assert_true(waytator_video_edit_set_object_times(edit, id, -MS(100), MS(1500)));
+  g_assert_true(set_object_times(edit, id, -MS(100), MS(1500)));
   assert_object(edit, id, 0, MS(1600));
 }
 
@@ -2609,7 +2627,7 @@ test_object_times_off_grid(void)
     g_autoptr(WaytatorVideoState) moved = NULL;
     const WaytatorVideoPlacedObject *placed;
 
-    waytator_video_edit_set_object_times(edit, id, MS(3000) + by, edge + by);
+    set_object_times(edit, id, MS(3000) + by, edge + by);
     moved = waytator_video_edit_get_state(edit);
     placed = waytator_video_objects_find(waytator_video_state_get_objects(moved), id);
     g_assert_cmpint(placed->end - placed->start, ==, length);
@@ -2618,9 +2636,9 @@ test_object_times_off_grid(void)
   }
 
   //its start against the edge, then its end
-  g_assert_true(waytator_video_edit_set_object_times(edit, id, edge, edge + length));
+  g_assert_true(set_object_times(edit, id, edge, edge + length));
   assert_object(edit, id, edge, edge + length);
-  g_assert_true(waytator_video_edit_set_object_times(edit, id, MS(3000) + 30, edge + 30));
+  g_assert_true(set_object_times(edit, id, MS(3000) + 30, edge + 30));
   assert_object(edit, id, MS(3000), edge);
 }
 
@@ -2654,7 +2672,7 @@ test_object_times_there_and_back(void)
         { other, 8428571 + start_by * away, 9428571 + end_by * away },
       };
 
-      g_assert_true(waytator_video_edit_set_objects_times(edit, times, n));
+      g_assert_true(waytator_video_edit_drag_objects(edit, before, times, n, NULL, NULL));
     }
     waytator_video_edit_end_group(edit);
     assert_object(edit, line, start, end);
@@ -2670,27 +2688,27 @@ test_object_times_there_and_back(void)
 
   //close is good enough, a step further off isn't
   waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, start + MS(500), end + MS(500)));
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, start - MS(2), end - MS(2)));
-  assert_object(edit, line, start, end);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, start + MS(4), end + MS(4)));
-  assert_object(edit, line, 5433333, 7433333);
-  waytator_video_edit_cancel_group(edit);
+  for (guint i = 0; i < 3; i++) {
+    const gint64 by = (const gint64[]) { MS(500), -MS(2), MS(4) }[i];
 
-  //other footage lies there by then
-  waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_trim_start(edit, 0, MS(500)));
-  assert_object(edit, line, start - MS(500), end - MS(500));
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, start, end));
+    g_assert_true(waytator_video_edit_drag_objects(edit,
+                                                   before,
+                                                   &(WaytatorVideoObjectTimes) { line, start + by, end + by },
+                                                   1,
+                                                   NULL,
+                                                   NULL));
+    if (i == 1)
+      assert_object(edit, line, start, end);
+  }
   assert_object(edit, line, 5433333, 7433333);
   waytator_video_edit_cancel_group(edit);
 
   //the next drag only knows where it began itself
   waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, MS(6000), MS(8000)));
+  g_assert_true(set_object_times(edit, line, MS(6000), MS(8000)));
   waytator_video_edit_end_group(edit);
   waytator_video_edit_begin_group(edit);
-  g_assert_true(waytator_video_edit_set_object_times(edit, line, start, end));
+  g_assert_true(set_object_times(edit, line, start, end));
   waytator_video_edit_end_group(edit);
   assert_object(edit, line, 5433333, 7433333);
 }
@@ -2706,14 +2724,14 @@ test_objects_times_together(void)
   guint changes = 0;
 
   g_signal_connect_swapped(edit, "changed", G_CALLBACK(g_atomic_int_inc), &changes);
-  g_assert_true(waytator_video_edit_set_objects_times(edit,
-                                                      (WaytatorVideoObjectTimes[]) {
-                                                        { first, MS(6000), MS(7000) },
-                                                        { 4000, MS(6000), MS(7000) },
-                                                        { other, MS(2500), MS(3500) },
-                                                        { second, MS(9000), MS(11000) },
-                                                      },
-                                                      4));
+  g_assert_true(set_objects_times(edit,
+                                  (WaytatorVideoObjectTimes[]) {
+                                    { first, MS(6000), MS(7000) },
+                                    { 4000, MS(6000), MS(7000) },
+                                    { other, MS(2500), MS(3500) },
+                                    { second, MS(9000), MS(11000) },
+                                  },
+                                  4));
   g_assert_cmpuint(changes, ==, 1);
   assert_object(edit, first, MS(3000), MS(4000));
   assert_object(edit, second, MS(6000), MS(8000));
@@ -2741,8 +2759,8 @@ test_object_other_end_stays(void)
     //some of them no longer than a few frames
     const gint64 length = video % 3 == 0 ? MS(20) + random_time(random, MS(300)) : MS(1000) + random_time(random, MS(9000));
     const gboolean at_start = g_rand_boolean(random);
-    const gboolean grouped = g_rand_boolean(random);
     g_autoptr(WaytatorVideoEdit) edit = make_long_edit(rate, length);
+    g_autoptr(WaytatorVideoState) before = NULL;
     WaytatorVideoPlacedObject was;
     guint id = 0;
 
@@ -2759,17 +2777,16 @@ test_object_other_end_stays(void)
       waytator_video_edit_set(edit, start, start + random_time(random, duration(edit) / 2), &values, WAYTATOR_VIDEO_FIELD_SPEED);
     }
     settle(edit);
+    before = waytator_video_edit_get_state(edit);
     {
-      g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(edit);
-      const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(waytator_video_state_get_objects(state), id);
+      const WaytatorVideoPlacedObject *placed = waytator_video_objects_find(waytator_video_state_get_objects(before), id);
 
       g_assert_nonnull(placed);
       was = *placed;
-      n_off_grid += ABS(waytator_video_state_snap_time(state, was.start) - was.start) > 50;
+      n_off_grid += ABS(waytator_video_state_snap_time(before, was.start) - was.start) > 50;
     }
 
-    if (grouped)
-      waytator_video_edit_begin_group(edit);
+    waytator_video_edit_begin_group(edit);
     for (guint i = 0; i < 12; i++) {
       const gint64 fixed = at_start ? was.end : was.start;
       const gint64 spread = i % 3 == 0 ? MS(60) : 3 * duration(edit);
@@ -2778,7 +2795,12 @@ test_object_other_end_stays(void)
       const WaytatorVideoPlacedObject *placed;
       gboolean shows = FALSE;
 
-      n_moved += waytator_video_edit_set_object_times(edit, id, at_start ? to : was.start, at_start ? was.end : to);
+      n_moved += waytator_video_edit_drag_objects(edit,
+                                                  before,
+                                                  &(WaytatorVideoObjectTimes) { id, at_start ? to : was.start, at_start ? was.end : to },
+                                                  1,
+                                                  NULL,
+                                                  NULL);
       state = waytator_video_edit_get_state(edit);
       placed = waytator_video_objects_find(waytator_video_state_get_objects(state), id);
       g_assert_cmpint(at_start ? placed->end : placed->start, ==, fixed);
@@ -2793,8 +2815,7 @@ test_object_other_end_stays(void)
       //a speed up can have left it too short to show at all, and against the end of the video there is no room for more
       g_assert_true(shows || was.end - was.start < MS(1000) / rate);
     }
-    if (grouped)
-      waytator_video_edit_end_group(edit);
+    waytator_video_edit_end_group(edit);
   }
 
   g_test_message("%u changes, %u of the objects off the grid", n_moved, n_off_grid);
@@ -2817,8 +2838,8 @@ test_set_objects(void)
   guint changes = 0;
 
   g_signal_connect_swapped(edit, "changed", G_CALLBACK(g_atomic_int_inc), &changes);
-  g_assert_false(waytator_video_edit_set_object(edit, first, same));
-  g_assert_false(waytator_video_edit_set_object(edit, 4000, thick));
+  g_assert_false(set_object(edit, first, same));
+  g_assert_false(set_object(edit, 4000, thick));
   g_assert_true(waytator_video_edit_set_objects(edit,
                                                 (guint[]) { second, 4000, first },
                                                 (WaytatorVideoObject *[]) { thick, thick, same },
@@ -2981,7 +3002,6 @@ main(int   argc,
   g_test_add_func("/video-edit/object-other-end-stays", test_object_other_end_stays);
   g_test_add_func("/video-edit/set-objects", test_set_objects);
   g_test_add_func("/video-edit/duplicate-objects", test_duplicate_objects);
-  g_test_add_func("/video-edit/raise-objects", test_raise_objects);
   g_test_add_func("/video-edit/arrange", test_arrange);
   g_test_add_func("/video-edit/new-rows", test_new_rows);
   g_test_add_func("/video-edit/word-rows", test_word_rows);

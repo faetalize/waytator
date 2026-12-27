@@ -461,37 +461,6 @@ waytator_video_objects_add_copies(GArray      *objects,
   waytator_video_objects_arrange(objects);
 }
 
-void
-waytator_video_objects_raise(GArray      *objects,
-                             const guint *ids,
-                             guint        n_ids)
-{
-  g_autoptr(GArray) raised = waytator_video_objects_new();
-
-  for (guint i = objects->len; i-- > 0;) {
-    const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(objects, i);
-
-    if (waytator_video_ids_have(ids, n_ids, placed->id)) {
-      waytator_video_objects_add_placed(raised, placed);
-      g_array_remove_index(objects, i);
-    }
-  }
-  waytator_video_objects_arrange(objects);
-
-  //the lowest was found last
-  for (guint i = raised->len; i-- > 0;) {
-    const WaytatorVideoPlacedObject *placed = waytator_video_objects_get(raised, i);
-    const guint row = objects->len > 0 ? waytator_video_objects_get(objects, objects->len - 1)->row : 0;
-
-    waytator_video_objects_add_placed(objects, placed);
-    if (i + 1 < raised->len && waytator_video_objects_share_chip(waytator_video_objects_get(raised, i + 1), placed))
-      waytator_video_objects_entry(objects, objects->len - 1)->row = row;
-    else
-      waytator_video_objects_place_new(objects, FALSE, FALSE);
-  }
-  waytator_video_objects_arrange(objects);
-}
-
 //whether an object that has no place yet gets the same one as another: everything from its row does when it goes along with
 //an aim, and otherwise the strokes of its word
 static gboolean
