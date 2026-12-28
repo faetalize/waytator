@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "waytator-record-draw.h"
+#include "waytator-recorded-keys.h"
 #include "waytator-video-cache.h"
 #include "waytator-video-encoder.h"
 
@@ -165,6 +166,8 @@ struct _WaytatorRecordWriter {
   gboolean failed;
   GError *failure;
   gboolean finish_requested;
+  //what waytator_record_writer_set_keys was given, NULL without. the thread only looks at it after the finish was asked for
+  GArray *keys;
   //whether the unfinished file is ours to delete
   gboolean created;
 };
@@ -1312,10 +1315,28 @@ waytator_record_writer_quit(WaytatorRecordWriter *writer)
   return g_atomic_int_get(&writer->quit) != 0;
 }
 
+//the text of the tag with the shortcuts pressed during the recording, NULL when there were none
+static char *
+waytator_record_writer_print_keys(const WaytatorRecordWriter *writer,
+                                  gint64                      stop_time)
+{
+  g_autoptr(GArray) inside = waytator_recorded_keys_new();
+
+  for (guint i = 0; writer->keys != NULL && i < writer->keys->len; i++) {
+    const WaytatorRecordedKey *key = waytator_recorded_keys_get(writer->keys, i);
+
+    if (key->time >= writer->start_time && key->time < stop_time)
+      waytator_recorded_keys_add(inside, key->time - writer->start_time, key->text);
+  }
+
+  return waytator_recorded_keys_print(inside);
+}
+
 //the unfinished file copied packet by packet into a plain mp4 with its index in front, next to where it
-//goes, and moved there when it is whole
+//goes, and moved there when it is whole. keys goes into its tag, or is NULL for no tags of ours
 static gboolean
 waytator_record_writer_tidy(WaytatorRecordWriter *writer,
+                            const char           *keys,
                             GError              **error)
 {
   g_autofree char *folder = g_path_get_dirname(writer->options.path);
@@ -1385,6 +1406,12 @@ waytator_record_writer_tidy(WaytatorRecordWriter *writer,
 
   //the index at the front, so a website can play it before it has all come down
   av_dict_set(&options, "movflags", "+faststart", 0);
+  //mp4 has no place for a tag of our own without the second flag, which also changes how the usual ones are written
+  if (keys != NULL) {
+    av_dict_set(&options, "movflags", "+use_metadata_tags", AV_DICT_APPEND);
+    av_dict_set(&output->metadata, WAYTATOR_RECORDED_KEYS_TAG, keys, 0);
+    av_dict_set_int(&output->metadata, WAYTATOR_RECORDED_RATE_TAG, MAX(writer->options.rate, 1), 0);
+  }
   code = avformat_write_header(output, &options);
   if (code < 0) {
     waytator_video_encoder_fail(error, code, "Could not write the recording");
@@ -1537,6 +1564,7 @@ static void
 waytator_record_writer_item_finish(WaytatorRecordWriter *writer,
                                    WaytatorRecordItem   *item)
 {
+  g_autofree char *keys = NULL;
   g_autoptr(GError) error = NULL;
 
   g_debug("The recording dropped %u pictures it couldn't keep up with", writer->n_dropped);
@@ -1563,7 +1591,8 @@ waytator_record_writer_item_finish(WaytatorRecordWriter *writer,
 
   if (!waytator_record_writer_close_muxer(writer, TRUE, &error))
     waytator_record_writer_fail(writer, g_steal_pointer(&error));
-  if (waytator_record_writer_tidy(writer, &error)) {
+  keys = waytator_record_writer_print_keys(writer, item->time);
+  if (waytator_record_writer_tidy(writer, keys, &error)) {
     g_unlink(writer->options.unfinished_path);
     g_task_return_boolean(item->task, TRUE);
   } else {
@@ -1733,6 +1762,20 @@ waytator_record_writer_add_sound(WaytatorRecordWriter *writer,
   g_mutex_unlock(&writer->lock);
 }
 
+void
+waytator_record_writer_set_keys(WaytatorRecordWriter *writer,
+                                const GArray         *keys)
+{
+  g_return_if_fail(writer != NULL && !writer->finish_requested && writer->keys == NULL);
+
+  writer->keys = waytator_recorded_keys_new();
+  for (guint i = 0; keys != NULL && i < keys->len; i++) {
+    const WaytatorRecordedKey *key = waytator_recorded_keys_get(keys, i);
+
+    waytator_recorded_keys_add(writer->keys, key->time, key->text);
+  }
+}
+
 //the finish's callback goes through here, so a writer that has been freed since is not called about it
 typedef struct {
   WaytatorRecordLink *link;
@@ -1842,6 +1885,7 @@ waytator_record_writer_free(WaytatorRecordWriter *writer)
   av_frame_free(&writer->last_frame);
   g_free(writer->sound_buffer);
   g_clear_error(&writer->failure);
+  g_clear_pointer(&writer->keys, g_array_unref);
 
   waytator_record_link_unref(writer->link);
   g_mutex_clear(&writer->lock);

@@ -1,10 +1,5 @@
 #include "window-test.h"
 
-#include <glib/gstdio.h>
-#include <signal.h>
-#include <sys/prctl.h>
-#include <sys/un.h>
-
 #include "waytator-stroke.h"
 
 AdwApplication *test_app;
@@ -96,99 +91,23 @@ test_find_alert(WaytatorWindow *window)
   return NULL;
 }
 
-void
-test_remove_tree(const char *path)
-{
-  g_autoptr(GDir) dir = g_dir_open(path, 0, NULL);
-  const char *name;
-
-  while (dir != NULL && (name = g_dir_read_name(dir)) != NULL) {
-    g_autofree char *child = g_build_filename(path, name, NULL);
-
-    if (g_file_test(child, G_FILE_TEST_IS_DIR))
-      test_remove_tree(child);
-    else
-      g_remove(child);
-  }
-  g_rmdir(path);
-}
-
-static void
-test_die_with_us(gpointer user_data)
-{
-  (void) user_data;
-
-  prctl(PR_SET_PDEATHSIG, SIGKILL);
-}
-
-//a folder of the test's own for broadwayd's sockets, short enough for a socket's path
-static char *
-test_make_folder(void)
-{
-  const gsize longest = sizeof ((struct sockaddr_un *) NULL)->sun_path - 1;
-  g_autofree char *folder = g_dir_make_tmp("waytator-window-XXXXXX", NULL);
-
-  if (folder != NULL && strlen(folder) + strlen("/broadway6.socket") <= longest)
-    return g_steal_pointer(&folder);
-  if (folder != NULL)
-    g_rmdir(folder);
-  g_free(folder);
-  folder = g_strdup("/tmp/waytator-window-XXXXXX");
-  return g_mkdtemp(folder) != NULL ? g_steal_pointer(&folder) : NULL;
-}
-
-static GSubprocess *
-test_start_broadway(const char *program,
-                    const char *folder)
-{
-  g_autofree char *http = g_build_filename(folder, "http", NULL);
-  g_autofree char *socket_path = g_build_filename(folder, "broadway6.socket", NULL);
-  g_autoptr(GSubprocessLauncher) launcher = NULL;
-  GSubprocess *broadway;
-
-  launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
-  g_subprocess_launcher_set_child_setup(launcher, test_die_with_us, NULL, NULL);
-  broadway = g_subprocess_launcher_spawn(launcher, NULL, program, "--unixsocket", http, ":5", NULL);
-  for (int i = 0; broadway != NULL && i < 500; i++) {
-    if (g_file_test(socket_path, G_FILE_TEST_EXISTS))
-      return broadway;
-    g_usleep(10000);
-  }
-
-  g_clear_object(&broadway);
-  return NULL;
-}
-
 int
 window_test_main(int    argc,
                  char **argv,
                  void (*add_tests)(void))
 {
   g_autofree char *program = g_find_program_in_path("gtk4-broadwayd");
-  g_autofree char *folder = test_make_folder();
-  g_autofree char *config = NULL;
+  g_autofree char *folder = test_broadway_folder();
   g_autoptr(GSubprocess) broadway = NULL;
   int result;
 
   g_assert_nonnull(folder);
-  config = g_build_filename(folder, "config", NULL);
-  //set before anything of GTK or GLib reads them. no portals, accessibility bus, settings or session from outside
-  g_setenv("XDG_RUNTIME_DIR", folder, TRUE);
-  g_setenv("XDG_CONFIG_HOME", config, TRUE);
-  g_setenv("XDG_DATA_HOME", folder, TRUE);
-  g_setenv("XDG_CACHE_HOME", folder, TRUE);
-  g_setenv("HOME", folder, TRUE);
-  g_setenv("GDK_BACKEND", "broadway", TRUE);
-  g_setenv("BROADWAY_DISPLAY", ":5", TRUE);
-  g_setenv("GDK_DEBUG", "no-portals", TRUE);
-  g_setenv("GTK_USE_PORTAL", "0", TRUE);
-  g_setenv("ADW_DISABLE_PORTAL", "1", TRUE);
-  g_setenv("GTK_A11Y", "none", TRUE);
-  g_setenv("GSETTINGS_BACKEND", "memory", TRUE);
-  g_setenv("DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
+  test_broadway_environment(folder);
+  //tells nobody, and keeps what a screen reader would be told for gtk_test_accessible_check_property
+  g_setenv("GTK_A11Y", "test", TRUE);
 
   g_test_init(&argc, &argv, NULL);
-  broadway = program != NULL ? test_start_broadway(program, folder) : NULL;
+  broadway = program != NULL ? test_broadway_start(program, folder) : NULL;
   if (program == NULL) {
     g_print("1..0 # SKIP gtk4-broadwayd isn't installed\n");
     result = 77;
@@ -206,11 +125,19 @@ window_test_main(int    argc,
     g_clear_object(&test_app);
   }
 
-  if (broadway != NULL) {
-    g_subprocess_force_exit(broadway);
-    g_subprocess_wait(broadway, NULL, NULL);
-  }
+  test_broadway_stop(broadway);
   test_remove_tree(folder);
 
   return result;
+}
+
+void
+test_run_for(guint milliseconds)
+{
+  const gint64 end = g_get_monotonic_time() + milliseconds * G_TIME_SPAN_MILLISECOND;
+
+  while (g_get_monotonic_time() < end) {
+    if (!g_main_context_iteration(NULL, FALSE))
+      g_usleep(1000);
+  }
 }

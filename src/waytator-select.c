@@ -4,7 +4,7 @@
 
 #include "waytator-stroke.h"
 
-//the sizes the text tool offers
+//the sizes the text and keys tools offer
 #define WAYTATOR_SELECT_TEXT_MIN 8.0
 #define WAYTATOR_SELECT_TEXT_MAX 200.0
 
@@ -14,18 +14,39 @@
 #define WAYTATOR_SELECT_TURN_STEP (G_PI / 12.0)
 
 static gboolean
-waytator_select_is_line(WaytatorStroke *stroke)
+waytator_select_is_line(const WaytatorStroke *stroke)
 {
   return (stroke->tool == WAYTATOR_TOOL_LINE || stroke->tool == WAYTATOR_TOOL_ARROW)
       && stroke->points->len >= 2;
 }
 
+//the squares a blur is made of are the picture's, so it can't be turned against it
 static gboolean
-waytator_select_has_corners(WaytatorStroke *stroke)
+waytator_select_can_turn(const WaytatorStroke *stroke)
 {
-  return stroke->tool == WAYTATOR_TOOL_TEXT
-      || ((stroke->tool == WAYTATOR_TOOL_RECTANGLE || stroke->tool == WAYTATOR_TOOL_CIRCLE)
+  return stroke->tool != WAYTATOR_TOOL_BLUR;
+}
+
+static gboolean
+waytator_select_has_corners(const WaytatorStroke *stroke)
+{
+  //the size of words is that of their letters, the same across and down
+  return waytator_tool_has_words(stroke->tool)
+      || ((stroke->tool == WAYTATOR_TOOL_RECTANGLE
+           || stroke->tool == WAYTATOR_TOOL_CIRCLE
+           || stroke->tool == WAYTATOR_TOOL_BLUR)
           && stroke->points->len >= 2);
+}
+
+static gboolean
+waytator_select_has_box(const WaytatorStroke *stroke)
+{
+  double left;
+  double top;
+  double right;
+  double bottom;
+
+  return waytator_stroke_get_bounds(stroke, &left, &top, &right, &bottom);
 }
 
 static void
@@ -69,21 +90,15 @@ waytator_select_corner_signs(WaytatorHandle  handle,
 }
 
 gboolean
-waytator_select_can_select(WaytatorStroke *stroke)
+waytator_select_can_select(const WaytatorStroke *stroke)
 {
-  double left;
-  double top;
-  double right;
-  double bottom;
-
-  return stroke->tool != WAYTATOR_TOOL_BLUR
-      && waytator_stroke_get_bounds(stroke, &left, &top, &right, &bottom);
+  return stroke->tool != WAYTATOR_TOOL_BLUR && waytator_select_has_box(stroke);
 }
 
 gboolean
-waytator_select_get_box(WaytatorStroke    *stroke,
-                        double             padding,
-                        WaytatorSelectBox *box)
+waytator_select_get_box(const WaytatorStroke *stroke,
+                        double                padding,
+                        WaytatorSelectBox    *box)
 {
   double left;
   double top;
@@ -103,12 +118,14 @@ waytator_select_get_box(WaytatorStroke    *stroke,
 }
 
 gboolean
-waytator_select_get_frame(WaytatorStroke              *stroke,
+waytator_select_get_frame(const WaytatorStroke        *stroke,
                           const WaytatorSelectMetrics *metrics,
                           WaytatorSelectBox           *box)
 {
-  //half of an outline is outside the two points it is drawn between
-  const double outline = waytator_tool_is_shape(stroke->tool) ? stroke->width / 2.0 : 0.0;
+  //half of an outline is outside the two points it is drawn between. a blur has none, its width is how strong it is
+  const double outline = waytator_tool_is_shape(stroke->tool) && stroke->tool != WAYTATOR_TOOL_BLUR
+                       ? stroke->width / 2.0
+                       : 0.0;
 
   return waytator_select_get_box(stroke, metrics->padding + outline, box);
 }
@@ -128,13 +145,14 @@ waytator_select_box_point(const WaytatorSelectBox *box,
 }
 
 gboolean
-waytator_select_has_handle(WaytatorStroke *stroke,
-                           WaytatorHandle  handle)
+waytator_select_has_handle(const WaytatorStroke *stroke,
+                           WaytatorHandle        handle)
 {
   switch (handle) {
   case WAYTATOR_HANDLE_MOVE:
+    return waytator_select_has_box(stroke);
   case WAYTATOR_HANDLE_ROTATE:
-    return waytator_select_can_select(stroke);
+    return waytator_select_can_turn(stroke) && waytator_select_has_box(stroke);
   case WAYTATOR_HANDLE_START:
   case WAYTATOR_HANDLE_END:
     return waytator_select_is_line(stroke);
@@ -142,52 +160,69 @@ waytator_select_has_handle(WaytatorStroke *stroke,
   case WAYTATOR_HANDLE_TOP_RIGHT:
   case WAYTATOR_HANDLE_BOTTOM_RIGHT:
   case WAYTATOR_HANDLE_BOTTOM_LEFT:
-    return waytator_select_has_corners(stroke) && waytator_select_can_select(stroke);
+    return waytator_select_has_corners(stroke) && waytator_select_has_box(stroke);
   default:
     return FALSE;
   }
 }
 
 gboolean
-waytator_select_get_handle(WaytatorStroke              *stroke,
-                           const WaytatorSelectMetrics *metrics,
-                           WaytatorHandle               handle,
-                           double                      *x,
-                           double                      *y)
+waytator_select_get_frame_handle(const WaytatorStroke        *stroke,
+                                 const WaytatorSelectMetrics *metrics,
+                                 const WaytatorSelectBox     *frame,
+                                 WaytatorHandle               handle,
+                                 double                      *x,
+                                 double                      *y)
 {
-  WaytatorSelectBox box;
+  WaytatorSelectBox box = *frame;
   double sign_x;
   double sign_y;
 
-  if (!waytator_select_has_handle(stroke, handle)
-      || !waytator_select_get_frame(stroke, metrics, &box))
-    return FALSE;
-
   if (handle == WAYTATOR_HANDLE_START || handle == WAYTATOR_HANDLE_END) {
-    const WaytatorPoint *point = &g_array_index(stroke->points,
-                                                WaytatorPoint,
-                                                handle == WAYTATOR_HANDLE_START ? 0 : stroke->points->len - 1);
+    const WaytatorPoint *point;
 
+    if (!waytator_select_is_line(stroke))
+      return FALSE;
+
+    point = &g_array_index(stroke->points,
+                           WaytatorPoint,
+                           handle == WAYTATOR_HANDLE_START ? 0 : stroke->points->len - 1);
     *x = point->x;
     *y = point->y;
     return TRUE;
   }
 
   if (handle == WAYTATOR_HANDLE_ROTATE) {
+    if (!waytator_select_can_turn(stroke))
+      return FALSE;
+
     box.half_height += metrics->knob_distance;
     waytator_select_box_point(&box, 0.0, -1.0, x, y);
     return TRUE;
   }
 
-  if (!waytator_select_corner_signs(handle, &sign_x, &sign_y))
+  if (!waytator_select_corner_signs(handle, &sign_x, &sign_y) || !waytator_select_has_corners(stroke))
     return FALSE;
 
   waytator_select_box_point(&box, sign_x, sign_y, x, y);
   return TRUE;
 }
 
+gboolean
+waytator_select_get_handle(const WaytatorStroke        *stroke,
+                           const WaytatorSelectMetrics *metrics,
+                           WaytatorHandle               handle,
+                           double                      *x,
+                           double                      *y)
+{
+  WaytatorSelectBox frame;
+
+  return waytator_select_get_frame(stroke, metrics, &frame)
+      && waytator_select_get_frame_handle(stroke, metrics, &frame, handle, x, y);
+}
+
 WaytatorHandle
-waytator_select_hit(WaytatorStroke              *stroke,
+waytator_select_hit(const WaytatorStroke        *stroke,
                     const WaytatorSelectMetrics *metrics,
                     double                       x,
                     double                       y)
@@ -206,20 +241,17 @@ waytator_select_hit(WaytatorStroke              *stroke,
   double across_x;
   double across_y;
 
-  if (!waytator_select_can_select(stroke))
+  if (!waytator_select_get_frame(stroke, metrics, &box))
     return WAYTATOR_HANDLE_NONE;
 
   for (guint i = 0; i < G_N_ELEMENTS(handles); i++) {
     double handle_x;
     double handle_y;
 
-    if (waytator_select_get_handle(stroke, metrics, handles[i], &handle_x, &handle_y)
+    if (waytator_select_get_frame_handle(stroke, metrics, &box, handles[i], &handle_x, &handle_y)
         && hypot(x - handle_x, y - handle_y) <= metrics->reach)
       return handles[i];
   }
-
-  if (!waytator_select_get_frame(stroke, metrics, &box))
-    return WAYTATOR_HANDLE_NONE;
 
   across_x = x - box.center_x;
   across_y = y - box.center_y;
@@ -254,8 +286,8 @@ waytator_select_pick(GPtrArray *strokes,
 }
 
 void
-waytator_select_restore(WaytatorStroke *stroke,
-                        WaytatorStroke *original)
+waytator_select_restore(WaytatorStroke       *stroke,
+                        const WaytatorStroke *original)
 {
   g_array_set_size(stroke->points, 0);
   g_array_append_vals(stroke->points, original->points->data, original->points->len);
@@ -264,13 +296,13 @@ waytator_select_restore(WaytatorStroke *stroke,
 }
 
 static void
-waytator_select_drag_rotate(WaytatorStroke *stroke,
-                            WaytatorStroke *original,
-                            double          start_x,
-                            double          start_y,
-                            double          x,
-                            double          y,
-                            gboolean        snap)
+waytator_select_drag_rotate(WaytatorStroke       *stroke,
+                            const WaytatorStroke *original,
+                            double                start_x,
+                            double                start_y,
+                            double                x,
+                            double                y,
+                            gboolean              snap)
 {
   WaytatorSelectBox box;
   double turn;
@@ -350,12 +382,13 @@ waytator_select_drag_end(WaytatorStroke *stroke,
 
 //the corner across the box stays where it is on the image, however the stroke is turned
 static void
-waytator_select_drag_corner(WaytatorStroke *stroke,
-                            WaytatorStroke *original,
-                            WaytatorHandle  handle,
-                            double          dx,
-                            double          dy,
-                            gboolean        snap)
+waytator_select_drag_corner(WaytatorStroke       *stroke,
+                            const WaytatorStroke *original,
+                            WaytatorHandle        handle,
+                            double                dx,
+                            double                dy,
+                            gboolean              snap,
+                            double                size_scale)
 {
   WaytatorSelectBox box;
   double sign_x;
@@ -377,7 +410,7 @@ waytator_select_drag_corner(WaytatorStroke *stroke,
   across_y += dy - fixed_y;
   waytator_select_turn(-original->rotation, &across_x, &across_y);
 
-  if (original->tool == WAYTATOR_TOOL_TEXT) {
+  if (waytator_tool_has_words(original->tool)) {
     const double before_x = sign_x * box.half_width * 2.0;
     const double before_y = sign_y * box.half_height * 2.0;
     const double before_squared = before_x * before_x + before_y * before_y;
@@ -392,14 +425,14 @@ waytator_select_drag_corner(WaytatorStroke *stroke,
     if (before_squared < 0.0001)
       return;
 
-    //a text has one size for both directions, so it follows the pointer along its diagonal
+    //letters have one size for both directions, so they follow the pointer along its diagonal
     stroke->width = CLAMP(original->width * (across_x * before_x + across_y * before_y) / before_squared,
-                          WAYTATOR_SELECT_TEXT_MIN,
-                          WAYTATOR_SELECT_TEXT_MAX);
+                          WAYTATOR_SELECT_TEXT_MIN * size_scale,
+                          WAYTATOR_SELECT_TEXT_MAX * size_scale);
     if (!waytator_stroke_get_bounds(stroke, &left, &top, &right, &bottom))
       return;
 
-    //from where the text starts to the corner that stays, at the new size
+    //from the point it is placed by to the corner that stays, at the new size
     corner_x = (sign_x > 0.0 ? left : right) - origin->x;
     corner_y = (sign_y > 0.0 ? top : bottom) - origin->y;
     waytator_select_turn(original->rotation, &corner_x, &corner_y);
@@ -436,14 +469,15 @@ waytator_select_drag_corner(WaytatorStroke *stroke,
 }
 
 void
-waytator_select_drag(WaytatorStroke *stroke,
-                     WaytatorStroke *original,
-                     WaytatorHandle  handle,
-                     double          start_x,
-                     double          start_y,
-                     double          x,
-                     double          y,
-                     gboolean        snap)
+waytator_select_drag(WaytatorStroke       *stroke,
+                     const WaytatorStroke *original,
+                     WaytatorHandle        handle,
+                     double                start_x,
+                     double                start_y,
+                     double                x,
+                     double                y,
+                     gboolean              snap,
+                     double                size_scale)
 {
   if (!waytator_select_has_handle(original, handle))
     return;
@@ -462,7 +496,7 @@ waytator_select_drag(WaytatorStroke *stroke,
     waytator_select_drag_end(stroke, handle, x - start_x, y - start_y, snap);
     break;
   default:
-    waytator_select_drag_corner(stroke, original, handle, x - start_x, y - start_y, snap);
+    waytator_select_drag_corner(stroke, original, handle, x - start_x, y - start_y, snap, size_scale);
     break;
   }
 }

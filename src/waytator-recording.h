@@ -17,8 +17,10 @@ typedef struct {
   gboolean notify;
 } WaytatorRecordingRequest;
 
-//opens the editor on a finished recording
+//opens the editor on a finished recording. with copy it goes on the clipboard from there once it is open: it has shortcuts
+//in it, which only the editor puts on the picture
 typedef void (*WaytatorRecordingEditFunc)(GFile   *file,
+                                          gboolean copy,
                                           gpointer user_data);
 
 //starts a recording as asked, or stops the one under way, so one key does both. a recording still waiting
@@ -33,7 +35,8 @@ void waytator_recording_toggle(GApplication                   *app,
 //ends the one under way the way its bar's stop does: saved once something is recorded, called off before that.
 //nothing happens while it is being picked or saved. main thread
 void waytator_recording_end(void);
-//whether a recording is being picked, waited for, counted down, recorded or saved
+//whether a recording is being picked, waited for, counted down, recorded or saved. one that is saved and is only having its
+//shortcuts put on the picture isn't, the next can start meanwhile
 gboolean waytator_recording_is_active(void);
 //whether a recording is being picked, waited for or counted down, with nothing recorded yet
 gboolean waytator_recording_is_starting(void);

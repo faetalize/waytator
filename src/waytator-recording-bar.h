@@ -21,8 +21,10 @@ WaytatorRecordingBar *waytator_recording_bar_new(GdkMonitor                  *mo
                                                  WaytatorRecordingBarStopFunc stop,
                                                  WaytatorRecordingBarMuteFunc mute,
                                                  gpointer                     user_data);
-//the recording is being finished: the time stops, Stop can't be pressed again and the bar says so
-void waytator_recording_bar_set_saving(WaytatorRecordingBar *bar);
+//the recording is being finished: the time stops, Stop can't be pressed again and the bar says so. again with how far that
+//is, from 0 to 1, where it is known. 0 says nothing about it
+void waytator_recording_bar_set_saving(WaytatorRecordingBar *bar,
+                                       double                fraction);
 //takes the bar and the outline off the screen
 void waytator_recording_bar_free(WaytatorRecordingBar *bar);
 //elapsed, in microseconds, as m:ss, and h:mm:ss once it is more than an hour

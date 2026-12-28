@@ -32,6 +32,12 @@ waytator_settings_screenshot_autosaves(const WaytatorSettings *settings)
   return settings->screenshot_autosave && *settings->screenshot_save_dir != '\0';
 }
 
+gboolean
+waytator_settings_recording_shows_shortcuts(const WaytatorSettings *settings)
+{
+  return settings->recording_show_shortcuts && settings->recording_shortcuts[0] != NULL;
+}
+
 char *
 waytator_settings_path(void)
 {
@@ -58,6 +64,9 @@ waytator_settings_init(WaytatorSettings *settings)
   settings->recording_show_bar = TRUE;
   settings->recording_rate = 60;
   settings->recording_show_pointer = TRUE;
+  //a password prompt only comes to someone who asked for it
+  settings->recording_show_shortcuts = FALSE;
+  settings->recording_shortcuts = g_new0(char *, 1);
   settings->capture_brake_speed = 0.5;
   settings->floating_controls_blur = TRUE;
   settings->floating_controls_opacity = 0.7;
@@ -73,6 +82,7 @@ waytator_settings_clear(WaytatorSettings *settings)
   g_clear_pointer(&settings->recording_save_dir, g_free);
   g_clear_pointer(&settings->recording_file_name, g_free);
   g_clear_pointer(&settings->recording_microphone, g_free);
+  g_clear_pointer(&settings->recording_shortcuts, g_strfreev);
   g_clear_pointer(&settings->video_copy_profile, g_free);
 }
 
@@ -211,6 +221,25 @@ waytator_settings_read(WaytatorSettings *settings,
                                                               "recording_show_pointer",
                                                               NULL);
 
+  if (g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, "recording_show_shortcuts", NULL))
+    settings->recording_show_shortcuts = g_key_file_get_boolean(key_file,
+                                                                WAYTATOR_SETTINGS_GROUP,
+                                                                "recording_show_shortcuts",
+                                                                NULL);
+
+  if (g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, "recording_shortcuts", NULL)) {
+    g_auto(GStrv) shortcuts = g_key_file_get_string_list(key_file,
+                                                         WAYTATOR_SETTINGS_GROUP,
+                                                         "recording_shortcuts",
+                                                         NULL,
+                                                         NULL);
+
+    if (shortcuts != NULL) {
+      g_strfreev(settings->recording_shortcuts);
+      settings->recording_shortcuts = g_steal_pointer(&shortcuts);
+    }
+  }
+
   if (g_key_file_has_key(key_file, WAYTATOR_SETTINGS_GROUP, "capture_brake_speed", NULL)) {
     const double speed = g_key_file_get_double(key_file,
                                                WAYTATOR_SETTINGS_GROUP,
@@ -335,6 +364,15 @@ waytator_settings_write(const WaytatorSettings *settings,
                          WAYTATOR_SETTINGS_GROUP,
                          "recording_show_pointer",
                          settings->recording_show_pointer);
+  g_key_file_set_boolean(key_file,
+                         WAYTATOR_SETTINGS_GROUP,
+                         "recording_show_shortcuts",
+                         settings->recording_show_shortcuts);
+  g_key_file_set_string_list(key_file,
+                             WAYTATOR_SETTINGS_GROUP,
+                             "recording_shortcuts",
+                             (const char *const *) settings->recording_shortcuts,
+                             g_strv_length(settings->recording_shortcuts));
   g_key_file_set_double(key_file,
                         WAYTATOR_SETTINGS_GROUP,
                         "capture_brake_speed",

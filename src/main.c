@@ -130,7 +130,7 @@ app_command_line_notify(GApplication            *app,
   if (notification == NULL)
     return;
 
-  waytator_notification_post(notification, "Waytator command failed", message);
+  waytator_notification_post(notification, "Waytator command failed", message, FALSE);
   waytator_notification_free(notification);
   //with nothing left open this waytator quits right after, the notification has to be out first
   g_dbus_connection_flush_sync(g_application_get_dbus_connection(app), NULL, NULL);
@@ -397,25 +397,23 @@ app_edit_screenshot(GdkTexture *texture,
 //what the end of a recording leads to: Edit on its notification, or right away without --notify
 static void
 app_edit_recording(GFile   *file,
+                   gboolean copy,
                    gpointer user_data)
 {
   AppOverrides *overrides = user_data;
   WaytatorWindow *window;
   g_autoptr(GError) error = NULL;
 
-  //once a newer version has taken over, it opens the recording, without the overrides
+  //once a newer version has taken over, it opens the recording, without the overrides. one that has yet to be copied opens as
+  //soon as it is saved, and nothing takes over before that
   if (waytator_instance_open_in_newer(file))
     return;
 
   window = waytator_window_for_new_image(GTK_APPLICATION(overrides->app));
   app_apply_overrides(window, overrides->close_on_copy, (const char *const *) overrides->shortcuts);
 
-  if (!waytator_window_open_file(window, file, &error)) {
+  if (!waytator_window_show_recording(window, file, copy, &error))
     g_printerr("Error loading the recording: %s\n", error->message);
-    return;
-  }
-
-  gtk_window_present(GTK_WINDOW(window));
 }
 
 //an image or video piped in, read while the main loop goes on. the launch that sent it waits for its exit status

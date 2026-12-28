@@ -63,6 +63,32 @@ test_text(void)
         WAYTATOR_TOOL_CURSOR_ARROW, TRUE, WAYTATOR_TOOL_CURSOR_NONE, TRUE, WAYTATOR_PEN_PRESSURE_NONE);
 }
 
+//put down by the middle of its caps, which show for themselves
+static void
+test_keys(void)
+{
+  check(WAYTATOR_TOOL_KEYS,
+        WAYTATOR_TOOL_CURSOR_CROSSHAIR, FALSE, WAYTATOR_TOOL_CURSOR_CROSSHAIR, FALSE, WAYTATOR_PEN_PRESSURE_NONE);
+}
+
+static void
+test_images_and_videos(void)
+{
+  for (int tool = 0; tool < WAYTATOR_N_TOOLS; tool++) {
+    const gboolean only_images = tool == WAYTATOR_TOOL_PAN
+                              || tool == WAYTATOR_TOOL_CROP
+                              || tool == WAYTATOR_TOOL_ERASER
+                              || tool == WAYTATOR_TOOL_OCR
+                              || tool == WAYTATOR_TOOL_COLOR;
+
+    g_test_message("tool %d", tool);
+    g_assert_cmpint(waytator_tool_get_places(tool), ==,
+                    only_images ? WAYTATOR_TOOL_PLACE_IMAGES
+                    : tool == WAYTATOR_TOOL_KEYS ? WAYTATOR_TOOL_PLACE_VIDEOS
+                                                 : WAYTATOR_TOOL_PLACE_ANY);
+  }
+}
+
 static void
 test_tools_with_their_own_cursors(void)
 {
@@ -106,6 +132,7 @@ test_draw_gesture_leaves_other_tools_alone(void)
   const WaytatorTool its[] = {
     WAYTATOR_TOOL_BRUSH, WAYTATOR_TOOL_MARKER, WAYTATOR_TOOL_ERASER, WAYTATOR_TOOL_RECTANGLE,
     WAYTATOR_TOOL_CIRCLE, WAYTATOR_TOOL_LINE, WAYTATOR_TOOL_ARROW, WAYTATOR_TOOL_TEXT, WAYTATOR_TOOL_BLUR,
+    WAYTATOR_TOOL_KEYS,
   };
 
   for (guint i = 0; i < G_N_ELEMENTS(theirs); i++)
@@ -128,6 +155,8 @@ main(int    argc,
   g_test_add_func("/tool-behaviour/blur", test_blur);
   g_test_add_func("/tool-behaviour/shapes", test_shapes);
   g_test_add_func("/tool-behaviour/text", test_text);
+  g_test_add_func("/tool-behaviour/keys", test_keys);
+  g_test_add_func("/tool-behaviour/images-and-videos", test_images_and_videos);
   g_test_add_func("/tool-behaviour/own-cursors", test_tools_with_their_own_cursors);
 
   return g_test_run();

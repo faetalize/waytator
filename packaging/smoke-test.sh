@@ -1,7 +1,8 @@
 #!/bin/sh
-#checks an installed waytator package brought everything it needs: no missing libraries, wl-copy and tesseract
-#from its dependencies, and a binary that starts. waytator needs a display even for --help, so it runs on GTK's
-#Broadway backend, which needs no compositor. gtk4-broadwayd has to be installed already
+#checks an installed waytator package brought everything it needs: no missing libraries, wl-copy, tesseract and
+#pkexec from its dependencies, the helper that hears shortcuts where polkit's policy has it, and a binary that
+#starts. waytator needs a display even for --help, so it runs on GTK's Broadway backend, which needs no compositor.
+#gtk4-broadwayd has to be installed already
 set -eu
 
 missing=$(ldd /usr/bin/waytator | grep 'not found' || true)
@@ -13,6 +14,18 @@ fi
 
 command -v wl-copy
 command -v tesseract
+command -v pkexec
+
+#the program the policy names has to be there. it ends with 2 on orders it doesn't take, before it opens anything
+policy=/usr/share/polkit-1/actions/dev.faetalize.waytator.shortcuts.policy
+helper=$(sed -n 's|.*policykit.exec.path">\(.*\)</annotate>.*|\1|p' "$policy")
+echo "$helper"
+refused=0
+echo go | "$helper" || refused=$?
+if [ "$refused" -ne 2 ]; then
+  echo "$helper ended with $refused"
+  exit 1
+fi
 
 XDG_RUNTIME_DIR=$(mktemp -d)
 export XDG_RUNTIME_DIR

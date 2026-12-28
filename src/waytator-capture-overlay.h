@@ -63,6 +63,8 @@ typedef struct {
   int height;
   gboolean system_sound;
   gboolean microphone;
+  //whether the shortcuts in the preferences go on the recording when they are pressed. FALSE when there are none
+  gboolean show_shortcuts;
   //the countdown picked on the bar, 0 for none
   guint delay_seconds;
 } WaytatorRecordChoice;

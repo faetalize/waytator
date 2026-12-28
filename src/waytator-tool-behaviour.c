@@ -54,6 +54,8 @@ waytator_tool_behaviour(WaytatorTool tool)
                                       WAYTATOR_PEN_TILT_NONE));
   //a rectangle dragged out from a corner. its size is a strength, so a circle of it would preview nothing
   case WAYTATOR_TOOL_BLUR:
+  //put down by its middle, and its caps show on the picture themselves
+  case WAYTATOR_TOOL_KEYS:
     return waytator_both(waytator_mouse(WAYTATOR_TOOL_CURSOR_CROSSHAIR, FALSE),
                          waytator_pen(WAYTATOR_TOOL_CURSOR_CROSSHAIR, FALSE, WAYTATOR_PEN_PRESSURE_NONE,
                                       WAYTATOR_PEN_TILT_NONE));
@@ -87,6 +89,26 @@ waytator_tool_event_pressure(WaytatorTool tool,
   return value;
 }
 
+double
+waytator_tool_get_pressure(WaytatorTool        tool,
+                           GtkEventController *controller)
+{
+  GdkEvent *event = gtk_event_controller_get_current_event(controller);
+  GdkDeviceTool *pen;
+  double pressure = 0.0;
+  gboolean has_axis;
+
+  if (event == NULL)
+    return -1.0;
+
+  has_axis = gdk_event_get_axis(event, GDK_AXIS_PRESSURE, &pressure);
+  pen = gdk_event_get_device_tool(event);
+  return waytator_tool_event_pressure(tool,
+                                      has_axis,
+                                      pressure,
+                                      pen != NULL ? gdk_device_tool_get_axes(pen) : GDK_AXIS_FLAG_PRESSURE);
+}
+
 gboolean
 waytator_tool_uses_draw_gesture(WaytatorTool tool)
 {
@@ -106,8 +128,39 @@ waytator_tool_uses_draw_gesture(WaytatorTool tool)
   case WAYTATOR_TOOL_ARROW:
   case WAYTATOR_TOOL_TEXT:
   case WAYTATOR_TOOL_BLUR:
+  case WAYTATOR_TOOL_KEYS:
     return TRUE;
   }
 
   g_return_val_if_reached(TRUE);
+}
+
+WaytatorToolPlaces
+waytator_tool_get_places(WaytatorTool tool)
+{
+  switch (tool) {
+  case WAYTATOR_TOOL_SELECT:
+  case WAYTATOR_TOOL_BRUSH:
+  case WAYTATOR_TOOL_MARKER:
+  case WAYTATOR_TOOL_RECTANGLE:
+  case WAYTATOR_TOOL_CIRCLE:
+  case WAYTATOR_TOOL_LINE:
+  case WAYTATOR_TOOL_ARROW:
+  case WAYTATOR_TOOL_TEXT:
+  case WAYTATOR_TOOL_BLUR:
+    return WAYTATOR_TOOL_PLACE_ANY;
+  //shows which keys are pressed as a video goes along, a picture has no such moment
+  case WAYTATOR_TOOL_KEYS:
+    return WAYTATOR_TOOL_PLACE_VIDEOS;
+  //the video editor fits the picture to its view and crops and turns it itself. an eraser would take out an annotation
+  //for all of its time, which Delete does where it can be seen
+  case WAYTATOR_TOOL_PAN:
+  case WAYTATOR_TOOL_CROP:
+  case WAYTATOR_TOOL_ERASER:
+  case WAYTATOR_TOOL_OCR:
+  case WAYTATOR_TOOL_COLOR:
+    return WAYTATOR_TOOL_PLACE_IMAGES;
+  }
+
+  g_return_val_if_reached(0);
 }

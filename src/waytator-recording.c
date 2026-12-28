@@ -6,20 +6,27 @@
 #include "waytator-countdown.h"
 #include "waytator-instance.h"
 #include "waytator-notification.h"
+#include "waytator-recorded-export.h"
+#include "waytator-recorded-keys.h"
 #include "waytator-recorder.h"
 #include "waytator-record-portal.h"
 #include "waytator-recording-bar.h"
 #include "waytator-screenshot.h"
 #include "waytator-settings.h"
+#include "waytator-shortcut-listener.h"
 #include "waytator-window.h"
 
 #include <gtk4-layer-shell.h>
 #include <string.h>
 
+//how long the password prompt gets to leave the screen, in milliseconds. it can have an animation of its own before the
+//compositor's, so it takes longer than waytator's windows, and nobody who just typed a password minds
+#define WAYTATOR_RECORDING_PROMPT_SETTLE_MS 600
+
 typedef enum {
   //the overlay is up, or about to be
   WAYTATOR_RECORDING_PICKING,
-  //waiting for the portal, which may be showing its dialog
+  //waiting for the portal, which may be showing its dialog, and then for the password that hearing shortcuts takes
   WAYTATOR_RECORDING_OPENING,
   WAYTATOR_RECORDING_COUNTING,
   WAYTATOR_RECORDING_RECORDING,
@@ -39,15 +46,26 @@ typedef struct {
   //whether waytator's windows leave the screen for this recording, and the ones that did
   gboolean hide;
   GPtrArray *hidden;
+  //the bar of the one before it is still leaving the screen
+  gboolean bar_leaves;
   guint settle_id;
   WaytatorRecordChoice *choice;
   GCancellable *cancellable;
   WaytatorRecorder *recorder;
   WaytatorCountdown *countdown;
   WaytatorRecordingBar *bar;
+  //hears the shortcuts that go on the recording, NULL when none do
+  WaytatorShortcutListener *listener;
+  //one of them was pressed while it ran, and why it isn't on the picture when it should be
+  gboolean has_shortcuts;
+  char *shortcuts_reason;
+  //the helper that hears them was gone before the end
+  gboolean shortcuts_missing;
   //why it stopped before anyone asked it to, NULL when it did not
   char *ended_reason;
   GFile *file;
+  //later ones have higher numbers
+  guint number;
   gboolean copied;
   //NULL without a session bus to notify on
   WaytatorNotification *notification;
@@ -59,8 +77,14 @@ typedef struct {
   gboolean working;
 } WaytatorRecording;
 
-//the one that is being picked, recorded or saved, a finished one waiting on its notification is not in the way
+//the one that is being picked, recorded or saved. one that is on disk is not in the way of the next, whether its shortcuts
+//are still being put on the picture or it is waiting on its notification
 static WaytatorRecording *waytator_recording_current;
+//the last one whose shortcuts are being put on it, with a bar that says so
+static WaytatorRecording *waytator_recording_finishing;
+//how many were asked for so far, and the number of the last one that went on the clipboard
+static guint waytator_recording_n_asked_for;
+static guint waytator_recording_last_copied;
 
 gboolean
 waytator_recording_is_active(void)
@@ -110,11 +134,14 @@ waytator_recording_free(WaytatorRecording *rec)
 
   if (was_current)
     waytator_recording_current = NULL;
+  if (waytator_recording_finishing == rec)
+    waytator_recording_finishing = NULL;
 
   g_clear_handle_id(&rec->settle_id, g_source_remove);
   if (rec->countdown != NULL)
     waytator_countdown_cancel(rec->countdown);
   g_clear_pointer(&rec->bar, waytator_recording_bar_free);
+  g_clear_pointer(&rec->listener, waytator_shortcut_listener_free);
   g_clear_pointer(&rec->recorder, waytator_recorder_free);
   g_clear_object(&rec->cancellable);
   waytator_notification_free(rec->notification);
@@ -126,6 +153,7 @@ waytator_recording_free(WaytatorRecording *rec)
   g_clear_object(&rec->file);
   g_free(rec->output_name);
   g_free(rec->ended_reason);
+  g_free(rec->shortcuts_reason);
   g_free(rec->body);
   waytator_settings_clear(&rec->settings);
   if (rec->user_data_free != NULL)
@@ -145,7 +173,7 @@ waytator_recording_fail(WaytatorRecording *rec,
 {
   g_printerr("Recording failed: %s\n", reason);
   if (rec->notification != NULL)
-    waytator_notification_post(rec->notification, "Recording failed", reason);
+    waytator_notification_post(rec->notification, "Recording failed", reason, FALSE);
   waytator_recording_free(rec);
 }
 
@@ -189,25 +217,59 @@ waytator_recording_get_monitor(WaytatorRecording *rec,
   return monitor;
 }
 
+//a reason is a sentence of its own, with or without a full stop
+static void
+waytator_recording_append_reason(GString    *text,
+                                 const char *before,
+                                 const char *reason)
+{
+  g_autofree char *trimmed = g_strchomp(g_strdup(reason));
+
+  if (g_str_has_suffix(trimmed, "."))
+    trimmed[strlen(trimmed) - 1] = '\0';
+  g_string_append_printf(text, "%s: %s.", before, trimmed);
+}
+
+//what is wrong with the shortcuts, which nothing on the video tells: that they aren't on the picture, and where they are, and
+//that there may have been more. adds nothing when all is well
+static void
+waytator_recording_append_shortcuts(GString           *text,
+                                    WaytatorRecording *rec)
+{
+  if (rec->shortcuts_reason != NULL) {
+    waytator_recording_append_reason(text, "The shortcuts you pressed could not be put on it", rec->shortcuts_reason);
+    g_string_append(text, " They show when you open it in waytator.");
+  }
+  if (rec->shortcuts_missing)
+    g_string_append_printf(text,
+                           "%sWhat listens for your shortcuts stopped before the recording did, so the last ones may be missing.",
+                           rec->shortcuts_reason != NULL ? " " : "");
+}
+
 static char *
 waytator_recording_notification_body(WaytatorRecording *rec)
 {
   g_autofree char *folder = waytator_screenshot_display_path(rec->settings.recording_save_dir);
-  g_autofree char *saved = rec->copied
-                         ? g_strdup_printf("Saved to %s and copied to the clipboard.", folder)
-                         : g_strdup_printf("Saved to %s.", folder);
-  g_autofree char *reason = NULL;
+  GString *body = g_string_new(NULL);
 
-  if (rec->ended_reason == NULL)
-    return g_steal_pointer(&saved);
+  if (rec->ended_reason != NULL) {
+    waytator_recording_append_reason(body, "The recording stopped on its own", rec->ended_reason);
+    g_string_append_c(body, ' ');
+  }
+  g_string_append_printf(body, rec->copied ? "Saved to %s and copied to the clipboard." : "Saved to %s.", folder);
+  if (rec->shortcuts_reason != NULL || rec->shortcuts_missing) {
+    g_string_append_c(body, ' ');
+    waytator_recording_append_shortcuts(body, rec);
+  }
 
-  //the reason is a sentence of its own, with or without a full stop
-  reason = g_strdup(rec->ended_reason);
-  g_strchomp(reason);
-  if (g_str_has_suffix(reason, "."))
-    reason[strlen(reason) - 1] = '\0';
+  return g_string_free_and_steal(body);
+}
 
-  return g_strdup_printf("The recording stopped on its own: %s. %s", reason, saved);
+//whether the editor opens on it as soon as it is saved
+static gboolean
+waytator_recording_opens_editor(const WaytatorRecording *rec)
+{
+  return !rec->notify && rec->edit != NULL && rec->settings.recording_open_editor;
 }
 
 static void
@@ -227,7 +289,7 @@ waytator_recording_action_invoked(WaytatorNotification *notification,
     return;
   }
 
-  rec->edit(rec->file, rec->user_data);
+  rec->edit(rec->file, FALSE, rec->user_data);
   waytator_recording_free(rec);
 }
 
@@ -246,21 +308,49 @@ waytator_recording_notification_gone(WaytatorNotification *notification,
   waytator_recording_free(rec);
 }
 
+//out of the way of the next one
+static void
+waytator_recording_make_way(WaytatorRecording *rec)
+{
+  if (waytator_recording_current != rec)
+    return;
+
+  waytator_recording_current = NULL;
+  waytator_recording_changed(rec);
+}
+
 //the recording is on disk, and copied if that was asked for
 static void
 waytator_recording_saved(WaytatorRecording *rec)
 {
-  //a new recording may start while this one's notification is still up
-  waytator_recording_current = NULL;
+  waytator_recording_make_way(rec);
   waytator_recording_stop_working(rec);
-  waytator_recording_changed(rec);
 
   if (!rec->notify) {
     if (rec->ended_reason != NULL)
       g_printerr("The recording stopped on its own: %s\n", rec->ended_reason);
-    //without an editor to open it is only saved and copied
-    if (rec->edit != NULL)
-      rec->edit(rec->file, rec->user_data);
+    //nothing else says so here, whoever opens the file sees a video without them
+    if (rec->shortcuts_reason != NULL || rec->shortcuts_missing) {
+      g_autoptr(GString) body = g_string_new(NULL);
+
+      waytator_recording_append_shortcuts(body, rec);
+      g_printerr("%s\n", body->str);
+      if (rec->notification != NULL)
+        waytator_notification_post(rec->notification,
+                                   rec->shortcuts_reason != NULL ? "The recording has no shortcuts on it"
+                                                                 : "Shortcuts may be missing on the recording",
+                                   body->str,
+                                   FALSE);
+    }
+    //without an editor to open it is only saved and copied. with one the shortcuts are its to put on the picture, and so
+    //is the copy that has them
+    if (rec->edit != NULL) {
+      const gboolean copy = rec->has_shortcuts && rec->settings.recording_copy && waytator_recording_opens_editor(rec);
+
+      if (copy)
+        waytator_recording_last_copied = rec->number;
+      rec->edit(rec->file, copy, rec->user_data);
+    }
     waytator_recording_free(rec);
     return;
   }
@@ -296,6 +386,46 @@ waytator_recording_copied(GObject      *source_object,
   waytator_recording_saved(rec);
 }
 
+//the file is what it is going to be
+static void
+waytator_recording_copy(WaytatorRecording *rec)
+{
+  g_clear_pointer(&rec->bar, waytator_recording_bar_free);
+  //a later one that was done first stays on the clipboard
+  if (rec->settings.recording_copy && rec->number > waytator_recording_last_copied) {
+    waytator_recording_last_copied = rec->number;
+    waytator_clipboard_copy_file_async(rec->file, waytator_recording_copied, rec);
+  } else {
+    waytator_recording_saved(rec);
+  }
+}
+
+static void
+waytator_recording_export_progress(double   fraction,
+                                   gpointer user_data)
+{
+  WaytatorRecording *rec = user_data;
+
+  if (rec->bar != NULL)
+    waytator_recording_bar_set_saving(rec->bar, fraction);
+}
+
+static void
+waytator_recording_exported(GObject      *source_object,
+                            GAsyncResult *result,
+                            gpointer      user_data)
+{
+  WaytatorRecording *rec = user_data;
+  g_autoptr(GError) error = NULL;
+
+  (void) source_object;
+
+  //the recording itself is still there, and the shortcuts are in it
+  if (!waytator_recorded_export_finish(result, &error))
+    rec->shortcuts_reason = g_strdup(error->message);
+  waytator_recording_copy(rec);
+}
+
 static void
 waytator_recording_stopped(GObject      *source_object,
                            GAsyncResult *result,
@@ -307,7 +437,6 @@ waytator_recording_stopped(GObject      *source_object,
 
   (void) source_object;
 
-  g_clear_pointer(&rec->bar, waytator_recording_bar_free);
   g_clear_pointer(&rec->recorder, waytator_recorder_free);
   waytator_window_restore_all(rec->hidden);
 
@@ -320,12 +449,58 @@ waytator_recording_stopped(GObject      *source_object,
   }
 
   rec->file = g_steal_pointer(&file);
-  if (rec->settings.recording_copy) {
-    waytator_clipboard_copy_file_async(rec->file, waytator_recording_copied, rec);
+  if (!rec->has_shortcuts) {
+    waytator_recording_copy(rec);
     return;
   }
 
-  waytator_recording_saved(rec);
+  if (waytator_recording_opens_editor(rec)) {
+    g_clear_pointer(&rec->bar, waytator_recording_bar_free);
+    waytator_recording_saved(rec);
+    return;
+  }
+
+  //this can take as long as the recording did, which is too long to keep the next one waiting. the bar goes on saying that
+  //it is being saved. without layer shell the bar is a window like any other, which waytator's own have just come back in
+  //front of
+  waytator_recording_finishing = rec;
+  waytator_recording_make_way(rec);
+  if ((rec->bar == NULL || !gtk_layer_is_supported()) && rec->notification != NULL)
+    waytator_notification_post(rec->notification,
+                               "Saving the recording",
+                               "The shortcuts you pressed are being put on it.",
+                               TRUE);
+  waytator_recorded_export_async(rec->file,
+                                 NULL,
+                                 waytator_recording_export_progress,
+                                 rec,
+                                 waytator_recording_exported,
+                                 rec);
+}
+
+//the shortcuts that were pressed while it was recorded go in the file. it listens from before the countdown on, and what was
+//pressed then isn't in the picture
+static void
+waytator_recording_take_shortcuts(WaytatorRecording *rec)
+{
+  g_autoptr(GArray) pressed = NULL;
+  guint before = 0;
+
+  if (rec->listener == NULL)
+    return;
+
+  pressed = waytator_shortcut_listener_stop(rec->listener);
+  rec->shortcuts_missing = waytator_shortcut_listener_broke_off(rec->listener);
+  g_clear_pointer(&rec->listener, waytator_shortcut_listener_free);
+  while (before < pressed->len
+         && waytator_recorded_keys_get(pressed, before)->time < waytator_recorder_get_start_time(rec->recorder))
+    before++;
+  if (before > 0)
+    g_array_remove_range(pressed, 0, before);
+
+  rec->has_shortcuts = pressed->len > 0;
+  if (rec->has_shortcuts)
+    waytator_recorder_set_keys(rec->recorder, pressed);
 }
 
 static void
@@ -334,10 +509,11 @@ waytator_recording_stop(WaytatorRecording *rec)
   if (rec->state != WAYTATOR_RECORDING_RECORDING)
     return;
 
+  waytator_recording_take_shortcuts(rec);
   rec->state = WAYTATOR_RECORDING_SAVING;
   waytator_recording_changed(rec);
   if (rec->bar != NULL)
-    waytator_recording_bar_set_saving(rec->bar);
+    waytator_recording_bar_set_saving(rec->bar, 0.0);
   waytator_recorder_stop_async(rec->recorder, waytator_recording_stopped, rec);
 }
 
@@ -417,15 +593,71 @@ waytator_recording_counted(gboolean finished,
 }
 
 static void
+waytator_recording_count(WaytatorRecording *rec)
+{
+  GdkRectangle area;
+  gboolean has_area;
+  GdkMonitor *monitor = waytator_recording_get_monitor(rec, &area, &has_area);
+
+  rec->state = WAYTATOR_RECORDING_COUNTING;
+  rec->countdown = waytator_countdown_show(monitor,
+                                           has_area ? &area : NULL,
+                                           rec->delay_seconds,
+                                           waytator_recording_counted,
+                                           rec);
+}
+
+static gboolean
+waytator_recording_prompt_settled(gpointer user_data)
+{
+  WaytatorRecording *rec = user_data;
+
+  rec->settle_id = 0;
+  if (g_cancellable_is_cancelled(rec->cancellable))
+    waytator_recording_free(rec);
+  else
+    waytator_recording_count(rec);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+waytator_recording_listening(GObject      *source_object,
+                             GAsyncResult *result,
+                             gpointer      user_data)
+{
+  WaytatorRecording *rec = user_data;
+  g_autoptr(GError) error = NULL;
+
+  (void) source_object;
+
+  rec->listener = waytator_shortcut_listener_start_finish(result, &error);
+  if (rec->listener != NULL) {
+    //or the prompt is in the first pictures
+    if (waytator_shortcut_listener_was_prompted(rec->listener))
+      rec->settle_id = g_timeout_add(WAYTATOR_RECORDING_PROMPT_SETTLE_MS, waytator_recording_prompt_settled, rec);
+    else
+      waytator_recording_count(rec);
+    return;
+  }
+
+  //the password prompt was dismissed, which calls it off like dismissing the portal's dialog does
+  if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+    waytator_recording_free(rec);
+  } else {
+    g_autofree char *reason = g_strdup_printf("%s. To record without them, turn off Show shortcuts in the preferences",
+                                              error->message);
+
+    waytator_recording_fail(rec, reason);
+  }
+}
+
+static void
 waytator_recording_opened(GObject      *source_object,
                           GAsyncResult *result,
                           gpointer      user_data)
 {
   WaytatorRecording *rec = user_data;
   g_autoptr(GError) error = NULL;
-  GdkRectangle area;
-  gboolean has_area;
-  GdkMonitor *monitor;
 
   (void) source_object;
 
@@ -446,13 +678,14 @@ waytator_recording_opened(GObject      *source_object,
     return;
   }
 
-  rec->state = WAYTATOR_RECORDING_COUNTING;
-  monitor = waytator_recording_get_monitor(rec, &area, &has_area);
-  rec->countdown = waytator_countdown_show(monitor,
-                                           has_area ? &area : NULL,
-                                           rec->delay_seconds,
-                                           waytator_recording_counted,
+  //ahead of the countdown, so the password prompt is gone before anything is recorded
+  if (rec->choice->show_shortcuts)
+    waytator_shortcut_listener_start_async((const char *const *) rec->settings.recording_shortcuts,
+                                           rec->cancellable,
+                                           waytator_recording_listening,
                                            rec);
+  else
+    waytator_recording_count(rec);
 }
 
 static void
@@ -498,18 +731,22 @@ waytator_recording_open_settled(gpointer user_data)
 }
 
 //without the overlay the choice is already known. windows that were visible get a moment to leave the screen
-//before the portal is asked, its answer can come at once
+//before the portal is asked, its answer can come at once. so does the bar of the recording before
 static void
 waytator_recording_open_after_hiding(WaytatorRecording *rec)
 {
+  gboolean wait = rec->bar_leaves;
+
   rec->state = WAYTATOR_RECORDING_OPENING;
-  if (rec->hide && waytator_window_hide_all(GTK_APPLICATION(rec->app), rec->hidden))
+  if (rec->hide)
+    wait |= waytator_window_hide_all(GTK_APPLICATION(rec->app), rec->hidden);
+  if (wait)
     rec->settle_id = g_timeout_add(WAYTATOR_CAPTURE_SETTLE_MS, waytator_recording_open_settled, rec);
   else
     waytator_recording_open(rec);
 }
 
-//the choice for a recording that skipped the overlay, with the sound the way the overlay left it last time
+//the choice for a recording that skipped the overlay, with the sound and shortcuts the way the overlay left them last time
 static WaytatorRecordChoice *
 waytator_recording_new_choice(WaytatorRecording  *rec,
                               WaytatorCaptureMode mode)
@@ -519,6 +756,7 @@ waytator_recording_new_choice(WaytatorRecording  *rec,
   choice->mode = mode;
   choice->system_sound = rec->settings.record_system_sound;
   choice->microphone = rec->settings.record_microphone;
+  choice->show_shortcuts = waytator_settings_recording_shows_shortcuts(&rec->settings);
   choice->delay_seconds = rec->delay_seconds;
   return choice;
 }
@@ -665,7 +903,7 @@ waytator_recording_start(WaytatorRecording *rec)
   }
 
   rec->state = WAYTATOR_RECORDING_PICKING;
-  waytator_recording_take_after(rec, FALSE);
+  waytator_recording_take_after(rec, rec->bar_leaves);
 }
 
 static void
@@ -690,6 +928,12 @@ waytator_recording_new(GApplication                   *app,
   rec->hide = rec->settings.capture_hide_waytator;
   rec->hidden = g_ptr_array_new_with_free_func(g_object_unref);
   rec->cancellable = g_cancellable_new();
+  rec->number = ++waytator_recording_n_asked_for;
+  //the bar of the one before would be in this one's picture, and where its own bar goes
+  if (waytator_recording_finishing != NULL && waytator_recording_finishing->bar != NULL) {
+    g_clear_pointer(&waytator_recording_finishing->bar, waytator_recording_bar_free);
+    rec->bar_leaves = TRUE;
+  }
   rec->notification = waytator_notification_new(app,
                                                 waytator_recording_action_invoked,
                                                 waytator_recording_notification_gone,

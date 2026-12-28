@@ -3,7 +3,7 @@
 `waytator` is a fast screen-capture tool, image annotator and video editor, all in one.
 
 * Screenshot and record your screen
-* Edit images and videos
+* Edit and annotate images and videos
 * GPU-accelerated, super light on resources
 * CLI-friendly
 
@@ -156,6 +156,8 @@ To turn OCR off on a package you build yourself, override it with `enableOcr = f
 
 `gifski` for better looking GIFs
 
+`polkit` for showing shortcuts on recordings
+
 4) Install into `~/.local`:
 
 ```bash
@@ -170,6 +172,8 @@ Result:
 - the `waytator` binary: `${HOME}/.local/bin/waytator`
 - the desktop entry: `${HOME}/.local/share/applications/dev.faetalize.waytator.desktop`
 - the app icon: `dev.faetalize.waytator.png` under `${HOME}/.local/share/icons/hicolor/{128x128,256x256,512x512}/apps/`
+- the helper that [shows shortcuts on recordings](#showing-the-shortcuts-you-press): `${HOME}/.local/libexec/waytator-shortcut-helper`
+- the words of its password prompt: `${HOME}/.local/share/polkit-1/actions/dev.faetalize.waytator.shortcuts.policy`. polkit only looks for them system-wide, so the prompt from this install has polkit's own words
 
 The app's identifier is `dev.faetalize.waytator`. If you have an older version of the app installed with a different identifier (e.g. `dev.waytator.Waytator`), make sure to remove it first to avoid conflicts.
 
@@ -231,11 +235,37 @@ waytator path/to/recording.mp4      # open a video
 cat recording.mkv | waytator        # open a video piped in
 ```
 
-Available functions: cropping, trimming, rotation, horizontal and vertical flipping, splitting, deletion of segments, muting, audio gain changes, pitch, speed changing, joins.
+Available functions: cropping, trimming, rotation, horizontal and vertical flipping, splitting, deletion of segments, muting, audio gain changes, pitch, speed changing, joins, annotations.
 
 Copy puts the video on the clipboard as a file and only exports again once the edit or its profile changes. **Copied videos are temporary:** they are kept in `~/.cache/waytator/copies` and deleted about a week after they were last copied. Use Export to keep a video.
 
-There's a timeline track for 'objects', it isn't used yet, but it will be in the future for video annotations.
+### Annotating videos
+
+Draw arrows, shapes, lines and highlights on a video, write captions, blur or pixelate what nobody should see, and show the keys you press as key caps. Each annotation shows for as long as you want, and is there in the copy and in every export, GIFs too.
+
+Press the Annotate button at the start of the toolbar, or a tool's key. Then draw where the video is:
+
+* an annotation shows for 3 seconds from there, a keyboard shortcut for 1.5, a blur until the end of the video
+* it gets a chip on the timeline's third track: drag it to another time, or drag an end to show it for longer or shorter
+* drag a chip up or down to put it on another row, or between two rows for a new one. What is on a higher row is in front, only blurs are beneath everything. Something new goes on top
+* with more than three rows, scroll the track with the wheel, a finger or the bar at its end. `Shift` and the wheel scroll through time
+* click it, on the video or on the timeline, to move, resize, turn or recolor it, also before you press Annotate. The buttons beside it edit its words, put a copy right after it, or delete it
+* cut, move or speed up the footage and its annotations go along
+
+The **Text** tool (`T`) writes captions: white on a dark plate, so they read on any picture. Both colors are yours to pick, and with the plate's opacity at zero there is only the text. Click a caption with the tool, or double-click it any time, to change its words.
+
+The **Keys** tool (`Y`) shows a keyboard shortcut. Click where it should go and press the shortcut, then `Enter`. To type one instead, such as `Ctrl+K Ctrl+S` or `Ctrl+Click`, click its field. The field under it is for a label that says what it does, such as `Open terminal`.
+
+| Key | |
+|---|---|
+| `V` `B` `H` `R` `A` `T` `U` `Y` | Select, brush, highlighter, rectangle, arrow, text, blur, keys |
+| `Alt` + arrows | Move what is selected by a pixel, with `Shift` by 10 |
+| `Enter` | Edit the selected text or shortcut. With Text or Keys and nothing selected, place one where the last one was |
+| `Ctrl` + `A` | Select all annotations |
+| `Delete` | Delete what is selected |
+| `Escape` | Let go of it, then leave annotating |
+
+Playback and editing keys keep working meanwhile, so `Space`, `J`, `K`, `L`, the arrows, `I`, `O`, `S`, `M` and `C` are theirs. The circle and the line are in the shapes menu.
 
 ### Taking screenshots
 
@@ -280,6 +310,29 @@ waytator --stop-recording       # stop the recording, never start one
 ```
 
 Run the same command again to stop, or bind `--stop-recording` to a key of its own. Recordings are saved to your Screencasts folder, copied to the clipboard and opened in the editor. Copying and opening the editor can be turned off in Preferences → Recordings, and the folder changed there.
+
+#### Showing the shortcuts you press
+
+Showing off your setup? waytator puts the shortcuts you press on the recording as key caps, each with a label that says what it does. It works on any compositor.
+
+List them in Preferences → Recordings, such as `Super+T` with the label `Open terminal`, and turn on Show shortcuts. The names from your compositor's settings work too: `Mod+Page_Down` or `XF86AudioRaiseVolume`. The bar that starts a recording has a button for it too.
+
+Or press **Record** and then the shortcut, as with the Keys tool in the editor. That also catches the shortcuts your compositor has for itself, on niri, sway and GNOME at least. GNOME may ask you to allow it. Type the ones that don't get through, such as binds with `allow-inhibiting=false` on niri.
+
+In the editor each one is an annotation like any other: move it, change its words or delete it. The recording keeps the ones you pressed, so they are back whenever you open it. What you change about them is in what you save or copy from the editor, like any other edit. Without the editor, or with `--notify`, they are put on the video before it is saved and copied.
+
+**Recording asks for your password.** Wayland lets no app see keys meant for another one, so a small helper reads the keyboard with root's rights:
+
+* it only tells waytator when a shortcut from your list is pressed, never what you type. A letter or a digit has to have `Ctrl`, `Alt` or `Super` with it, and the right `Alt` key alone doesn't count, since it types characters on many layouts
+* it gives root's rights up before it reads the first key, and ends with the recording
+* it is two files, written to be read: [`waytator-shortcut-helper.c`](src/waytator-shortcut-helper.c) and [`waytator-shortcut-rules.c`](src/waytator-shortcut-rules.c)
+* installed in your home folder, as with the steps under [From source](#from-source), it lies where your own programs can change it. An install for the whole system avoids that
+
+What it needs and can't do:
+
+* polkit's `pkexec`, and a polkit agent to ask for the password. Most desktops have one, but on niri and other bare compositors you may have to start one yourself
+* a letter and its modifier have to be on the same keyboard
+* it doesn't see mouse buttons, or a keyboard you plug in while recording
 
 ### Running in background
 

@@ -2,6 +2,7 @@
 #include <glib/gstdio.h>
 #include <unistd.h>
 
+#include "video-edit-test.h"
 #include "waytator-video-copy.h"
 
 #define MS(ms) ((gint64) (ms) * 1000)
@@ -14,19 +15,11 @@ typedef struct {
   WaytatorVideoProfile *profile;
 } Fixture;
 
-//ten frames at ten a second, every one of them a keyframe
 static WaytatorVideoEdit *
 make_edit(void)
 {
-  g_autoptr(WaytatorVideoFrames) frames = waytator_video_frames_new(10);
+  g_autoptr(WaytatorVideoFrames) frames = test_video_frames_new(10);
 
-  for (guint i = 0; i < 10; i++) {
-    frames->pts[i] = MS(100 * i);
-    frames->keyframe[i] = TRUE;
-  }
-  frames->duration = MS(1000);
-  frames->rate_num = 10;
-  frames->rate_den = 1;
   return waytator_video_edit_new(frames, 1920, 1080, TRUE);
 }
 
@@ -142,6 +135,69 @@ test_same_edit_by_another_route(Fixture       *fixture,
   g_assert_true(waytator_video_edit_set_rotation(fixture->edit, 1));
   g_assert_true(waytator_video_edit_set_rotation(fixture->edit, 0));
   g_assert_true(matches_now(fixture, copy));
+}
+
+static guint
+annotate(Fixture *fixture,
+         double   red)
+{
+  WaytatorStroke *stroke = g_new0(WaytatorStroke, 1);
+  g_autoptr(WaytatorVideoObject) object = NULL;
+
+  stroke->tool = WAYTATOR_TOOL_ARROW;
+  stroke->width = 6.0;
+  stroke->r = red;
+  stroke->a = 1.0;
+  stroke->points = g_array_new(FALSE, FALSE, sizeof(WaytatorPoint));
+  object = waytator_video_object_new(stroke);
+  return waytator_video_edit_add_object(fixture->edit, object, MS(200), MS(500));
+}
+
+static gboolean
+set_times(Fixture *fixture,
+          guint    id,
+          gint64   start,
+          gint64   end)
+{
+  g_autoptr(WaytatorVideoState) state = waytator_video_edit_get_state(fixture->edit);
+
+  return waytator_video_edit_drag_objects(fixture->edit,
+                                          state,
+                                          &(WaytatorVideoObjectTimes) { id, start, end },
+                                          1,
+                                          NULL,
+                                          NULL);
+}
+
+//an annotation is in the file, so one that was drawn, moved or colored since needs another, and drawing the very same
+//again doesn't
+static void
+test_annotations(Fixture       *fixture,
+                 gconstpointer  data)
+{
+  g_autoptr(WaytatorVideoCopy) plain = copy_now(fixture);
+  g_autoptr(WaytatorVideoCopy) copy = NULL;
+  guint id;
+
+  (void) data;
+
+  id = annotate(fixture, 1.0);
+  g_assert_false(matches_now(fixture, plain));
+  copy = copy_now(fixture);
+  g_assert_true(matches_now(fixture, copy));
+
+  g_assert_true(set_times(fixture, id, MS(300), MS(600)));
+  g_assert_false(matches_now(fixture, copy));
+  g_assert_true(set_times(fixture, id, MS(200), MS(500)));
+  g_assert_true(matches_now(fixture, copy));
+
+  g_assert_true(waytator_video_edit_remove_objects(fixture->edit, &id, 1));
+  g_assert_false(matches_now(fixture, copy));
+  g_assert_true(matches_now(fixture, plain));
+  annotate(fixture, 1.0);
+  g_assert_true(matches_now(fixture, copy));
+  annotate(fixture, 0.5);
+  g_assert_false(matches_now(fixture, copy));
 }
 
 static void
@@ -286,6 +342,7 @@ main(int    argc,
   ADD("/video-copy/edited", test_edited);
   ADD("/video-copy/undo-past-copy", test_undo_past_copy);
   ADD("/video-copy/same-edit-by-another-route", test_same_edit_by_another_route);
+  ADD("/video-copy/annotations", test_annotations);
   ADD("/video-copy/profile", test_profile);
   ADD("/video-copy/file-gone", test_file_gone);
   ADD("/video-copy/keep-failed", test_keep_failed);
