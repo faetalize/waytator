@@ -388,6 +388,35 @@ test_crop_carries_strokes(void)
   g_assert_cmpfloat(g_array_index(half->points, WaytatorPoint, 1).x, ==, 10.0);
 }
 
+//a short thick arrow's barbs reach further back than its shaft, so a crop can show them and neither of its two points
+static void
+test_crop_keeps_visible_arrowhead(void)
+{
+  for (int turn = 0; turn < 4; turn++) {
+    g_autoptr(GPtrArray) strokes = waytator_test_strokes_new();
+    WaytatorStroke *arrow = waytator_test_add(strokes, WAYTATOR_TOOL_ARROW, 24.0, 0.0);
+    const double angle = turn * G_PI / 2.0;
+    cairo_surface_t *picture;
+    cairo_surface_t *empty = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 200, 200);
+
+    waytator_stroke_add_point(arrow, 100.0, 100.0);
+    waytator_stroke_add_point(arrow, 100.0 + 10.0 * cos(angle), 100.0 + 10.0 * sin(angle));
+
+    //the half of the image behind the arrow, from 40 pixels behind its start
+    waytator_transform_crop_strokes(strokes,
+                                    turn == 2 ? 140 : turn == 0 ? -140 : 0,
+                                    turn == 3 ? 140 : turn == 1 ? -140 : 0,
+                                    200,
+                                    200);
+
+    g_assert_cmpuint(strokes->len, ==, 1);
+    picture = waytator_test_render(strokes, 200, 200);
+    g_assert_cmpint(waytator_test_difference(picture, empty), >, 0);
+    cairo_surface_destroy(picture);
+    cairo_surface_destroy(empty);
+  }
+}
+
 //a blur becomes part of the image where it was drawn and nowhere else, and reads only the image
 static void
 test_blur_merges_into_image(void)
@@ -450,6 +479,7 @@ main(int argc, char **argv)
   g_test_add_func("/transform/crop-click-keeps-image", test_crop_click_keeps_image);
   g_test_add_func("/transform/crop-drag-keeps-touched-pixels", test_crop_drag_keeps_touched_pixels);
   g_test_add_func("/transform/crop-carries-strokes", test_crop_carries_strokes);
+  g_test_add_func("/transform/crop-keeps-visible-arrowhead", test_crop_keeps_visible_arrowhead);
   g_test_add_func("/transform/blur-merges-into-image", test_blur_merges_into_image);
 
   return g_test_run();

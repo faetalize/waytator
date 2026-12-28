@@ -38,6 +38,8 @@ gboolean waytator_stroke_get_bounds(const WaytatorStroke *stroke,
                                     double               *top,
                                     double               *right,
                                     double               *bottom);
+//how far an arrow's barbs reach back from its tip, 30 degrees either side of the shaft
+double waytator_arrowhead_length(const WaytatorStroke *stroke);
 //the point a stroke turns about: where a text starts, so that changing the text leaves it in place, the middle of key
 //caps, which is their one point for the same reason, and the middle of the bounds of everything else
 void waytator_stroke_get_pivot(const WaytatorStroke *stroke,
